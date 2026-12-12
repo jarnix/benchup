@@ -50,7 +50,7 @@ fn opacity(separation: f64) -> f32 {
 const MIN_OPACITY: f32 = 1. / 255.;
 
 fn distance_opacity(depth: f64, origin_depth: f64) -> f32 {
-    // Keep an origin-to-horizon reference grid when there is no model yet.
+    // Keep an origin-to-horizon reference grid when footprint fading is off.
     crate::renderer::ReferenceFade::opacity(depth, origin_depth)
 }
 
@@ -122,7 +122,18 @@ pub(super) fn visible_lines(
     let slope = (camera.fov * 0.5).tan() * (size.x / size.y).max(1.);
     let infinite = display.grid_infinite;
     let half_length = display.grid_max_length.clamp(0.000001, 1e6) * 0.5;
-    let fade = model_bounds.and_then(ModelGridFade::new);
+    let fade = display.grid_fade_beyond_model.then(|| {
+        let mut fade = model_bounds
+            .and_then(ModelGridFade::new)
+            .unwrap_or(ModelGridFade {
+                center: DVec2::ZERO,
+                half_extent: DVec2::ZERO,
+            });
+        // Use the empty grid's fade width as a minimum on each axis.
+        // Opacity reaches zero at twice this extent, enclosing 3 m².
+        fade.half_extent = fade.half_extent.max(DVec2::splat(3_f64.sqrt() / 4.));
+        fade
+    });
     let depth = |p: DVec3| (p - eye).dot(forward);
     let horizon_fade = infinite && fade.is_none();
     let horizon_cutoff = origin_depth / MIN_OPACITY as f64;
@@ -210,7 +221,7 @@ pub(super) fn visible_lines(
         } else {
             1.
         };
-        // The density and empty-scene horizon fade decrease with depth.
+        // The density and horizon fade decrease with depth.
         if opacity(separation(near, last_step)) * horizon_opacity < MIN_OPACITY {
             break;
         }

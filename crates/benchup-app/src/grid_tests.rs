@@ -3,10 +3,82 @@ use super::*;
 fn projected_grid(camera: &Camera, size: DVec2) -> Vec<grid::GridLine> {
     grid::visible_lines(
         camera,
-        &benchup_core::DisplaySettings::default(),
+        &benchup_core::DisplaySettings {
+            grid_fade_beyond_model: false,
+            ..Default::default()
+        },
         size,
         None,
     )
+}
+
+#[test]
+fn empty_grid_fades_to_a_three_square_meter_footprint() {
+    let camera = Camera {
+        pitch: std::f64::consts::FRAC_PI_2,
+        projection: benchup_core::Projection::Parallel,
+        distance: 4.,
+        ..Default::default()
+    };
+    let size = DVec2::new(800., 600.);
+    let lines = grid::visible_lines(&camera, &Default::default(), size, None);
+    let outer_half_extent = 3_f64.sqrt() * 0.5;
+    let mut low = DVec2::splat(f64::INFINITY);
+    let mut high = DVec2::splat(f64::NEG_INFINITY);
+    let mut saw_fade = false;
+    for line in lines {
+        for (pixel, alpha) in line.points.into_iter().zip(line.opacity) {
+            let point = camera.ray(pixel, size).plane_z(0.).unwrap().truncate();
+            low = low.min(point);
+            high = high.max(point);
+            let expected = (2. * (1. - point.abs().max_element() / outer_half_extent))
+                .clamp(0., 1.) as f32;
+            assert!((alpha - expected).abs() < 1e-5);
+            saw_fade |= (0.1..0.9).contains(&alpha);
+        }
+    }
+    assert!(saw_fade);
+    assert!(low.distance(DVec2::splat(-outer_half_extent)) < 1e-6);
+    assert!(high.distance(DVec2::splat(outer_half_extent)) < 1e-6);
+}
+
+#[test]
+fn grid_fade_has_a_minimum_width_along_each_model_axis() {
+    let center = DVec3::new(2., -1., 0.);
+    let camera = Camera {
+        pitch: std::f64::consts::FRAC_PI_2,
+        projection: benchup_core::Projection::Parallel,
+        distance: 4.,
+        target: center,
+        ..Default::default()
+    };
+    let display = benchup_core::DisplaySettings {
+        grid_auto_size: false,
+        grid_spacing: 0.05,
+        ..Default::default()
+    };
+    let size = DVec2::new(800., 600.);
+    let minimum = 3_f64.sqrt() / 4.;
+    for (model_half_width, fade_half_width) in [(0.04, minimum), (0.7, 0.7)] {
+        let half_extent = DVec3::new(model_half_width, 0.02, 0.3);
+        let bounds = Some((center - half_extent, center + half_extent));
+        let fade_extent = DVec2::new(fade_half_width, minimum);
+        let mut max_extent = DVec2::ZERO;
+        let mut saw_fade = false;
+        for line in grid::visible_lines(&camera, &display, size, bounds) {
+            for (pixel, alpha) in line.points.into_iter().zip(line.opacity) {
+                let offset = (camera.ray(pixel, size).plane_z(0.).unwrap() - center)
+                    .truncate()
+                    .abs();
+                max_extent = max_extent.max(offset);
+                let expected = (2. - (offset / fade_extent).max_element()).clamp(0., 1.);
+                assert!((f64::from(alpha) - expected).abs() < 1e-5);
+                saw_fade |= (0.1..0.9).contains(&alpha);
+            }
+        }
+        assert!(saw_fade);
+        assert!(max_extent.distance(2. * fade_extent) < 1e-6);
+    }
 }
 
 #[test]
@@ -80,6 +152,7 @@ fn finite_grid_bounds_remain_centered_on_world_origin_during_navigation() {
     let size = DVec2::new(2400., 1800.);
     let display = benchup_core::DisplaySettings {
         grid_infinite: false,
+        grid_fade_beyond_model: false,
         grid_max_length: 8.,
         grid_auto_size: false,
         grid_spacing: 0.5,
