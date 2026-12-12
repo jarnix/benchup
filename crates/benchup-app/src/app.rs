@@ -1200,20 +1200,33 @@ impl BenchUpApp {
         }
     }
     fn new_model(&mut self, ctx: &egui::Context) {
-        let doc = Document {
+        use sidebar::InspectorSection;
+
+        // Show a three-meter vertical span at the origin, leaving room to
+        // work around a typical 1.5 m outdoor bench.
+        const WORK_AREA_HEIGHT: f64 = 3.;
+        let fov = self.doc.camera.fov;
+        let mut doc = Document {
             snap_to_geometry: self.doc.snap_to_geometry,
             snap_to_axes: self.doc.snap_to_axes,
             display: self.doc.display.clone(),
             camera: Camera {
                 projection: self.doc.camera.projection,
-                fov: self.doc.camera.fov,
+                fov,
+                distance: WORK_AREA_HEIGHT * 0.5 / (fov * 0.5).tan(),
                 ..Camera::default()
             },
             ..Document::default()
         };
-        let mut doc = doc;
         doc.display.units = self.general_settings.default_units;
+        doc.display.face_style = benchup_core::FaceStyle::Shaded;
         self.replace_project(doc, None, ctx);
+        self.main_section = MainSection::Design;
+        self.inspector = true;
+        for section in [InspectorSection::EntityInfo, InspectorSection::Joints] {
+            sidebar::set_section_open(ctx, section.id(), true);
+        }
+        ctx.request_repaint();
         self.say(ctx, tr!("app.new_project_ready"));
     }
     fn fit_viewport_bounds(&mut self, bounds: Option<(DVec3, DVec3)>) {
@@ -7438,28 +7451,6 @@ impl BenchUpApp {
         self.paint_measurements(&p, rect);
         self.paint_scale_cage(&p, rect);
         self.paint_dimension_overlay(&p, rect);
-        if let Some((notice, until)) = &self.notice {
-            if ui.input(|i| i.time) < *until {
-                let galley = p.layout(
-                    notice.clone(),
-                    FontId::proportional(12.),
-                    colors.ink,
-                    (rect.width() - 80.).clamp(120., 600.),
-                );
-                let r = Rect::from_min_size(
-                    rect.left_top() + egui::vec2(20., 20.),
-                    galley.size() + egui::vec2(24., 20.),
-                );
-                p.rect_filled(r, 7, colors.paper);
-                p.rect_stroke(
-                    r,
-                    7,
-                    Stroke::new(1., colors.border),
-                    egui::StrokeKind::Inside,
-                );
-                p.galley(r.min + egui::vec2(12., 10.), galley, colors.ink);
-            }
-        }
         self.paint_volume_warning(ui.ctx(), &p, rect, colors.paper, colors.ink, cache_revision);
     }
     fn edit_context_bar(&mut self, ui: &mut egui::Ui) {

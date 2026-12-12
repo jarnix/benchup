@@ -352,7 +352,12 @@ fn new_project_clears_geometry_history_and_previous_file() {
     app.line_start = Some(DVec3::X);
     app.new_model(&ctx);
     assert_eq!(app.doc.model, Model::default());
-    assert_eq!(app.doc.camera, Camera::default());
+    let camera = &app.doc.camera;
+    let expected = Camera {
+        distance: 1.5 / (Camera::FOV * 0.5).tan(),
+        ..Camera::default()
+    };
+    assert_eq!(camera, &expected);
     assert_eq!(app.doc.name, Document::default().name);
     assert!(!app.doc.snap_to_axes);
     assert!(app.selected.is_empty());

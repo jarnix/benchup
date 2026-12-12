@@ -5617,6 +5617,44 @@ mod preference_tests {
     }
 
     #[test]
+    fn new_project_restores_the_design_workspace_in_shape_mode() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let sections = [InspectorSection::EntityInfo, InspectorSection::Joints];
+        app.main_section = MainSection::CutList;
+        app.doc.display.face_style = FaceStyle::Materials;
+        app.inspector = false;
+        for section in sections {
+            set_section_open(&ctx, section.id(), false);
+        }
+
+        app.request_project(projects::Action::New, &ctx);
+
+        assert_eq!(app.main_section, MainSection::Design);
+        assert_eq!(app.doc.display.face_style, FaceStyle::Shaded);
+        assert!(app.inspector);
+        let preferences = app.current_inspector_preferences(&ctx);
+        for section in sections {
+            assert_eq!(preferences.sections.get(section.id()), Some(&true));
+        }
+        assert!(!app.project.modified);
+
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert_eq!(restored.main_section, MainSection::Design);
+        assert_eq!(restored.doc.display.face_style, FaceStyle::Shaded);
+        assert!(restored.inspector);
+        let preferences = restored.current_inspector_preferences(&restored_ctx);
+        for section in sections {
+            assert_eq!(preferences.sections.get(section.id()), Some(&true));
+        }
+    }
+
+    #[test]
     fn new_projects_keep_preferences_and_opened_projects_use_their_own_display() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -5633,6 +5671,7 @@ mod preference_tests {
         let expected_camera = Camera {
             projection: app.doc.camera.projection,
             fov: app.doc.camera.fov,
+            distance: 1.5 / 30_f64.to_radians().tan(),
             ..Camera::default()
         };
         app.new_model(&ctx);
@@ -5711,7 +5750,7 @@ impl InspectorSection {
         }
     }
 
-    fn id(self) -> &'static str {
+    pub(super) fn id(self) -> &'static str {
         match self {
             Self::Outliner => "outliner",
             Self::EntityInfo => "entity_info",

@@ -275,7 +275,9 @@ impl BenchUpApp {
             self.fastener_face_handles(ui, rect);
             self.joint_marker_handles(ui, rect);
         }
-        self.paint_sketch_feedback(ui, rect, view_bar);
+        let notice = self.paint_viewport_notice(ui, rect, view_bar);
+        let top_overlays = notice.map_or(view_bar, |notice| view_bar.union(notice));
+        self.paint_sketch_feedback(ui, rect, top_overlays);
         self.paint_shared_presence(ui, rect);
         self.paint_compass(ui, &response);
         self.paint_section_handles(ui, &response);
@@ -287,7 +289,7 @@ impl BenchUpApp {
         }
         self.paint_tool_cursor(&ctx, &response);
         let selection_action = (self.gpu_ready && !touch_navigation)
-            .then(|| self.show_selection_toolbar(ui, rect, view_bar, rail))
+            .then(|| self.show_selection_toolbar(ui, rect, top_overlays, rail))
             .flatten();
         if let Some(camera) = destination {
             self.doc.camera = camera;
@@ -295,6 +297,35 @@ impl BenchUpApp {
         if let Some(action) = selection_action {
             self.apply_selection_toolbar_action(&ctx, action);
         }
+    }
+
+    fn paint_viewport_notice(&self, ui: &egui::Ui, rect: Rect, view_bar: Rect) -> Option<Rect> {
+        let (notice, until) = self.notice.as_ref()?;
+        if ui.input(|input| input.time) >= *until {
+            return None;
+        }
+        let colors = Palette::for_ui(ui);
+        let painter = ui.painter().with_clip_rect(rect);
+        let galley = painter.layout(
+            notice.clone(),
+            FontId::proportional(12.),
+            colors.ink,
+            (rect.width() - 64.).clamp(1., 600.),
+        );
+        let top = (rect.top() + 20.).max(view_bar.bottom() + 8.);
+        let bubble = Rect::from_min_size(
+            egui::pos2(rect.left() + 20., top),
+            galley.size() + egui::vec2(24., 20.),
+        );
+        painter.rect_filled(bubble, 7, colors.paper);
+        painter.rect_stroke(
+            bubble,
+            7,
+            Stroke::new(1., colors.border),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(bubble.min + egui::vec2(12., 10.), galley, colors.ink);
+        Some(bubble)
     }
 
     fn viewport_navigation_options(&mut self, ui: &mut egui::Ui, stock_width: f32) {

@@ -27,6 +27,7 @@ struct UiHarness {
     app: BenchUpApp,
     ctx: egui::Context,
     time: f64,
+    size: Vec2,
 }
 impl UiHarness {
     fn new() -> Self {
@@ -36,6 +37,7 @@ impl UiHarness {
             app: BenchUpApp::with_document(Document::default(), None, true),
             ctx,
             time: 0.,
+            size: egui::vec2(1000., 700.),
         };
         harness.frame(vec![]);
         harness.frame(vec![]);
@@ -45,7 +47,7 @@ impl UiHarness {
         self.time += 0.01;
         self.ctx.run_test_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -178,6 +180,40 @@ fn live_snap_marker_hides_over_viewport_buttons_and_returns_to_the_canvas() {
     let canvas = harness.frame(vec![egui::Event::PointerMoved(point)]);
     assert!(has_label(&canvas));
     assert!(has_circle(&canvas));
+}
+
+#[test]
+fn new_project_notice_is_below_the_view_controls() {
+    for width in [1000., 320.] {
+        let mut harness = UiHarness::new();
+        harness.size.x = width;
+        harness.app.request_project(projects::Action::New, &harness.ctx);
+        harness.frame(vec![]);
+        let viewport = harness.app.viewport;
+        let notice = harness.label_in(tr!("app.new_project_ready"), viewport);
+        let controls = [tr!("design.shape"), tr!("viewports.three_d"), tr!("design.wood")]
+            .map(|label| harness.label_in(label, viewport));
+        let output = harness.frame(vec![]);
+        let frame_containing = |point, radius| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.corner_radius == egui::CornerRadius::same(radius)
+                            && rect.rect.contains(point) =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("overlay frame")
+        };
+        let bubble = frame_containing(notice, 7);
+        for control in controls {
+            assert!(bubble.top() > frame_containing(control, 9).bottom());
+        }
+    }
 }
 
 #[test]
