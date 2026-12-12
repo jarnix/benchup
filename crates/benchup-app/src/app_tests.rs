@@ -228,6 +228,30 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
 }
 
 #[test]
+fn walk_click_in_empty_space_places_feet_at_the_ground_point() {
+    let mut h = Harness::new();
+    let point = DVec3::new(0.7, -0.4, 0.);
+    for projection in [
+        benchup_core::Projection::Perspective,
+        benchup_core::Projection::Parallel,
+    ] {
+        h.app.doc.camera.set_standard_view(benchup_core::StandardView::Iso);
+        h.app.doc.camera.projection = projection;
+        h.app.set_tool(Tool::Walk);
+        h.frame(vec![], egui::Modifiers::NONE);
+        h.click(h.at(point));
+
+        let person = h.app.walk.person.as_ref().unwrap();
+        assert!(person.grounded);
+        assert_eq!(person.feet.z, 0.);
+        assert!(person.feet.abs_diff_eq(point, 1e-5));
+        let eye = point + DVec3::Z * h.app.general_settings.walk.eye_height;
+        assert!(h.app.doc.camera.eye().abs_diff_eq(eye, 1e-5));
+        h.key(Key::Escape);
+    }
+}
+
+#[test]
 fn walk_toggle_restores_original_camera_for_each_session() {
     let mut h = Harness::new();
     properties_outline(&mut h.app.doc.model, &[

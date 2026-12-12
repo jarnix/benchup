@@ -326,7 +326,7 @@ impl Tool {
             Self::GrainDirection => tr!("tools.place_the_grain_anchor"),
             Self::WoodGlue => tr!("wood_glue.instructions"),
             Self::Router => tr!("router.click_edges"),
-            Self::Walk => "Click a floor face to start walking at eye level. Escape exits Walk.",
+            Self::Walk => tr!("walk.walk_through_the_model_click_a_floor_face_to_place_yourself_at_eye_level"),
         }
     }
 }

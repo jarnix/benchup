@@ -3,13 +3,13 @@ use super::*;
 #[path = "walk_physics.rs"]
 mod physics;
 pub(super) use physics::Settings;
-use physics::{Gait, Person, World};
+use physics::{GROUND_Z, Gait, Person, World};
 
 #[derive(Default)]
 pub(super) struct Walk {
     pub person: Option<Person>,
     // Reusable posture preference, without carrying a project's position into
-    // another model. The selected Walk tool restores to face-placement mode.
+    // another model. The selected Walk tool restores to placement mode.
     pub sitting: bool,
     world: World,
     geometry: Option<(u64, Option<u64>, bool, bool)>,
@@ -66,9 +66,7 @@ impl BenchUpApp {
                     .selected(active),
             )
             .accessible_name(tr!("walk.walk"))
-            .on_hover_text(
-                tr!("walk.walk_through_the_model_click_a_floor_face_to_place_yourself_at_eye_level"),
-            );
+            .on_hover_text(Tool::Walk.instructions());
         if response.clicked() {
             response.surrender_focus();
             if active {
@@ -242,15 +240,18 @@ impl BenchUpApp {
                 .evaluated_picking(&self.doc.model, &self.doc.display);
             (faces, entities, &*picking)
         };
-        let hit = picking.nearest_unscoped(faces, entities, ray);
-        let Some((id, _, point)) = hit else {
+        let point = if let Some((id, _, point)) = picking.nearest_unscoped(faces, entities, ray) {
+            if faces.get(id).normal.z.abs() + 1e-10 < std::f64::consts::FRAC_1_SQRT_2 {
+                self.say(ctx, tr!("walk.choose_a_floor_or_a_slope_of_45_or_less"));
+                return;
+            }
+            point
+        } else if let Some(point) = ray.plane_z(GROUND_Z) {
+            point
+        } else {
             self.say(ctx, tr!("walk.click_a_floor_face_to_place_the_walking_person"));
             return;
         };
-        if faces.get(id).normal.z.abs() + 1e-10 < std::f64::consts::FRAC_1_SQRT_2 {
-            self.say(ctx, tr!("walk.choose_a_floor_or_a_slope_of_45_or_less"));
-            return;
-        }
         let settings = &self.general_settings.walk;
         let Some(person) = Person::place(
             &self.walk.world,
@@ -350,8 +351,6 @@ impl BenchUpApp {
             self.walk.settings = Some(self.general_settings.walk.clone());
         }
         if self.walk.person.is_none() {
-            // Walk is a placement tool until a face has been accepted. Empty
-            // space, edges, and walls never silently become an implicit floor.
             if response.clicked_by(egui::PointerButton::Primary)
                 && let Some(pos) = response.interact_pointer_pos()
             {
