@@ -278,13 +278,24 @@ pub(super) fn selector(
     products: &[Finish],
     filter: &mut String,
 ) -> egui::Response {
+    selector_with_label(ui, key, selected_id, products, filter, None)
+}
+
+pub(super) fn selector_with_label(
+    ui: &mut egui::Ui,
+    key: &str,
+    selected_id: &mut Option<benchup_core::MaterialId>,
+    products: &[Finish],
+    filter: &mut String,
+    label: Option<&str>,
+) -> egui::Response {
     use super::searchable_selector::{Choice, SearchableSelector};
-    let selected = selected_id.map_or(tr!("finish_settings.no_product"), |id| {
+    let selected = label.unwrap_or_else(|| selected_id.map_or(tr!("finish_settings.no_product"), |id| {
         products
             .iter()
             .find(|product| product.id == id)
             .map_or(tr!("finish_settings.unavailable_product"), |product| product.name.as_str())
-    });
+    }));
     let mut none = Choice::new(None, tr!("finish_settings.no_product"));
     none.always_visible = true;
     let mut choices = vec![none];

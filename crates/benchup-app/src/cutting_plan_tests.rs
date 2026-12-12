@@ -60,6 +60,31 @@ fn assigned_grain_along_the_short_side_controls_stock_fit_by_default() {
 }
 
 #[test]
+fn project_material_summary_matches_purchasing_quantities_and_reports_missing_stock() {
+    let mut model = Model::default();
+    let size = DVec3::new(0.3, 0.1, 0.04);
+    add_board(&mut model, size, DVec3::ZERO, "Assigned", false);
+    let missing = add_board(&mut model, size, DVec3::X, "Unassigned", false);
+    model.objects.get_mut(&missing).unwrap().stock_material = None;
+    let too_thick = DVec3::new(0.3, 0.2, 0.15);
+    add_board(&mut model, too_thick, DVec3::Y, "Oversized", false);
+    let settings = LayoutSettings::default();
+    let (plan, unassigned) = CuttingPlan::project_materials(&model, settings);
+    assert_eq!(unassigned, 1);
+    assert_eq!(plan.skipped, 0);
+    let rows = plan.material_requirements(settings);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].parts, rows[0].quantity, rows[0].excluded), (2, 1, 1));
+
+    for object in model.objects.values_mut() {
+        object.stock_material = None;
+    }
+    let (plan, unassigned) = CuttingPlan::project_materials(&model, settings);
+    assert!(plan.groups.is_empty());
+    assert_eq!(unassigned, 3);
+}
+
+#[test]
 fn diagonal_and_through_thickness_grain_use_the_part_frame() {
     let mut model = Model::default();
     let board = add_board(&mut model, DVec3::new(0.3, 0.1, 0.04), DVec3::ZERO, "Board", false);

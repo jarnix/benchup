@@ -108,6 +108,7 @@ pub(crate) struct MaterialRequirement {
     pub material_id: Option<benchup_core::MaterialId>,
     pub material: benchup_core::StockMaterial,
     pub quantity: usize,
+    pub parts: usize,
     pub excluded: usize,
 }
 
@@ -171,7 +172,7 @@ impl CuttingPlan {
         selected: &BTreeSet<u64>,
         settings: LayoutSettings,
     ) -> Result<Self, String> {
-        Self::collect_parts(model, selected, false, settings)
+        Self::require_parts(Self::collect_parts(model, selected, false, settings).0)
     }
 
     /// Estimates ignore unassigned geometry entirely, including omission counts.
@@ -180,7 +181,23 @@ impl CuttingPlan {
         selected: &BTreeSet<u64>,
         settings: LayoutSettings,
     ) -> Result<Self, String> {
-        Self::collect_parts(model, selected, true, LayoutSettings { show_joinery: false, ..settings })
+        Self::require_parts(Self::collect_parts(model, selected, true, LayoutSettings { show_joinery: false, ..settings }).0)
+    }
+
+    pub(crate) fn project_materials(model: &Model, settings: LayoutSettings) -> (Self, usize) {
+        Self::collect_parts(
+            model,
+            &BTreeSet::new(),
+            true,
+            LayoutSettings { show_joinery: false, ..settings },
+        )
+    }
+
+    fn require_parts(plan: Self) -> Result<Self, String> {
+        if plan.groups.is_empty() {
+            return Err(tr!("cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock").into());
+        }
+        Ok(plan)
     }
 
     fn collect_parts(
@@ -188,7 +205,7 @@ impl CuttingPlan {
         selected: &BTreeSet<u64>,
         assigned_only: bool,
         settings: LayoutSettings,
-    ) -> Result<Self, String> {
+    ) -> (Self, usize) {
         let requested = model.expand_entities(selected);
         let parents: BTreeMap<_, _> = model
             .objects
@@ -207,6 +224,7 @@ impl CuttingPlan {
         }
         let mut parts = Vec::new();
         let mut skipped = 0;
+        let mut unassigned = 0;
         for (scope, mut remaining) in scopes {
             let grain = if settings.respect_grain {
                 std::iter::successors(scope, |id| parents.get(id).copied())
@@ -252,8 +270,11 @@ impl CuttingPlan {
                     owner = parents.get(&id).copied();
                 }
                 let Some(material) = material else {
-                    if included && !assigned_only {
-                        skipped += 1;
+                    if included {
+                        unassigned += 1;
+                        if !assigned_only {
+                            skipped += 1;
+                        }
                     }
                     continue;
                 };
@@ -330,14 +351,11 @@ impl CuttingPlan {
             }
             group.parts.push(path.clone());
         }
-        if groups.is_empty() {
-            return Err(tr!("cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock").into());
-        }
-        Ok(Self {
+        (Self {
             groups: groups.into_values().collect(),
             skipped,
             joinery_omitted,
-        })
+        }, unassigned)
     }
 
     fn ordered_groups(&self) -> Vec<&CutGroup> {
@@ -404,6 +422,7 @@ impl CuttingPlan {
             .into_iter()
             .map(|section| MaterialRequirement {
                 quantity: section.sheets(),
+                parts: section.rows.iter().map(|row| row.quantity).sum(),
                 excluded: section.excluded(),
                 material_id: section.material_id,
                 material: section.material,

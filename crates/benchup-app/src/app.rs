@@ -99,6 +99,8 @@ mod grain_direction;
 mod printer_volume;
 #[path = "measurement_tools.rs"]
 mod measurement_tools;
+#[path = "materials_sidebar.rs"]
+mod materials_sidebar;
 #[path = "move_tool.rs"]
 mod move_tool;
 #[path = "offset_tool.rs"]
@@ -237,6 +239,7 @@ enum PaintTarget {
     #[default]
     Face,
     Group,
+    Material,
 }
 
 const MIN_INSPECTOR_WIDTH: f32 = 260.;
@@ -547,6 +550,8 @@ pub struct BenchUpApp {
     router_rates: time_estimates::RouterRates,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    material_brush: Option<materials_sidebar::Brush>,
+    materials_cache: materials_sidebar::Cache,
     sketch_stock_id: Option<benchup_core::MaterialId>,
     sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
@@ -763,6 +768,8 @@ impl BenchUpApp {
             router_rates: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            material_brush: None,
+            materials_cache: Default::default(),
             sketch_stock_id: None,
             sketch_stock_lock_overrides: Default::default(),
             wood_type_filters: Default::default(),
@@ -1833,6 +1840,10 @@ impl BenchUpApp {
         let pixel = dv(pos - self.viewport.min);
         let ray = self.doc.camera.ray(pixel, size);
         if self.tool == Tool::Paint {
+            if self.paint_target == PaintTarget::Material {
+                self.paint_stock_material(ray, ctx);
+                return;
+            }
             if let Some((face, _, _)) = self.doc.model.nearest_context_face(ray) {
                 let before = self.doc.model.clone();
                 let (result, label) = match self.paint_target {
@@ -1847,6 +1858,7 @@ impl BenchUpApp {
                             tr!("app.paint_group"),
                         )
                     }
+                    PaintTarget::Material => unreachable!(),
                 };
                 match result {
                     Ok(()) => self.finish_edit(label, before, ctx),
@@ -4002,251 +4014,14 @@ impl BenchUpApp {
         match self.paint_target {
             PaintTarget::Face => tr!("app.click_a_face_to_apply_this_color"),
             PaintTarget::Group => tr!("app.click_a_face_in_a_group_or_component"),
-        }
-    }
-
-    fn materials_contents(&mut self, ui: &mut egui::Ui) {
-        let objects: Vec<_> = self
-            .selected
-            .iter()
-            .copied()
-            .filter(|id| self.doc.model.objects.contains_key(id))
-            .collect();
-        let editable = !objects.is_empty()
-            && !self.doc.model.selection_locked(&self.selected)
-            && self.shared_edit_allowed(ui.ctx());
-        self.project_material_palette(ui, &objects, editable);
-        if objects.is_empty() {
-            return;
-        }
-        let first = self.doc.model.objects[&objects[0]].stock_material_id;
-        let inline = self.doc.model.objects[&objects[0]].stock_material.as_ref();
-        let mixed = objects.iter().any(|id| {
-            let object = &self.doc.model.objects[id];
-            object.stock_material_id != first || object.stock_material.as_ref() != inline
-        });
-        let mut chosen = first;
-        let mut assign = false;
-        ui.add_enabled_ui(editable, |ui| {
-            ui.text_label(tr!("app.stock_material"));
-            let label = if mixed {
-                tr!("app.mixed")
-            } else if let Some(id) = first {
-                self.general_settings
-                    .stock
-                    .wood
-                    .iter()
-                    .find(|stock| stock.id == id)
-                    .map(|stock| stock.name.as_str())
-                    .or_else(|| {
-                        self.doc
-                            .model
-                            .stock_materials
-                            .get(&id)
-                            .map(|material| material.name.as_str())
-                    })
-                    .unwrap_or(tr!("app.missing_material"))
-            } else {
-                inline.map_or(tr!("app.unassigned"), |material| material.name.as_str())
-            };
-            let swatch = (!mixed)
-                .then(|| {
-                    self.doc
-                        .model
-                        .object_stock_material(&self.doc.model.objects[&objects[0]])
-                })
-                .flatten()
-                .map(|material| self.general_settings.stock.wood_color(first, material));
-            assign = stock_settings::material_selector(
-                ui,
-                label,
-                swatch,
-                &mut chosen,
-                &self.general_settings.stock.wood,
-                &self.doc.model.stock_materials,
-                &mut self.stock_material_filter,
-            )
-            .inner;
-        });
-        if assign && (mixed || chosen != first || inline.is_some()) {
-            self.assign_design_material(&objects, chosen, ui.ctx());
-        }
-        ui.add_space(8.);
-        self.surface_treatment_info(ui);
-    }
-
-    fn assign_design_material(
-        &mut self,
-        objects: &[u64],
-        material: Option<benchup_core::MaterialId>,
-        ctx: &egui::Context,
-    ) {
-        let before = self.doc.model.clone();
-        if let Some(id) = material
-            && let Some(stock) = self
-                .general_settings
-                .stock
-                .wood
-                .iter()
-                .find(|stock| stock.id == id)
-        {
-            self.doc
-                .model
-                .stock_materials
-                .insert(id, stock.definition());
-        }
-        for id in objects {
-            let object = self.doc.model.objects.get_mut(id).unwrap();
-            object.stock_material_id = material;
-            object.stock_material = None;
-        }
-        self.finish_edit(tr!("app.assign_stock_material"), before, ctx);
-    }
-
-    fn project_material_palette(&mut self, ui: &mut egui::Ui, objects: &[u64], editable: bool) {
-        use crate::inspector_table::{Column, InspectorTable};
-        use std::collections::BTreeMap;
-
-        let model = &self.doc.model;
-        let units = self.doc.display.units;
-        let mut usage = BTreeMap::new();
-        if model
-            .objects
-            .values()
-            .any(|object| model.object_stock_material(object).is_some())
-        {
-            let parents: BTreeMap<_, _> = model
-                .objects
-                .values()
-                .flat_map(|object| {
-                    object
-                        .entities
-                        .iter()
-                        .filter(|&id| model.objects.contains_key(id))
-                        .map(move |&id| (id, object.id))
-                })
-                .collect();
-            for object in model.objects.values() {
-                let assigned =
-                    std::iter::successors(Some(object.id), |id| parents.get(id).copied()).find_map(
-                        |id| {
-                            let owner = &model.objects[&id];
-                            Some((owner.stock_material_id, model.object_stock_material(owner)?))
-                        },
-                    );
-                if let Some(assignment) = assigned {
-                    let count = usage.entry(assignment).or_insert(0_usize);
-                    // Count parts with their own geometry, including those with inherited stock.
-                    if object
-                        .entities
-                        .iter()
-                        .any(|id| model.edges.contains_key(id) || model.faces.contains_key(id))
-                    {
-                        *count += 1;
-                    }
+            PaintTarget::Material => {
+                if self.active_material_brush().is_some() {
+                    tr!("design.brush_instructions")
+                } else {
+                    tr!("design.choose_brush")
                 }
             }
         }
-        ui.text_strong(tr!("design.project_materials"));
-        let mut assignment = None;
-        let mut table = InspectorTable::new(
-            ui.available_width(),
-            [Column::fixed(36.), Column::flex(1.), Column::flex(0.42)],
-        )
-        .striped();
-        for ((id, material), count) in usage {
-            let color = self.general_settings.stock.wood_color(id, material);
-            let selected = id.is_some()
-                && !objects.is_empty()
-                && objects
-                    .iter()
-                    .all(|part| model.objects[part].stock_material_id == id);
-            let stock_size = format!(
-                "{} {}",
-                sidebar::format_row_size(
-                    [
-                        material.dimensions[2],
-                        material.dimensions[1],
-                        material.dimensions[0],
-                    ]
-                    .map(|value| value as f64 / 10_000.),
-                    units,
-                ),
-                units.length.symbol(),
-            );
-            table.row(
-                ui,
-                (id, material.name.as_str(), material.dimensions),
-                |column, ui| match column {
-                    0 => {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(28., 28.), Sense::hover());
-                        ui.painter().rect_filled(rect, 5, color);
-                    }
-                    1 => {
-                        if editable && id.is_some() {
-                            if ui
-                                .scope(|ui| {
-                                    ui.spacing_mut().button_padding.x = 1.;
-                                    ui.add(
-                                        egui::Button::selectable(
-                                            selected,
-                                            (material.name.as_str(), egui::Atom::grow()),
-                                        )
-                                        .stroke(Stroke::NONE)
-                                        .truncate()
-                                        .frame_when_inactive(false),
-                                    )
-                                })
-                                .inner
-                                .on_hover_text(material.name.as_str())
-                                .clicked()
-                            {
-                                assignment = id;
-                            }
-                        } else {
-                            ui.add(
-                                crate::natural_text::Label::new(material.name.as_str()).truncate(),
-                            );
-                        }
-                        ui.add(
-                            crate::natural_text::Label::new(
-                                RichText::new(&stock_size).size(12.).weak(),
-                            )
-                            .wrap(),
-                        );
-                    }
-                    _ => {
-                        ui.add(
-                            crate::natural_text::Label::new(tr!(
-                                "design.part_count",
-                                count = count
-                            ))
-                            .wrap(),
-                        );
-                    }
-                },
-            );
-        }
-        if let Some(id) = assignment {
-            self.assign_design_material(objects, Some(id), ui.ctx());
-        }
-        if ui
-            .add_sized(
-                [ui.available_width(), ui.spacing().interact_size.y],
-                egui::Button::new(tr!("design.add_material")),
-            )
-            .clicked()
-        {
-            self.general_settings
-                .stock
-                .wood
-                .push(stock_settings::Stock::default());
-            self.general_settings.section = settings::Section::StockPricing;
-            sidebar::set_section_open(ui.ctx(), "settings/stock/wood", true);
-            self.settings_open = true;
-        }
-        ui.add_space(8.);
     }
 
     fn selected_part_id(&self) -> Option<u64> {
@@ -4989,7 +4764,10 @@ impl BenchUpApp {
         } else {
             None
         };
+        let material_selection_shown = self.doc.display.face_style == benchup_core::FaceStyle::Materials
+            && sidebar::remembered_section_open(ui.ctx(), "materials").unwrap_or(false);
         if side == sidebar::InspectorSide::Right
+            && !material_selection_shown
             && (part.is_some() || self.selected.is_empty() && !self.inspector_layout.is_empty(side))
         {
             self.sidebar_selection_heading(ui, part);
@@ -5273,7 +5051,7 @@ impl BenchUpApp {
                     false,
                 )
                 .and_then(|(id, _, _)| {
-                    if self.tool == Tool::Paint && self.paint_target == PaintTarget::Group {
+                    if self.paint_target != PaintTarget::Face {
                         self.doc
                             .model
                             .entity_in_context(id)

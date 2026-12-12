@@ -63,7 +63,7 @@ pub(in crate::app) struct OutlinerCache {
     measurements_revision: Option<u64>,
     measurements: BTreeMap<u64, Option<PartSize>>,
     matching_parts_revision: Option<u64>,
-    matching_parts: BTreeMap<u64, usize>,
+    matching_parts: BTreeMap<u64, std::sync::Arc<[u64]>>,
     query: String,
     filtered_objects: Option<BTreeSet<u64>>,
     #[cfg(test)]
@@ -359,6 +359,15 @@ impl OutlinerCache {
         revision: u64,
         id: u64,
     ) -> usize {
+        self.identical_parts(model, revision, id).len()
+    }
+
+    pub(in crate::app) fn identical_parts(
+        &mut self,
+        model: &Model,
+        revision: u64,
+        id: u64,
+    ) -> &[u64] {
         if self.matching_parts_revision != Some(revision) {
             let mut matches = BTreeMap::<_, Vec<_>>::new();
             for object in model
@@ -374,13 +383,13 @@ impl OutlinerCache {
                 .into_values()
                 .filter(|ids| ids.len() > 1)
                 .flat_map(|ids| {
-                    let count = ids.len();
-                    ids.into_iter().map(move |id| (id, count))
+                    let group: std::sync::Arc<[u64]> = ids.as_slice().into();
+                    ids.into_iter().map(move |id| (id, group.clone()))
                 })
                 .collect();
             self.matching_parts_revision = Some(revision);
         }
-        self.matching_parts.get(&id).copied().unwrap_or_default()
+        self.matching_parts.get(&id).map_or(&[], |group| group.as_ref())
     }
 
     fn measurements_for_revision(&mut self, revision: u64) -> &mut BTreeMap<u64, Option<PartSize>> {

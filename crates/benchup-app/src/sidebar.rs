@@ -12,9 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{
-    OutlinerCache, PartSize, format_compact_length, format_row_size, part_shape_label,
-};
+pub(super) use outliner::{OutlinerCache, PartSize, format_compact_length, part_shape_label};
 
 #[path = "inspector_docking.rs"]
 mod docking;
@@ -89,6 +87,7 @@ pub(super) struct InspectorPreferences {
     router_rates: time_estimates::RouterRates,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    material_brush: Option<materials_sidebar::Brush>,
     sketch_stock_id: Option<benchup_core::MaterialId>,
     sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
@@ -168,6 +167,7 @@ impl Default for InspectorPreferences {
             router_rates: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            material_brush: None,
             sketch_stock_id: None,
             sketch_stock_lock_overrides: Default::default(),
             wood_type_filters: Default::default(),
@@ -1133,13 +1133,17 @@ pub(super) fn rename_item_section(ctx: &egui::Context, from: &str, to: &str) {
     });
 }
 
-pub(super) fn restore_section(ctx: &egui::Context, id: egui::Id, key: &str, default_open: bool) {
-    let open = ctx.data_mut(|data| {
+pub(super) fn remembered_section_open(ctx: &egui::Context, key: &str) -> Option<bool> {
+    ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<SectionMemory>(section_memory_id())
             .0
             .get(key)
             .copied()
-    });
+    })
+}
+
+pub(super) fn restore_section(ctx: &egui::Context, id: egui::Id, key: &str, default_open: bool) {
+    let open = remembered_section_open(ctx, key);
     let mut state =
         egui::collapsing_header::CollapsingState::load_with_default_open(ctx, id, default_open);
     if let Some(open) = open {
@@ -1312,6 +1316,7 @@ impl BenchUpApp {
         self.router_rates.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
+        self.material_brush = preferences.material_brush;
         self.wood_type_filters = preferences.wood_type_filters.clone();
         self.inspector = preferences.visible;
         let restore_width = |width: f32| {
@@ -1453,6 +1458,7 @@ impl BenchUpApp {
             router_rates: self.router_rates,
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
+            material_brush: self.material_brush,
             sketch_stock_id: self.sketch_stock_id,
             sketch_stock_lock_overrides: self.sketch_stock_lock_overrides.clone(),
             wood_type_filters: self.wood_type_filters.clone(),
@@ -1990,7 +1996,7 @@ mod preference_tests {
                         },
                     );
                     let header = panel.inner;
-                    let rect = inspector_header_action_rect(header.rect);
+                    let rect = inspector_header_action_rect(header.rect, HEADER_ACTION_SIZE);
                     let mut action = ui.new_child(
                         egui::UiBuilder::new()
                             .id_salt("test_estimate_menu")
@@ -5247,7 +5253,7 @@ mod preference_tests {
         }
         assert!(click(
             &ctx,
-            inspector_header_action_rect(header).center(),
+            inspector_header_action_rect(header, HEADER_ACTION_SIZE).center(),
         ));
         assert!(open(&ctx));
         click(&ctx, header.center());
@@ -5483,6 +5489,55 @@ mod preference_tests {
             assert_eq!(reloaded.doc.model, model);
             assert!(!reloaded.project.modified);
         }
+    }
+
+    #[test]
+    fn materials_controls_restore_without_changing_the_project() {
+        let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.material_brush, None);
+        assert!(!old.sections.contains_key("materials/treatment_details"));
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut doc = Document::default();
+        let brush = materials_sidebar::Brush {
+            project: benchup_core::MaterialId::new_v4(),
+            material: benchup_core::MaterialId::new_v4(),
+        };
+        doc.project_id = Some(brush.project);
+        doc.model.stock_materials.insert(brush.material, benchup_core::StockMaterial {
+            name: "Oak".into(),
+            dimensions: [270, 3000, 24000],
+        });
+        let mut app = BenchUpApp::with_document(doc.clone(), None, true);
+        app.doc.display.face_style = FaceStyle::Materials;
+        app.material_brush = Some(brush);
+        app.paint_target = PaintTarget::Material;
+        app.set_tool(Tool::Paint);
+        set_section_open(&ctx, "materials/treatment_details", true);
+        remember_scroll(&ctx, "materials/add_catalog", egui::vec2(0., 120.));
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        assert_eq!(app.doc.model, doc.model);
+
+        let ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(doc.clone(), None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(restored.tool, Tool::Paint);
+        assert_eq!(restored.paint_target, PaintTarget::Material);
+        assert_eq!(restored.active_material_brush(), Some(brush.material));
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.push_id("floating_materials", |ui| {
+                assert_eq!(restored_header_open(ui, "materials/treatment_details", false), Some(true));
+            });
+        });
+        assert_eq!(restored.current_inspector_preferences(&ctx)
+            .scroll_positions["materials/add_catalog"], [0., 120.]);
+        doc.project_id = Some(benchup_core::MaterialId::new_v4());
+        let mut unrelated = BenchUpApp::with_document(doc, None, true);
+        unrelated.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(unrelated.active_material_brush(), None);
     }
 
     #[test]
@@ -5790,7 +5845,7 @@ impl InspectorSection {
             Self::View => tr!("sidebar.view"),
             Self::Units => tr!("sidebar.units"),
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
-            Self::Materials => tr!("sidebar.materials"),
+            Self::Materials => tr!("design.project_materials"),
             Self::Appearance => tr!("app.appearance"),
             Self::Router => tr!("router.router"),
             Self::Joints => tr!("sidebar.joints"),
@@ -5827,6 +5882,7 @@ pub(super) const INSPECTOR_MARGIN: i8 = 10;
 
 const HEADER_CHEVRON_WIDTH: f32 = 36.;
 const HEADER_ACTION_SIZE: f32 = 32.;
+const MATERIAL_ADD_WIDTH: f32 = 64.;
 const INSPECTOR_BODY: &str = "inspector_section_body";
 
 fn inspector_body<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -5859,13 +5915,13 @@ fn inspector_header_rect(ui: &mut egui::Ui) -> Rect {
     rect
 }
 
-fn inspector_header_action_rect(header: Rect) -> Rect {
+fn inspector_header_action_rect(header: Rect, width: f32) -> Rect {
     Rect::from_center_size(
         egui::pos2(
-            header.right() - HEADER_CHEVRON_WIDTH - HEADER_ACTION_SIZE / 2.,
+            header.right() - HEADER_CHEVRON_WIDTH - width / 2.,
             header.center().y,
         ),
-        Vec2::splat(HEADER_ACTION_SIZE),
+        egui::vec2(width, HEADER_ACTION_SIZE),
     )
 }
 
@@ -5873,6 +5929,7 @@ fn inspector_header_action_rect(header: Rect) -> Rect {
 enum InspectorHeaderAction {
     None,
     BeforeChevron,
+    AddBeforeChevron,
     AtRight,
 }
 
@@ -5943,12 +6000,11 @@ fn inspector_header(
     } else {
         rect.right()
     };
-    let title_right = if matches!(action, InspectorHeaderAction::BeforeChevron) {
-        inspector_header_action_rect(rect).left()
-    } else if openness.is_some() {
-        trailing_edge - HEADER_CHEVRON_WIDTH
-    } else {
-        trailing_edge
+    let title_right = match action {
+        InspectorHeaderAction::BeforeChevron => inspector_header_action_rect(rect, HEADER_ACTION_SIZE).left(),
+        InspectorHeaderAction::AddBeforeChevron => inspector_header_action_rect(rect, MATERIAL_ADD_WIDTH).left(),
+        _ if openness.is_some() => trailing_edge - HEADER_CHEVRON_WIDTH,
+        _ => trailing_edge,
     };
     let mut font = if nested {
         egui::TextStyle::Button.resolve(ui.style())
@@ -6054,7 +6110,7 @@ pub(super) fn inspector_section_with_remove(
             false,
             false,
         );
-        let remove_rect = inspector_header_action_rect(rect);
+        let remove_rect = inspector_header_action_rect(rect, HEADER_ACTION_SIZE);
         let colors = Palette::for_ui(ui);
         let remove = ui
             .put(
@@ -6106,7 +6162,8 @@ fn inspector_section_sized<R>(
         .find(|section| section.id() == key)
         .map_or(primary, InspectorSection::default_open);
     let action = match key {
-        "materials" | "time_cost_estimates" => InspectorHeaderAction::BeforeChevron,
+        "materials" => InspectorHeaderAction::AddBeforeChevron,
+        "time_cost_estimates" => InspectorHeaderAction::BeforeChevron,
         "outliner" => InspectorHeaderAction::AtRight,
         _ => InspectorHeaderAction::None,
     };

@@ -912,7 +912,9 @@ impl BenchUpApp {
             self.parts_add_menu(&mut action_ui, rect);
         }
         if matches!(section, InspectorSection::Materials | InspectorSection::TimeCostEstimates) {
-            let rect = inspector_header_action_rect(header.rect);
+            let adding_material = section == InspectorSection::Materials;
+            let width = if adding_material { MATERIAL_ADD_WIDTH } else { HEADER_ACTION_SIZE };
+            let rect = inspector_header_action_rect(header.rect, width);
             // Use the header's layer so the button follows sticky and floating headers.
             let mut action_ui = panel_ui.new_child(
                 egui::UiBuilder::new()
@@ -922,39 +924,39 @@ impl BenchUpApp {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             action_ui.set_clip_rect(panel_ui.clip_rect().intersect(header.rect));
+            let label = if adding_material {
+                tr!("common.add")
+            } else {
+                tr!("inspector_docking.section_actions")
+            };
+            let button = if adding_material {
+                egui::Button::new(RichText::new(label).color(colors.accent).size(12.)).truncate()
+            } else {
+                egui::Button::new(icons::ellipsis_atom(colors.muted))
+            };
             let menu_button = action_ui
                 .put(
                     rect,
-                    egui::Button::new(icons::ellipsis_atom(colors.muted))
+                    button
                         .min_size(rect.size())
                         .stroke(Stroke::NONE)
                         // The menu owns pointer gestures within its target.
                         .sense(Sense::click_and_drag()),
                 )
-                .on_hover_text(tr!("inspector_docking.section_actions"));
+                .on_hover_text(if adding_material { tr!("design.add_material") } else { label });
             menu_button.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::Role::Button,
                     action_ui.is_enabled(),
-                    tr!("inspector_docking.section_actions"),
+                    label,
                 )
             });
             egui::Popup::menu(&menu_button)
                 .align(egui::emath::RectAlign::BOTTOM_END)
                 .style(Self::menu_style)
                 .show(|ui| {
-                    if section == InspectorSection::Materials {
-                        if ui
-                            .button(tr!("inspector_docking.settings"))
-                            .on_hover_text(
-                                tr!("inspector_docking.manage_available_stock_materials_sizes_and_prices"),
-                            )
-                            .clicked()
-                        {
-                            self.general_settings.section = settings::Section::StockPricing;
-                            self.settings_open = true;
-                            ui.close();
-                        }
+                    if adding_material {
+                        self.project_materials_menu(ui);
                     } else if ui
                         .add_enabled(!self.project.blocked(), egui::Button::new(tr!("inspector_docking.generate_pdf")))
                         .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))

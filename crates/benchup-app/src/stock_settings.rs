@@ -7,7 +7,7 @@ use crate::test_ui::ContextExt as _;
 use benchup_core::LengthUnit;
 
 /// Purchasing categories; existing stock remains unspecified until classified.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) enum WoodType {
     #[default]
     Unspecified,
@@ -484,7 +484,9 @@ impl BenchUpApp {
                 *materials.entry(id).or_insert(0) += 1;
             }
         }
-        if !materials.is_empty() && self.doc.project_id.is_none() {
+        if (!materials.is_empty() || !self.doc.model.stock_materials.is_empty())
+            && self.doc.project_id.is_none()
+        {
             self.doc.project_id = Some(benchup_core::MaterialId::new_v4());
             document_changed = true;
         }
