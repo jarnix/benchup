@@ -895,6 +895,7 @@ impl Outliner<'_> {
             PartMaterial::None => None,
         };
         let swatch = stock.map(|(id, stock)| self.stock.wood_color(id, stock));
+        let is_component = icon == "component";
         let icon = if icon == "group" && paint_color.is_some() {
             "group_filled"
         } else {
@@ -983,6 +984,10 @@ impl Outliner<'_> {
                 let column_gap = 10.;
                 let button = if object.is_some() || measurement.is_some() {
                     let align_with_material = self.by_material && object.is_some();
+                    // Material swatches and headings can replace the leading type icon.
+                    let show_component_marker =
+                        is_component && (swatch.is_some() || align_with_material);
+                    let marker_width = if show_component_marker { 18. } else { 0. };
                     let icon_width = if align_with_material {
                         0.
                     } else {
@@ -996,7 +1001,8 @@ impl Outliner<'_> {
                     };
                     // Give long measurements a compact column without pushing the name off
                     // the row or changing the alignment when an assembly is expanded.
-                    let dimension_budget = (text_width - 56.).max(text_width * 0.6);
+                    let dimension_width = (text_width - marker_width).max(0.);
+                    let dimension_budget = (dimension_width - 56.).max(dimension_width * 0.6);
                     let dimensions = measurement.map(|value| {
                         egui::WidgetText::from(
                             RichText::new(value)
@@ -1018,7 +1024,7 @@ impl Outliner<'_> {
                     } else {
                         0.
                     };
-                    let name_width = (text_width - dimension_slot - name_indent).max(0.);
+                    let name_width = (dimension_width - dimension_slot - name_indent).max(0.);
                     let body = egui::Atom::paint(
                         egui::vec2(text_width, ui.text_style_height(&egui::TextStyle::Button)),
                         move |ui, args| {
@@ -1030,11 +1036,23 @@ impl Outliner<'_> {
                             );
                             let center_y = args.rect.center().y;
                             let left = egui::pos2(args.rect.left() + name_indent, center_y);
+                            let name_size = name.size();
                             ui.painter().galley(
-                                Align2::LEFT_CENTER.anchor_size(left, name.size()).min,
+                                Align2::LEFT_CENTER.anchor_size(left, name_size).min,
                                 name,
                                 args.fallback_text_color,
                             );
+                            if show_component_marker {
+                                let center =
+                                    left + egui::vec2(name_size.x.min(name_width) + 11., 0.);
+                                icons::sized_line_icon(
+                                    ui.painter(),
+                                    center,
+                                    "component",
+                                    dim_color,
+                                    24.,
+                                );
+                            }
                             if let Some(dimensions) = &dimensions {
                                 let right = egui::pos2(args.rect.right(), center_y);
                                 ui.painter().galley(
@@ -2296,9 +2314,21 @@ mod tests {
                 assert_eq!(dimensions.len(), 2);
                 assert!((dimensions[0].right() - dimensions[1].right()).abs() <= 1.);
                 for (name, lengths) in ["Cabinet", "Handle"].into_iter().zip(dimensions) {
+                    let is_component = name == "Handle";
                     let name = text_bounds(name);
                     assert_eq!(name.len(), 1);
                     assert!((name[0].center().y - lengths.center().y).abs() <= 1.);
+                    let has_component_marker = output.shapes.iter().any(|shape| {
+                        let egui::Shape::Mesh(mesh) = &shape.shape else {
+                            return false;
+                        };
+                        let bounds = mesh.calc_bounds();
+                        bounds.left() > name[0].right()
+                            && bounds.right() < lengths.left()
+                            && (bounds.center().y - name[0].center().y).abs() <= 1.
+                            && shape.clip_rect.contains_rect(bounds)
+                    });
+                    assert_eq!(has_component_marker, is_component);
                 }
 
                 let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
