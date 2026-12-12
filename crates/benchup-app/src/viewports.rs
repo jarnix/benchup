@@ -237,14 +237,13 @@ impl BenchUpApp {
             .as_ref()
             .and_then(|transition| transition.sample(&self.doc.camera, now));
         let transitioning = motion.is_some();
-        if transitioning {
+        let show_live_snap = if transitioning {
             ctx.request_repaint();
+            false
         } else {
             self.view_transition = None;
-            if !touch_navigation {
-                self.viewport_input(&ctx, &response);
-            }
-        }
+            !touch_navigation && self.viewport_input(&ctx, &response)
+        };
         if !touch_navigation
             && !ctx
                 .input(|i| i.pointer.hover_pos())
@@ -262,7 +261,7 @@ impl BenchUpApp {
         // and the shared preferences keep the exact destination.
         let destination = motion.map(|camera| std::mem::replace(&mut self.doc.camera, camera));
         if self.gpu_ready {
-            self.paint_scene(ui, rect);
+            self.paint_scene_with_background(ui, rect, true, show_live_snap);
         } else {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),

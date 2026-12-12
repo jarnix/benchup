@@ -5566,19 +5566,22 @@ impl BenchUpApp {
         Some(pos)
     }
 
-    fn viewport_input(&mut self, ctx: &egui::Context, response: &egui::Response) {
+    /// Process canvas input and report whether to draw the live snap marker.
+    fn viewport_input(&mut self, ctx: &egui::Context, response: &egui::Response) -> bool {
         if self.tool == Tool::Walk {
             self.walk_viewport_input(ctx, response);
-            return;
+            return false;
         }
-        if self.fastener_handle_under_pointer(ctx,response.rect) { return; }
+        if self.fastener_handle_under_pointer(ctx, response.rect) {
+            return false;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.updates.open {
-            return;
+            return false;
         }
 
         if self.project.blocked() || self.screenshot.open {
-            return;
+            return false;
         }
         if self.settings_open
             || self.help
@@ -5599,7 +5602,7 @@ impl BenchUpApp {
             if self.tool == Tool::GrainDirection {
                 self.snap = None;
             }
-            return;
+            return false;
         }
         let events = ctx.input(|i| i.events.clone());
         let focused = ctx.input(|i| i.focused);
@@ -5617,11 +5620,11 @@ impl BenchUpApp {
             if self.tool == Tool::GrainDirection {
                 self.snap = None;
             }
-            return;
+            return false;
         }
         if response.enabled() && self.joint_marker_under_pointer(ctx, response.rect) {
             self.zoom_viewport(ctx);
-            return;
+            return false;
         }
         let mut refresh_pointer = !events
             .iter()
@@ -5923,7 +5926,7 @@ impl BenchUpApp {
                                         hits.first().copied(),
                                         additive || modifiers.shift,
                                     ) {
-                                        return;
+                                        return false;
                                     }
                                 } else if additive || modifiers.shift {
                                     self.selection_click = None;
@@ -6071,7 +6074,9 @@ impl BenchUpApp {
             .as_ref()
             .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Compass { .. }));
         let over_section = self.section_drag.is_some() || ctx.input(|i| i.pointer.hover_pos()).is_some_and(|pos| self.section_handle_at(pos));
-        if !response.contains_pointer() || over_compass || compass_drag || over_section {
+        let over_canvas =
+            response.contains_pointer() && !over_compass && !compass_drag && !over_section;
+        if !over_canvas {
             self.hover = None;
             self.flip_hover = None;
             if self.tool == Tool::GrainDirection {
@@ -6087,6 +6092,8 @@ impl BenchUpApp {
                 self.update_pointer(pos);
             }
         }
+        // Keep the last snap for the drawing preview and keyboard input.
+        over_canvas && response.hovered()
     }
 
     fn paint_tool_cursor(&self, ctx: &egui::Context, response: &egui::Response) {
@@ -6199,11 +6206,18 @@ impl BenchUpApp {
         );
     }
 
+    #[cfg(test)]
     fn paint_scene(&mut self, ui: &egui::Ui, rect: Rect) {
-        self.paint_scene_with_background(ui, rect, true);
+        self.paint_scene_with_background(ui, rect, true, true);
     }
 
-    fn paint_scene_with_background(&mut self, ui: &egui::Ui, rect: Rect, background: bool) {
+    fn paint_scene_with_background(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        background: bool,
+        show_live_snap: bool,
+    ) {
         let evaluated = self.history_preview.is_some()
             || self
                 .modeling
@@ -6233,7 +6247,7 @@ impl BenchUpApp {
             }
         }
         if !evaluated {
-            self.paint_evaluated_scene(ui, rect, background);
+            self.paint_evaluated_scene(ui, rect, background, show_live_snap);
             return;
         }
         // All scene helpers see the same evaluated geometry while painting.
@@ -6241,7 +6255,7 @@ impl BenchUpApp {
         std::mem::swap(&mut self.face_cache, &mut self.render_face_cache);
         std::mem::swap(&mut self.entity_cache, &mut self.render_entity_cache);
         std::mem::swap(&mut self.picking_cache, &mut self.render_picking_cache);
-        self.paint_evaluated_scene(ui, rect, background);
+        self.paint_evaluated_scene(ui, rect, background, show_live_snap);
         std::mem::swap(&mut self.face_cache, &mut self.render_face_cache);
         std::mem::swap(&mut self.entity_cache, &mut self.render_entity_cache);
         std::mem::swap(&mut self.picking_cache, &mut self.render_picking_cache);
@@ -6286,7 +6300,13 @@ impl BenchUpApp {
         }
     }
 
-    fn paint_evaluated_scene(&mut self, ui: &egui::Ui, rect: Rect, background: bool) {
+    fn paint_evaluated_scene(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        background: bool,
+        show_live_snap: bool,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         let _profile = viewport_benchmark::scope("scene");
         self.refresh_scale_cage(ui.ctx());
@@ -7153,7 +7173,8 @@ impl BenchUpApp {
                 }
             }
         }
-        let modeling_anchor = matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::Offset | Tool::PushPull)
+        let modeling_anchor = show_live_snap
+            && matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::Offset | Tool::PushPull)
             && self.modeling.is_none()
             && self.paste_preview.is_none()
             && !self.navigating()
@@ -7172,7 +7193,9 @@ impl BenchUpApp {
                 p.circle_filled(point, 3.5, colors.paper);
                 p.circle_stroke(point, 3.5, Stroke::new(1.5, colors.ink));
             }
-            let live_snap = if modeling_start.is_some() {
+            let live_snap = if !show_live_snap {
+                None
+            } else if modeling_start.is_some() {
                 self.modeling_preview_snap()
             } else {
                 self.line_preview_snap()

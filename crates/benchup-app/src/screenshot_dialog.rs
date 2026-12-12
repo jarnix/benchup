@@ -578,7 +578,7 @@ impl Capture {
                         retained.paint(ui, scene, &camera);
                     } else if let Some(app) = &mut app {
                         app.doc.camera = camera.clone();
-                        app.paint_scene_with_background(ui, scene, false);
+                        app.paint_scene_with_background(ui, scene, false, false);
                     }
                     ui.painter().text(
                         egui::pos2(16., 16.),

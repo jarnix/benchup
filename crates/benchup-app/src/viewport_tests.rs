@@ -133,6 +133,54 @@ fn shape_and_materials_have_a_separate_group_before_camera_buttons() {
 }
 
 #[test]
+fn live_snap_marker_hides_over_viewport_buttons_and_returns_to_the_canvas() {
+    let mut harness = UiHarness::new();
+    harness.app.set_tool(Tool::Rectangle);
+    harness.app.doc.snap_to_axes = false;
+    harness.app.doc.snap_to_geometry = false;
+    let viewport = harness.app.viewport;
+    let buttons = [
+        tr!("design.shape"),
+        tr!("sidebar.materials"),
+        tr!("viewports.three_d"),
+    ]
+    .map(|label| harness.label_in(label, viewport));
+    let center = viewport.center();
+    let point = center + egui::vec2(75., 55.);
+    harness.click(center);
+    assert!(harness.app.drawing.is_some());
+
+    let has_label = |output: &egui::FullOutput| {
+        output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.text == Inference::Plane.label())
+        })
+    };
+    let has_circle = |output: &egui::FullOutput| {
+        output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(circle)
+                if circle.radius == 4. && circle.center.distance(point) < 1.)
+        })
+    };
+    for button in buttons {
+        let canvas = harness.frame(vec![egui::Event::PointerMoved(point)]);
+        assert!(has_label(&canvas));
+        assert!(has_circle(&canvas));
+        let snap = harness.app.snap.unwrap();
+        assert_eq!(snap.kind, Inference::Plane);
+
+        let over_button = harness.frame(vec![egui::Event::PointerMoved(button)]);
+        assert!(!has_label(&over_button));
+        assert!(!has_circle(&over_button));
+        assert_eq!(harness.app.snap.unwrap().point, snap.point);
+        assert!(harness.app.drawing.is_some());
+    }
+    let canvas = harness.frame(vec![egui::Event::PointerMoved(point)]);
+    assert!(has_label(&canvas));
+    assert!(has_circle(&canvas));
+}
+
+#[test]
 fn quick_view_and_surface_controls_work_during_an_orbit_drag() {
     use egui::accesskit::{Action, ActionRequest, TreeId};
 
