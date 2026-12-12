@@ -1399,6 +1399,10 @@ fn axis_target(
     world: bool,
 ) -> Option<AxisTarget> {
     let screen_origin = view.project(origin)?;
+    let drag = cursor - screen_origin;
+    // Give all three drawing directions the same screen-space tolerance.
+    // Widen the corridor with the drag so distant targets need less precision.
+    let tolerance = (6. + drag.length() * 0.06).clamp(10., 18.);
     let targets = [Axis::X, Axis::Y, Axis::Z].map(|axis| {
         let screen_direction = view
             .project(origin + axis.vector() * camera.distance)
@@ -1408,11 +1412,9 @@ fn axis_target(
             return None;
         }
         let projected = screen_origin
-            + screen_direction
-                * ((cursor - screen_origin).dot(screen_direction)
-                    / screen_direction.length_squared());
+            + screen_direction * (drag.dot(screen_direction) / screen_direction.length_squared());
         let distance = projected.distance(cursor);
-        if distance > 10. {
+        if distance > tolerance {
             return None;
         }
         let point = view.ray(projected).axis(origin, axis.vector())?;
@@ -1428,10 +1430,15 @@ fn axis_target(
             distance,
         })
     });
+    // Weight foreshortening by at most half a pixel to resolve overlapping axes.
+    let view_direction = view.ray(screen_origin).direction;
+    let score = |target: &AxisTarget| {
+        target.distance + 0.5 * view_direction.dot(target.axis.vector()).abs()
+    };
     let mut target = targets
         .iter()
         .flatten()
-        .min_by(|a, b| a.distance.total_cmp(&b.distance))
+        .min_by(|a, b| score(a).total_cmp(&score(b)))
         .copied()?;
     // Nearby world axes share an exact intersection. Acquire it even when
     // geometry snapping is disabled, rather than sliding along just one axis.
@@ -1568,6 +1575,74 @@ fn query_visible_opaque(
             |q| q.occlusion_depth(ray, false),
         )
         .is_none_or(|t| t + 1e-5 >= point.distance(ray.origin))
+}
+
+#[cfg(test)]
+mod axis_target_tests {
+    use super::*;
+
+    #[test]
+    fn each_projected_axis_acquires_and_releases_at_the_same_screen_distance() {
+        let model = Model::default();
+        let size = DVec2::new(1100., 800.);
+        for projection in [crate::Projection::Perspective, crate::Projection::Parallel] {
+            let camera = Camera {
+                projection,
+                ..Camera::default()
+            };
+            let origin = camera.project(DVec3::ZERO, size).unwrap();
+            for start in [None, Some(DVec3::ZERO)] {
+                let infer_at = |cursor| {
+                    infer_with_snapping(&model, &camera, size, cursor, start, None, false, true)
+                        .unwrap()
+                };
+                // Sweep across both sides of the vertical direction between horizontal targets.
+                for axis in [Axis::X, Axis::Z, Axis::Y, Axis::Z] {
+                    let direction =
+                        (camera.project(axis.vector(), size).unwrap() - origin).normalize();
+                    let across = DVec2::new(-direction.y, direction.x);
+                    let expected = if start.is_some() {
+                        Inference::Axis(axis)
+                    } else {
+                        Inference::OnAxis(axis)
+                    };
+                    for sign in [-1., 1.] {
+                        let along = origin + direction * (180. * sign);
+                        let snap = infer_at(along + across * 13.);
+                        assert_eq!(snap.kind, expected, "{projection:?} {start:?} {sign}");
+                        assert!(camera.project(snap.point, size).unwrap().distance(along) < 1e-7);
+                        assert_eq!(infer_at(along + across * 24.).kind, Inference::Plane);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn overlapping_axes_favor_the_one_seen_more_side_on() {
+        let model = Model::default();
+        let size = DVec2::new(1100., 800.);
+        for (pitch, axis) in [(0.35, Axis::Z), (0.95, Axis::X)] {
+            let camera = Camera {
+                yaw: 0.,
+                pitch,
+                ..Camera::default()
+            };
+            let cursor = camera.project(DVec3::ZERO, size).unwrap() - DVec2::Y * 100.;
+            let snap = infer_with_snapping(
+                &model,
+                &camera,
+                size,
+                cursor,
+                Some(DVec3::ZERO),
+                None,
+                false,
+                true,
+            )
+            .unwrap();
+            assert_eq!(snap.kind, Inference::Axis(axis));
+        }
+    }
 }
 
 #[cfg(test)]

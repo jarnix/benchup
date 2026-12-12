@@ -1446,11 +1446,14 @@ impl BenchUpApp {
         );
         if let Some(snap) = inferred.filter(|snap| {
             snap.kind != Inference::Plane
-                // A soft local axis must not pull a shape off its starting face.
+                // An unlocked shape can follow a visible axis off its starting face.
                 && !(self.lock.is_none()
                     && matches!(snap.kind, Inference::Axis(_))
                     && drawing.on_surface
-                    && (snap.point - drawing.origin).dot(drawing.surface_normal).abs() > 1e-6)
+                    && (snap.point - drawing.origin).dot(drawing.surface_normal).abs() > 1e-6
+                    && !self.picking_cache.visible(
+                        &self.face_cache, &self.entity_cache, &self.doc.camera, size, snap.point,
+                    ))
                 && (self.lock.is_none()
                     || (snap.point - drawing.origin).dot(drawing.normal).abs() < 1e-6)
         }) {
