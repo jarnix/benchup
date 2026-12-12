@@ -46,7 +46,7 @@ impl RailColors {
 }
 
 // Separate creation and navigation from modeling, then separate the utility tools.
-pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [4, 7];
+pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [3, 6];
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
@@ -415,7 +415,7 @@ impl BenchUpApp {
         }
         let tool = self.tool_for_rail_slot(slot);
         let groups: &[&[Tool]] = match slot {
-            Tool::Line => &[&Tool::DRAWING],
+            Tool::Line => &Tool::DRAWING_GROUPS,
             Tool::Scale => &Tool::ADVANCED_GROUPS,
             _ => &[],
         };
@@ -434,6 +434,7 @@ impl BenchUpApp {
             egui::Popup::close_all(ui.ctx());
         }
         let label = match slot {
+            Tool::Line => tr!("sketch.tool"),
             Tool::Scale => tr!("tools.advanced"),
             _ => tool.label(),
         };

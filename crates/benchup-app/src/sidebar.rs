@@ -90,6 +90,7 @@ pub(super) struct InspectorPreferences {
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
+    sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
     last_seen_release_notes: Option<String>,
     display: Option<DisplaySettings>,
@@ -168,6 +169,7 @@ impl Default for InspectorPreferences {
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             sketch_stock_id: None,
+            sketch_stock_lock_overrides: Default::default(),
             wood_type_filters: Default::default(),
             last_seen_release_notes: None,
             display: None,
@@ -418,11 +420,11 @@ mod guide_preference_tests {
         );
         app.restore_inspector_preferences(&ctx, Some(&storage));
         assert_eq!(
-            &app.tool_rail_order[..4],
-            &[Tool::Line, Tool::Select, Tool::Sketch, Tool::Orbit]
+            &app.tool_rail_order[..3],
+            &[Tool::Line, Tool::Select, Tool::Orbit]
         );
         assert!(!app.tool_rail_order.contains(&Tool::Erase));
-        assert_eq!(app.tool_rail_separators, vec![1, 3, 4]);
+        assert_eq!(app.tool_rail_separators, vec![1, 2, 3]);
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
         assert!(!app.project.modified);
@@ -480,7 +482,7 @@ mod guide_preference_tests {
         );
         assert_eq!(app.tool_rail_order.iter().filter(|&&t| t == Tool::Scale).count(), 1);
         assert!(!app.tool_rail_order.contains(&Tool::Offset));
-        assert_eq!(app.tool_rail_separators, vec![0, 2, 4]);
+        assert_eq!(app.tool_rail_separators, vec![0, 2, 3]);
         assert_eq!(app.tool, Tool::Scale);
         assert_eq!(app.advanced_tool, Tool::Scale);
 
@@ -554,13 +556,13 @@ mod guide_preference_tests {
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.restore_inspector_preferences(&ctx, Some(&storage));
             assert_eq!(
-                &app.tool_rail_order[..4],
-                &[Tool::Move, Tool::Select, Tool::Sketch, Tool::Scale]
+                &app.tool_rail_order[..3],
+                &[Tool::Move, Tool::Select, Tool::Scale]
             );
             for tool in [Tool::Paint, Tool::WoodGlue, Tool::Router] {
                 assert!(!app.tool_rail_order.contains(&tool));
             }
-            assert_eq!(app.tool_rail_separators, vec![1, 4]);
+            assert_eq!(app.tool_rail_separators, vec![1, 3]);
 
             app.reorder_rail_tool(Tool::Scale, 0);
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -613,31 +615,35 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn sketch_migrates_out_of_line_and_remembers_its_own_position() {
+    fn stock_moves_into_sketch_and_persists_as_the_last_drawing_tool() {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let legacy = InspectorPreferences {
-            tool_rail_order: vec![Tool::Orbit, Tool::Select, Tool::Line],
-            tool_rail_order_revision: 2,
-            tool_rail_separators: Some(vec![2]),
-            tools: ToolPreferences { active: Tool::Sketch, drawing: Tool::Sketch, ..Default::default() },
+            tool_rail_order: vec![Tool::Orbit, Tool::Sketch, Tool::Select, Tool::Line],
+            tool_rail_order_revision: 4,
+            tool_rail_separators: Some(vec![1, 2, 3]),
+            tools: ToolPreferences { active: Tool::Sketch, drawing: Tool::Circle, ..Default::default() },
             ..Default::default()
         };
         eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         assert_eq!(app.tool, Tool::Sketch);
-        assert_eq!(app.drawing_tool, Tool::Line);
-        assert_eq!(&app.tool_rail_order[..4], &[Tool::Orbit, Tool::Select, Tool::Sketch, Tool::Line]);
-        assert_eq!(app.tool_rail_separators, vec![3]);
+        assert_eq!(app.drawing_tool, Tool::Sketch);
+        assert_eq!(&app.tool_rail_order[..3], &[Tool::Orbit, Tool::Select, Tool::Line]);
+        assert!(!app.tool_rail_order.contains(&Tool::Sketch));
+        assert_eq!(app.tool_rail_separators, vec![1, 2]);
 
-        app.reorder_rail_tool(Tool::Sketch, 0);
+        app.set_tool(Tool::Select);
+        app.reorder_rail_tool(Tool::Line, 0);
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
         assert!(!app.project.modified);
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool_rail_order[0], Tool::Sketch);
+        assert_eq!(restored.tool, Tool::Select);
+        assert_eq!(restored.drawing_tool, Tool::Sketch);
+        assert_eq!(restored.tool_rail_order[0], Tool::Line);
         assert_eq!(restored.tool_rail_order, app.tool_rail_order);
         assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
     }
@@ -812,9 +818,9 @@ mod guide_preference_tests {
         assert_eq!(app.measurement_tool, Tool::Dimensions);
         assert_eq!(
             &app.tool_rail_order[..4],
-            &[Tool::TapeMeasure, Tool::Orbit, Tool::Select, Tool::Sketch]
+            &[Tool::TapeMeasure, Tool::Orbit, Tool::Select, Tool::Line]
         );
-        assert_eq!(app.tool_rail_separators, vec![0, 1, 4]);
+        assert_eq!(app.tool_rail_separators, vec![0, 1, 3]);
 
         app.reorder_rail_tool(Tool::TapeMeasure, Tool::RAIL.len());
         app.set_tool(Tool::Protractor);
@@ -1231,24 +1237,19 @@ impl BenchUpApp {
         benchup_core::i18n::set_language(&self.general_settings.language);
         preferences.tools.restore(self);
         self.sketch_stock_id = preferences.sketch_stock_id;
+        self.sketch_stock_lock_overrides = preferences.sketch_stock_lock_overrides.clone();
         self.orbit_origin = preferences.orbit_origin;
         let mut order = preferences.tool_rail_order.clone();
         let mut separators = preferences.tool_rail_separators.clone();
-        // Introduce each new slot beside its neighbor in older layouts. A separator
-        // before or after the old neighbor stays on the same side of the pair.
-        for (new_tool, neighbor, after_neighbor) in [
-            (Tool::Sketch, Tool::Select, true),
-            (Tool::TapeMeasure, Tool::Dimensions, false),
-        ] {
-            if !order.contains(&new_tool)
-                && let Some(index) = order.iter().position(|&tool| tool == neighbor)
-            {
-                order.insert(index + usize::from(after_neighbor), new_tool);
-                if let Some(boundaries) = &mut separators {
-                    for boundary in boundaries {
-                        if *boundary > index {
-                            *boundary = boundary.saturating_add(1);
-                        }
+        // Give Measure its own slot beside Dimensions in older layouts.
+        if !order.contains(&Tool::TapeMeasure)
+            && let Some(index) = order.iter().position(|&tool| tool == Tool::Dimensions)
+        {
+            order.insert(index, Tool::TapeMeasure);
+            if let Some(boundaries) = &mut separators {
+                for boundary in boundaries {
+                    if *boundary > index {
+                        *boundary = boundary.saturating_add(1);
                     }
                 }
             }
@@ -1453,6 +1454,7 @@ impl BenchUpApp {
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
             sketch_stock_id: self.sketch_stock_id,
+            sketch_stock_lock_overrides: self.sketch_stock_lock_overrides.clone(),
             wood_type_filters: self.wood_type_filters.clone(),
             last_seen_release_notes: self.release_notes.last_seen_version.clone(),
             display: Some(self.doc.display.clone()),
@@ -2866,6 +2868,52 @@ mod preference_tests {
     }
 
     #[test]
+    fn stock_dimension_defaults_and_viewport_overrides_persist_without_model_edits() {
+        use stock_settings::{DimensionLockOverrides, DimensionLocks, Stock};
+
+        let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(old.sketch_stock_lock_overrides.is_empty());
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let first = Stock::default();
+        let second = Stock::default();
+        let ids = [first.id, second.id];
+        app.general_settings.stock.wood = vec![first, second];
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+
+        let defaults = DimensionLocks { thickness: false, width: true, length: true };
+        storage.flushed = false;
+        app.general_settings.stock.wood[0].dimension_locks = defaults;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+
+        storage.flushed = false;
+        app.sketch_stock_lock_overrides.insert(ids[0], DimensionLockOverrides {
+            thickness: Some(true),
+            width: Some(false),
+            length: None,
+        });
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        assert!(app.doc.history.undo_label().is_none());
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        let stock = restored.sketch_stock().unwrap();
+        assert_eq!(stock.dimension_locks, defaults);
+        assert_eq!(restored.sketch_stock_locks(stock), DimensionLocks {
+            thickness: true,
+            width: false,
+            length: true,
+        });
+        restored.sketch_stock_id = Some(ids[1]);
+        assert_eq!(restored.sketch_stock_locks(restored.sketch_stock().unwrap()), DimensionLocks::default());
+    }
+
+    #[test]
     fn sidebar_tab_survives_immediate_reload_without_changing_group_emphasis() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
@@ -3825,6 +3873,7 @@ mod preference_tests {
             price: 8.25,
             wood_type: Default::default(),
             appearance_color: None,
+            dimension_locks: Default::default(),
         });
         set_section_open(&ctx, "settings/stock/wood", false);
         app.doc.display.grid_auto_size = false;

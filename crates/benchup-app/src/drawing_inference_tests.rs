@@ -595,7 +595,7 @@ fn hovered_endpoints_midpoints_and_edges_supply_axis_references() {
 
 #[test]
 fn every_drawing_tool_can_align_the_first_point_from_hovered_geometry() {
-    for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
+    for tool in Tool::DRAWING {
         for axis in [Axis::X, Axis::Y, Axis::Z] {
             let mut h = Harness::new();
             let point = DVec3::new(2., 3., 2.);

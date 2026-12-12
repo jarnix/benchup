@@ -71,6 +71,7 @@ pub(super) struct Stock {
     pub thickness_mm: f64,
     pub width_mm: f64,
     pub length_mm: f64,
+    pub dimension_locks: DimensionLocks,
     pub price: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub appearance_color: Option<[u8; 3]>,
@@ -85,10 +86,60 @@ impl Default for Stock {
             thickness_mm: 19.,
             width_mm: 89.,
             length_mm: 2440.,
+            dimension_locks: DimensionLocks::default(),
             price: 0.,
             appearance_color: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct DimensionLocks {
+    pub thickness: bool,
+    pub width: bool,
+    pub length: bool,
+}
+
+impl Default for DimensionLocks {
+    fn default() -> Self {
+        Self { thickness: true, width: false, length: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct DimensionLockOverrides {
+    pub thickness: Option<bool>,
+    pub width: Option<bool>,
+    pub length: Option<bool>,
+}
+
+impl DimensionLockOverrides {
+    pub fn resolve(self, defaults: DimensionLocks) -> DimensionLocks {
+        DimensionLocks {
+            thickness: self.thickness.unwrap_or(defaults.thickness),
+            width: self.width.unwrap_or(defaults.width),
+            length: self.length.unwrap_or(defaults.length),
+        }
+    }
+}
+
+const LOCK_BUTTON_WIDTH: f32 = 22.;
+
+pub(super) fn dimension_lock_button(ui: &mut egui::Ui, dimension: &str, locked: bool) -> bool {
+    let action = if locked { tr!("context_menu.unlock") } else { tr!("context_menu.lock") };
+    let label = format!("{dimension} · {action}");
+    let response = ui.add_sized(
+        [LOCK_BUTTON_WIDTH, ui.spacing().interact_size.y],
+        egui::Button::new("").selected(locked).frame_when_inactive(false),
+    );
+    let color = if locked { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    icons::line_icon(ui.painter(), response.rect.center(), if locked { "lock" } else { "unlock" }, color);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), locked, &label)
+    });
+    response.on_hover_text(label).clicked()
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -220,9 +271,9 @@ impl Settings {
                     [
                         Column::at_least(100.),
                         Column::at_least(150.),
-                        Column::at_least(66.),
-                        Column::at_least(66.),
-                        Column::at_least(66.),
+                        Column::at_least(90.),
+                        Column::at_least(90.),
+                        Column::at_least(90.),
                         Column::at_least(112.),
                         Column::at_least(92.),
                         Column::fixed(28.),
@@ -277,23 +328,28 @@ impl Settings {
                                     );
                                 }
                                 2..=4 => {
-                                    let dimension = match column {
-                                        2 => &mut stock.thickness_mm,
-                                        3 => &mut stock.width_mm,
-                                        _ => &mut stock.length_mm,
+                                    let (dimension, locked, label) = match column {
+                                        2 => (&mut stock.thickness_mm, &mut stock.dimension_locks.thickness, tr!("stock_settings.thickness")),
+                                        3 => (&mut stock.width_mm, &mut stock.dimension_locks.width, tr!("stock_settings.width")),
+                                        _ => (&mut stock.length_mm, &mut stock.dimension_locks.length, tr!("stock_settings.length")),
                                     };
-                                    let mut value = *dimension / factor;
-                                    if ui
-                                        .add(
+                                    ui.horizontal(|ui| {
+                                        let mut value = *dimension / factor;
+                                        let width = ui.available_width() - LOCK_BUTTON_WIDTH - ui.spacing().item_spacing.x;
+                                        let height = ui.spacing().interact_size.y;
+                                        if ui.add_sized(
+                                            [width, height],
                                             egui::DragValue::new(&mut value)
                                                 .range((0.01 / factor)..=(1_000_000. / factor))
                                                 .speed(1. / factor)
                                                 .max_decimals(4),
-                                        )
-                                        .changed()
-                                    {
-                                        *dimension = value * factor;
-                                    }
+                                        ).changed() {
+                                            *dimension = value * factor;
+                                        }
+                                        if dimension_lock_button(ui, label, *locked) {
+                                            *locked = !*locked;
+                                        }
+                                    });
                                 }
                                 5 => {
                                     ui.add(currency::price_input(&self.currency, &mut stock.price))
@@ -538,6 +594,7 @@ impl BenchUpApp {
                 .stock
                 .wood
                 .retain(|stock| stock.id != id);
+            self.sketch_stock_lock_overrides.remove(&id);
         }
         if remove || cancel || response.should_close() {
             self.material_removal = None;
@@ -633,6 +690,11 @@ mod tests {
     #[test]
     fn legacy_stock_defaults_to_unspecified_and_all_types_round_trip() {
         let old: Stock = serde_json::from_str(r#"{"name":"Oak","price":12.5}"#).unwrap();
+        assert_eq!(old.dimension_locks, DimensionLocks {
+            thickness: true,
+            width: false,
+            length: false,
+        });
         assert_eq!(old.wood_type, WoodType::Unspecified);
         assert_eq!(old.name, "Oak");
         for wood_type in WoodType::ALL {

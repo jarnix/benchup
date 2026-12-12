@@ -189,7 +189,6 @@ fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32)
     };
     match tool {
         Tool::Select => path(&[(6., 4.), (18., 11.), (12.5, 12.5), (10., 18.), (6., 4.)]),
-        // Sketch places a stock board; Line is the free drawing toolbar slot.
         Tool::Sketch => {
             path(&[(3., 15.), (12., 10.), (21., 15.), (12., 20.), (3., 15.)]);
             path(&[(3., 15.), (3., 13.), (12., 8.), (21., 13.), (21., 15.)]);

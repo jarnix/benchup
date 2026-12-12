@@ -548,6 +548,7 @@ pub struct BenchUpApp {
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
+    sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
     estimate_cache: time_estimates::EstimateCache,
     inspector_order: [sidebar::InspectorSection; sidebar::InspectorSection::COUNT],
@@ -763,6 +764,7 @@ impl BenchUpApp {
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             sketch_stock_id: None,
+            sketch_stock_lock_overrides: Default::default(),
             wood_type_filters: Default::default(),
             estimate_cache: Default::default(),
             inspector_order: sidebar::InspectorSection::ALL,
@@ -1617,20 +1619,25 @@ impl BenchUpApp {
                 return;
             }
         };
-        if self.tool == Tool::Sketch && points.len() >= 4 && self.sketch_fit(&points).is_err() {
-            return; // The live viewport warning stays visible while the user resizes.
-        }
+        let sketch = if self.tool == Tool::Sketch {
+            let Some(rectangle) = self.sketch_rectangle(&points).filter(|r| r.fits) else { return };
+            Some(rectangle)
+        } else {
+            None
+        };
+        let checked_points = sketch.as_ref().map_or(points.as_slice(), |r| r.corners.as_slice());
         let flat_rectangle = self.tool.is_rectangle()
+            && sketch.as_ref().is_none_or(|r| r.edge_locks == [false; 2])
             && self.length_input.trim().is_empty()
-            && points.windows(2).any(|pair| {
+            && checked_points.windows(2).any(|pair| {
                 self.doc
                     .camera
                     .segment(pair[0], pair[1], dv(self.viewport.size()))
                     .is_some_and(|(a, b)| a.distance(b) < 1.)
             });
-        if points.len() < 2
+        if checked_points.len() < 2
             || flat_rectangle
-            || points.windows(2).any(|p| p[0].distance(p[1]) < 1e-7)
+            || checked_points.windows(2).any(|p| p[0].distance(p[1]) < 1e-7)
         {
             if self.tool == Tool::Freehand {
                 self.drawing = None;
@@ -3809,6 +3816,8 @@ impl BenchUpApp {
             tr!("grain_direction.click_to_confirm")
         } else if self.tool == Tool::Line && self.line_start.is_some() {
             tr!("app.click_to_finish_type_length_enter_esc_to")
+        } else if self.sketch_thickness_input_available() {
+            tr!("sketch.adjust_thickness_status")
         } else if self.sketch_thickness().is_some() {
             tr!("sketch.thickness_status")
         } else if self.drawing.is_some() && self.tool.is_rectangle() {
@@ -3866,6 +3875,9 @@ impl BenchUpApp {
             }
         } else if self.last_move_copy.is_some() {
             "/3 or 3x".into()
+        } else if let (Some(choice), Some(stock)) = (self.sketch_thickness(), self.sketch_stock()) {
+            let depth = self.sketch_depth(choice, stock).unwrap_or_default();
+            self.doc.display.units.format_length(depth)
         } else if self.drawing.is_some() && rectangular {
             "5m,50mm".into()
         } else if self.drawing.is_some() {

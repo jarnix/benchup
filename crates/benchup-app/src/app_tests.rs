@@ -1036,11 +1036,14 @@ fn drawing_menu_switches_tools_and_remembers_the_choice() {
     let mut h = Harness::new();
     for tool in Tool::DRAWING {
         let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
-        h.click(text_position(&output, h.app.drawing_tool.label()));
+        h.click(text_position(&output, tr!("sketch.tool")));
         let output = h.frame(vec![], egui::Modifiers::NONE);
         for option in Tool::DRAWING {
             assert_menu_icon(&output, option.label());
         }
+        let freehand = menu_text_position(&output, Tool::Freehand.label());
+        let stock = menu_text_position(&output, Tool::Sketch.label());
+        assert!(stock.y - freehand.y > 32.);
         let pos = menu_text_position(&output, tool.label());
         h.click(pos);
         assert_eq!(h.app.tool, tool);
@@ -1078,7 +1081,8 @@ fn tool_rail_context_menu_adds_and_removes_separators_without_activating_tools()
         let mut h = Harness::new();
         h.app.tool_rail_separators.clear();
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let point = text_position(&output, tool.label());
+        let label = if tool == Tool::Line { tr!("sketch.tool") } else { tool.label() };
+        let point = text_position(&output, label);
         let menu = open_context_menu(&mut h, point);
         h.click(menu_text_position(&menu, tr!("tools.add_separator")));
         let slot = h.app.tool_rail_order.iter().position(|&item| item == tool).unwrap() + 1;
@@ -1199,7 +1203,7 @@ fn dragging_a_rail_tool_reorders_without_activating_it() {
 fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
     let mut h = Harness::new();
     for (label, option) in [
-        ("Line", Tool::Rectangle),
+        ("Sketch", Tool::Rectangle),
         ("Advanced", Tool::Protractor),
         ("Advanced", Tool::Intersect),
         ("Advanced", Tool::Scale),
@@ -1218,7 +1222,7 @@ fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
 fn tool_rail_flyouts_close_after_leaving_parent_and_menu() {
     let mut h = Harness::new();
     for (label, option) in [
-        ("Line", Tool::Rectangle),
+        ("Sketch", Tool::Rectangle),
         ("Advanced", Tool::Protractor),
         ("Advanced", Tool::Intersect),
     ] {
@@ -1259,7 +1263,7 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             let label = if tool.is_advanced() {
                 tr!("tools.advanced")
             } else {
-                tool.label()
+                tr!("sketch.tool")
             };
             let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
             let button = output.shapes.iter().find_map(|shape| {
@@ -1290,7 +1294,7 @@ fn dragging_a_tool_group_reorders_without_reactivating_its_tool() {
     h.app.set_tool(Tool::Circle);
     h.app.set_tool(Tool::Select);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let start = text_position(&output, Tool::Circle.label()) - egui::vec2(0., 12.);
+    let start = text_position(&output, tr!("sketch.tool")) - egui::vec2(0., 12.);
     let end = text_position(&output, Tool::Select.label()) - Vec2::X * 20.;
     h.pointer(start, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(start - Vec2::X * 12.)], egui::Modifiers::NONE);
@@ -1309,7 +1313,6 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     let labels = [
         "Select",
         "Sketch",
-        "Line",
         "Orbit",
         "Extrude",
         "Move",
@@ -1326,7 +1329,7 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     assert!(positions.windows(2).all(|pair| pair[0].x < pair[1].x));
     let separators = rail_separator_positions(&output);
     assert_eq!(separators.len(), 2);
-    for (separator, index) in separators.iter().zip([4, 7]) {
+    for (separator, index) in separators.iter().zip([3, 6]) {
         assert!(positions[index - 1].x < separator.x && separator.x < positions[index].x);
     }
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
@@ -1363,7 +1366,7 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
 fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
     let mut h = Harness::new();
     h.app.inspector = false;
-    h.size.x = 600.;
+    h.size.x = 560.;
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
@@ -1798,7 +1801,7 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
         egui::Modifiers::MAC_CMD,
         egui::Modifiers::COMMAND,
     ] {
-        for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
+        for tool in Tool::DRAWING {
             let mut h = Harness::new();
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
@@ -3255,7 +3258,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
         });
         let depth_view = depth.create_view(&Default::default());
         let rail_menu = match snapshot {
-            "drawing-menu" => Some(app.drawing_tool.label()),
+            "drawing-menu" => Some(tr!("sketch.tool")),
             "solid-menu" | "measurement-menu" => Some(tr!("tools.advanced")),
             _ => None,
         };
@@ -3759,7 +3762,7 @@ fn menus_block_background_hover_and_restore_it_after_closing() {
             open_context_menu(&mut h, point)
         } else {
             let output = h.frame(vec![], egui::Modifiers::NONE);
-            h.click(text_position(&output, Tool::Line.label()));
+            h.click(text_position(&output, tr!("sketch.tool")));
             h.frame(vec![], egui::Modifiers::NONE)
         };
         let target = if context_menu {
@@ -6973,6 +6976,7 @@ fn materials_section_assigns_catalog_material_as_an_undoable_document_edit() {
             price: 10.,
             wood_type: Default::default(),
             appearance_color: None,
+            dimension_locks: Default::default(),
         });
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "SELECTION"));

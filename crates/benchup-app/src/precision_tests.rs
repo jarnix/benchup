@@ -33,7 +33,7 @@ fn type_dimension(h: &mut Harness, input: &str) {
 
 #[test]
 fn space_stops_every_drawing_tool_before_a_dimension_is_typed() {
-    for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
+    for tool in Tool::DRAWING {
         for input in [""] {
             let mut h = Harness::new();
             h.app.general_settings.stock.wood.push(stock_settings::Stock::default());
@@ -69,7 +69,7 @@ fn space_stops_every_drawing_tool_before_a_dimension_is_typed() {
 
 #[test]
 fn space_inside_a_typed_dimension_separates_number_and_unit() {
-    for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
+    for tool in Tool::DRAWING {
         let mut h = Harness::new();
         h.app.general_settings.stock.wood.push(stock_settings::Stock::default());
         h.app.set_tool(tool);
