@@ -12,7 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{OutlinerCache, PartSize, format_compact_length, part_shape_label};
+pub(super) use outliner::{OutlinerCache, PartSize, part_shape_label};
 
 #[path = "inspector_docking.rs"]
 mod docking;

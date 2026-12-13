@@ -4179,7 +4179,7 @@ impl BenchUpApp {
             let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 3]);
             table.row(ui, "part_size", |column, ui| {
                 let formatted = units.format_length(lengths[column]);
-                let display = sidebar::format_compact_length(lengths[column], units);
+                let display = formatted.strip_suffix(unit).unwrap_or(&formatted).trim_end();
                 let id = ui.make_persistent_id(("part_size_input", object_id, revision, column));
                 let colors = crate::theme::ControlPalette::for_ui(ui);
                 let focused = ui.memory(|memory| memory.has_focus(id));
@@ -4226,7 +4226,7 @@ impl BenchUpApp {
                         selection_toolbar::dimension_field(
                             ui,
                             id,
-                            &display,
+                            display,
                             writable && lengths[column] > 1e-7,
                             Some(&mut layouter),
                             |ui, edit| {

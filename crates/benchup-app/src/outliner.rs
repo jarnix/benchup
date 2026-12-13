@@ -422,10 +422,7 @@ fn format_part_size(
         .join(" × ")
 }
 
-pub(in crate::app) fn format_compact_length(
-    length: f64,
-    mut units: benchup_core::UnitSettings,
-) -> String {
+fn format_compact_length(length: f64, mut units: benchup_core::UnitSettings) -> String {
     // Keep each value compact and unambiguous without unit markers.
     units.length_format = benchup_core::LengthFormat::Decimal;
     units.precision.length = Some(units.precision.length.unwrap_or(1).min(1));

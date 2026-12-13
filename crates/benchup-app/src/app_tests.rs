@@ -5594,25 +5594,32 @@ fn properties_outline(model: &mut Model, points: &[DVec3]) -> u64 {
 }
 
 #[test]
-fn properties_display_compact_part_dimensions() {
+fn properties_display_part_dimensions_at_the_configured_precision() {
     let mut h = Harness::new();
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
     let id = ui_solid_box(
         &mut h.app.doc.model,
         DVec3::ZERO,
-        DVec3::new(1.234, 0.28, 0.06),
+        DVec3::new(1.234, 0.28, 0.019),
     );
     h.app.doc.display.units.length = benchup_core::LengthUnit::Meters;
     h.app.doc.display.units.precision.length = Some(3);
     h.app.selected = BTreeSet::from([id]);
 
     let output = properties_output(&mut h);
-    for value in ["1.2", "0.3", "0.1"] {
+    for value in ["1.234", "0.280", "0.019"] {
         text_position(&output, value);
     }
     assert!(find_text_position(&output, "Solid box").is_none());
     assert!(find_text_position(&output, "Duplicate").is_none());
     assert!(find_text_position(&output, "Hide").is_none());
     text_position(&output, "Surface area");
+
+    h.app.doc.display.units.precision.length = Some(4);
+    let output = properties_output(&mut h);
+    for value in ["1.2340", "0.2800", "0.0190"] {
+        text_position(&output, value);
+    }
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let hide = text_position(&output, "Hide");
