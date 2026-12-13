@@ -227,22 +227,6 @@ fn compact_label(ui: &mut egui::Ui, text: RichText) {
     ui.add(crate::natural_text::Label::new(text).truncate());
 }
 
-fn caption(ui: &mut egui::Ui, title: &str, detail: &str) {
-    let color = PartsTextColors::for_ui(ui).muted;
-    ui.horizontal(|ui| {
-        ui.text_label(
-            RichText::new(title.to_uppercase())
-                .size(11.)
-                .strong()
-                .extra_letter_spacing(0.5)
-                .color(color),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            compact_label(ui, RichText::new(detail).size(11.).color(color));
-        });
-    });
-}
-
 fn field(
     table: &mut InspectorTable<2>,
     ui: &mut egui::Ui,
@@ -413,19 +397,23 @@ impl BenchUpApp {
     }
 
     pub(super) fn materials_contents(&mut self, ui: &mut egui::Ui) {
-        let revision = self.document_revision(ui.ctx());
+        let rows = self.project_material_rows(ui.ctx());
+        self.material_palette(ui, &rows);
+    }
+
+    fn project_material_rows(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> BTreeMap<(String, WoodType), MaterialRow> {
+        let revision = self.document_revision(ctx);
         let layout = self.project.cutting_plan_layout;
         self.materials_cache
             .update(&self.doc.model, revision, layout);
-        let rows = material_rows(
+        material_rows(
             &self.doc.model,
             &self.general_settings.stock,
             &self.materials_cache.requirements,
-        );
-        self.material_palette(ui, &rows);
-        ui.add_space(8.);
-        ui.separator();
-        self.material_estimate(ui, &rows);
+        )
     }
 
     fn material_palette(
@@ -571,17 +559,14 @@ impl BenchUpApp {
         }
     }
 
-    fn material_estimate(
-        &self,
-        ui: &mut egui::Ui,
-        rows: &BTreeMap<(String, WoodType), MaterialRow>,
-    ) {
+    pub(super) fn material_estimate_contents(&mut self, ui: &mut egui::Ui) {
+        let rows = self.project_material_rows(ui.ctx());
         let catalog = &self.general_settings.stock;
         let colors = PartsTextColors::for_ui(ui);
-        caption(
-            ui,
-            tr!("design.material_estimate"),
-            tr!("design.including_waste"),
+        ui.text_label(
+            RichText::new(tr!("design.including_waste"))
+                .size(11.)
+                .color(colors.muted),
         );
         let total: f64 = rows.values().map(|row| row.usage.cost).sum();
         if total > 0. {

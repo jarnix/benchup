@@ -563,8 +563,16 @@ impl Harness {
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
-        let order = [Outliner, EntityInfo,
-            TimeCostEstimates, Materials, History, Router, Joints];
+        let order = [
+            Outliner,
+            EntityInfo,
+            TimeCostEstimates,
+            Materials,
+            History,
+            Router,
+            Joints,
+            MaterialEstimate,
+        ];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info",
@@ -6614,6 +6622,41 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
 }
 
 #[test]
+fn materials_mode_defaults_to_independent_project_materials_and_estimate_sections() {
+    let mut h = Harness::new();
+    h.size.y = 1400.;
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
+    h.app.inspector_order = sidebar::InspectorSection::ALL;
+    h.app.inspector_layout = Default::default();
+    sidebar::set_section_open(&h.ctx, "materials", false);
+
+    let materials = tr!("design.project_materials").to_uppercase();
+    let estimate = tr!("design.material_estimate").to_uppercase();
+    let empty_palette = tr!("design.no_project_materials");
+    let total = tr!("design.estimated_cost");
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let selection_y = text_position(&output, "SELECTION").y;
+    assert!(text_position(&output, &materials).y < selection_y);
+    assert!(selection_y < text_position(&output, &estimate).y);
+    assert!(find_text_position(&output, total).is_none());
+
+    h.click(text_position(&output, &estimate));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, total);
+    assert!(find_text_position(&output, empty_palette).is_none());
+
+    h.click(text_position(&output, &materials));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, empty_palette);
+    text_position(&output, total);
+
+    h.click(text_position(&output, &estimate));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, empty_palette);
+    assert!(find_text_position(&output, total).is_none());
+}
+
+#[test]
 fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     use sidebar::InspectorSection;
 
@@ -6654,6 +6697,7 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::History,
             InspectorSection::Router,
             InspectorSection::Joints,
+            InspectorSection::MaterialEstimate,
         ]
     );
     let order = h.app.inspector_order;
@@ -7153,7 +7197,7 @@ fn project_materials_add_opens_settings_and_catalog_stock_can_be_used_as_a_brush
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let before = h.app.doc.model.clone();
-    h.click(text_position(&output, tr!("common.add")));
+    h.click(text_position(&output, tr!("design.add")));
     assert!(h.app.settings_open);
     assert_eq!(
         h.app.general_settings.section,

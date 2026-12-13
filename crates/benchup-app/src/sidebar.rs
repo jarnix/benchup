@@ -1552,6 +1552,7 @@ pub(super) enum InspectorSection {
     History,
     Router,
     Joints,
+    MaterialEstimate,
     // Legacy serialized sections retained only to migrate saved layouts.
     Components,
     Units,
@@ -1600,6 +1601,7 @@ pub(super) fn restore_order(
         InspectorSection::History,
         InspectorSection::Router,
         InspectorSection::Joints,
+        InspectorSection::MaterialEstimate,
     ] {
         if !order.contains(&section) {
             order.push(section);
@@ -1947,14 +1949,22 @@ mod preference_tests {
     fn history_appends_to_old_layout_and_preferences_save_without_model_edit() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
-        let previous: Vec<_> = InspectorSection::ALL.into_iter()
-            .filter(|section| !matches!(section, InspectorSection::History | InspectorSection::Fasteners)).collect();
+        let previous: Vec<_> = InspectorSection::ALL
+            .into_iter()
+            .filter(|section| {
+                !matches!(section, InspectorSection::History | InspectorSection::MaterialEstimate)
+            })
+            .collect();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         let mut expected = previous;
         expected.retain(|s| *s != InspectorSection::Outliner);
-        expected.extend([InspectorSection::History, InspectorSection::Outliner]);
+        expected.extend([
+            InspectorSection::History,
+            InspectorSection::MaterialEstimate,
+            InspectorSection::Outliner,
+        ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(restored_header_open(ui, "history", true), Some(true));
@@ -5072,6 +5082,7 @@ mod preference_tests {
             InspectorSection::History,
             InspectorSection::Router,
             InspectorSection::Joints,
+            InspectorSection::MaterialEstimate,
         ]);
     }
 
@@ -5092,6 +5103,7 @@ mod preference_tests {
             InspectorSection::History,
             InspectorSection::Router,
             InspectorSection::Joints,
+            InspectorSection::MaterialEstimate,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -5192,15 +5204,17 @@ mod preference_tests {
     }
 
     #[test]
-    fn properties_and_outliner_default_first_and_legacy_sections_are_removed() {
+    fn materials_default_first_and_estimate_last_with_legacy_sections_removed() {
         let defaults = restore_order(None);
         assert_eq!(
-            &defaults[..2],
+            &defaults[..3],
             &[
+                InspectorSection::Materials,
                 InspectorSection::EntityInfo,
                 InspectorSection::Outliner,
             ]
         );
+        assert_eq!(defaults.last(), Some(&InspectorSection::MaterialEstimate));
 
         let previous = vec![
             InspectorSection::View,
@@ -5223,6 +5237,7 @@ mod preference_tests {
             InspectorSection::History,
             InspectorSection::Router,
             InspectorSection::Joints,
+            InspectorSection::MaterialEstimate,
         ]);
     }
 
@@ -5465,6 +5480,7 @@ mod preference_tests {
                 InspectorSection::History,
                 InspectorSection::Router,
                 InspectorSection::Joints,
+                InspectorSection::MaterialEstimate,
             ]
         );
     }
@@ -5493,6 +5509,7 @@ mod preference_tests {
             InspectorSection::History,
             InspectorSection::Router,
             InspectorSection::Joints,
+            InspectorSection::MaterialEstimate,
             InspectorSection::Outliner,
         ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
@@ -5833,7 +5850,7 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 7;
+    pub(super) const COUNT: usize = 8;
     const LEGACY: [Self; 7] = [
         Self::Components,
         Self::Units,
@@ -5845,13 +5862,14 @@ impl InspectorSection {
     ];
 
     pub(super) const ALL: [Self; Self::COUNT] = [
+        Self::Materials,
         Self::EntityInfo,
         Self::Outliner,
         Self::TimeCostEstimates,
-        Self::Materials,
         Self::History,
         Self::Router,
         Self::Joints,
+        Self::MaterialEstimate,
     ];
 
     fn default_open(self) -> bool {
@@ -5870,7 +5888,9 @@ impl InspectorSection {
             | Self::Fasteners
             | Self::Appearance => false,
             Self::Joints => visibility.face_style == FaceStyle::Shaded,
-            Self::Materials => visibility.face_style == FaceStyle::Materials,
+            Self::Materials | Self::MaterialEstimate => {
+                visibility.face_style == FaceStyle::Materials
+            }
             Self::Router => visibility.show_router,
             _ => true,
         }
@@ -5887,6 +5907,7 @@ impl InspectorSection {
             Self::Units => tr!("sidebar.units"),
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
             Self::Materials => tr!("design.project_materials"),
+            Self::MaterialEstimate => tr!("design.material_estimate"),
             Self::Appearance => tr!("app.appearance"),
             Self::Router => tr!("router.router"),
             Self::Joints => tr!("sidebar.joints"),
@@ -5906,6 +5927,7 @@ impl InspectorSection {
             Self::Units => "units",
             Self::TimeCostEstimates => "time_cost_estimates",
             Self::Materials => "materials",
+            Self::MaterialEstimate => "material_estimate",
             Self::History => "history",
             Self::Appearance => "entity_appearance",
             Self::Router => "router",
@@ -6208,7 +6230,10 @@ fn inspector_section_sized<R>(
         "outliner" => InspectorHeaderAction::AtRight,
         _ => InspectorHeaderAction::None,
     };
-    let compact = matches!(key, "entity_info" | "joints" | "materials");
+    let compact = matches!(
+        key,
+        "entity_info" | "joints" | "materials" | "material_estimate"
+    );
     let id = ui.make_persistent_id(key);
     // A lone section fills its pane without changing its saved disclosure.
     let mut state = fill_height.is_none().then(|| {

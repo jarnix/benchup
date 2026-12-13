@@ -868,6 +868,7 @@ impl BenchUpApp {
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
+                InspectorSection::MaterialEstimate => self.material_estimate_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
                 InspectorSection::Router => self.router_contents(ui),
                 InspectorSection::Joints => {
@@ -920,7 +921,7 @@ impl BenchUpApp {
             let adding_material = section == InspectorSection::Materials;
             let width = if adding_material { MATERIAL_ADD_WIDTH } else { HEADER_ACTION_SIZE };
             let rect = inspector_header_action_rect(header.rect, width);
-            // Use the header's layer so the button follows sticky and floating headers.
+            // Use the header's layer so the action follows sticky and floating headers.
             let mut action_ui = panel_ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt(("inspector_header_action", section.id()))
@@ -929,38 +930,38 @@ impl BenchUpApp {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             action_ui.set_clip_rect(panel_ui.clip_rect().intersect(header.rect));
-            let label = if adding_material {
-                tr!("common.add")
-            } else {
-                tr!("inspector_docking.section_actions")
-            };
-            let button = if adding_material {
-                egui::Button::new(RichText::new(label).color(colors.accent).size(12.)).truncate()
-            } else {
-                egui::Button::new(icons::ellipsis_atom(colors.muted))
-            };
-            let action = action_ui
-                .put(
-                    rect,
-                    button
-                        .min_size(rect.size())
-                        .stroke(Stroke::NONE)
-                        // The action owns pointer gestures within its target.
-                        .sense(Sense::click_and_drag()),
-                )
-                .on_hover_text(if adding_material { tr!("design.add_material") } else { label });
-            action.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Button,
-                    action_ui.is_enabled(),
-                    label,
-                )
-            });
             if adding_material {
-                if action.clicked() {
+                action_ui.visuals_mut().hyperlink_color = colors.accent;
+                action_ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                if action_ui
+                    .put(
+                        rect,
+                        egui::Link::new(
+                            RichText::new(tr!("design.add"))
+                                .size(12.)
+                                .color(colors.accent),
+                        ),
+                    )
+                    .on_hover_text(tr!("design.add_material"))
+                    .clicked()
+                {
                     self.open_material_settings(ui.ctx());
                 }
             } else {
+                let label = tr!("inspector_docking.section_actions");
+                let action = action_ui
+                    .put(
+                        rect,
+                        egui::Button::new(icons::ellipsis_atom(colors.muted))
+                            .min_size(rect.size())
+                            .stroke(Stroke::NONE)
+                            // The action owns pointer gestures within its target.
+                            .sense(Sense::click_and_drag()),
+                    )
+                    .on_hover_text(label);
+                action.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, action_ui.is_enabled(), label)
+                });
                 egui::Popup::menu(&action)
                     .align(egui::emath::RectAlign::BOTTOM_END)
                     .style(Self::menu_style)
