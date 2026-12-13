@@ -188,10 +188,7 @@ fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32)
     };
     match tool {
         Tool::Select => path(&[(6., 4.), (18., 11.), (12.5, 12.5), (10., 18.), (6., 4.)]),
-        Tool::Sketch => {
-            path(&[(3., 15.), (12., 10.), (21., 15.), (12., 20.), (3., 15.)]);
-            path(&[(3., 15.), (3., 13.), (12., 8.), (21., 13.), (21., 15.)]);
-        }
+        Tool::Sketch => paint_stock_plank(p, rect, ink, Color32::TRANSPARENT),
         Tool::Line => {
             path(&[(4., 20.), (8., 19.), (19., 8.), (16., 5.), (5., 16.), (4., 20.)]);
             path(&[(14., 6.), (17., 9.)]);
@@ -236,6 +233,27 @@ fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32)
         _ => return false,
     }
     true
+}
+
+fn paint_stock_plank(p: &egui::Painter, rect: Rect, ink: Color32, fill: Color32) {
+    let scale = rect.width().min(rect.height()) / 24.;
+    let xy = |x: f32, y: f32| rect.center() + egui::vec2(x - 12., y - 12.) * scale;
+    let stroke = Stroke::new(1.6 * scale, ink);
+    let left = xy(3., 13.);
+    let right = xy(21., 8.);
+    let front = xy(8., 16.);
+    let front_bottom = xy(8., 19.);
+    p.add(egui::Shape::convex_polygon(
+        vec![left, xy(16., 5.), right, xy(21., 11.), front_bottom, xy(3., 16.)],
+        fill,
+        stroke,
+    ));
+    p.line(vec![left, front, right], stroke);
+    p.line_segment([front, front_bottom], stroke);
+    p.line(
+        vec![xy(8.5, 12.5), xy(11., 11.), xy(13., 10.5), xy(16., 8.5)],
+        Stroke::new(scale, ink),
+    );
 }
 
 fn cached_icon(
@@ -360,15 +378,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                 egui::StrokeKind::Inside,
             );
         }
-        Tool::Sketch => {
-            let top = [xy(-1., 0.05), xy(0.2, 0.05), xy(1., -0.7), xy(-0.2, -0.7)];
-            p.add(egui::Shape::convex_polygon(top.to_vec(), face, stroke));
-            p.add(egui::Shape::line(
-                vec![top[0], xy(-1., 0.62), xy(0.2, 0.62), xy(1., -0.13), top[2]],
-                stroke,
-            ));
-            p.line_segment([top[1], xy(0.2, 0.62)], stroke);
-        }
+        Tool::Sketch => paint_stock_plank(p, rect, outline, warm_face),
         Tool::Image => {
             p.rect_filled(Rect::from_two_pos(xy(-1., -0.8), xy(1., 0.8)), 0, face);
             p.rect_stroke(Rect::from_two_pos(xy(-1., -0.8), xy(1., 0.8)), 0, stroke, egui::StrokeKind::Inside);
