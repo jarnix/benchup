@@ -865,7 +865,9 @@ fn theme_toggle_applies_before_the_next_frame() {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(h.ctx.theme(), after);
         let toolbar_fill = match after {
-            egui::Theme::Dark => Palette::new(true).canvas,
+            egui::Theme::Dark => {
+                Palette::for_painter(&h.ctx.layer_painter(egui::LayerId::background())).canvas
+            }
             egui::Theme::Light => Color32::from_gray(235),
         };
         assert!(output.shapes.iter().any(|shape| {
