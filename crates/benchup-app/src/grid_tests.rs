@@ -765,7 +765,7 @@ fn geometry_snapping_menu_toggles_are_independent_preferences() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(dropdown_position(&output, |point| point.y >= 64.));
     assert!(!h.app.snap_only_visible);
-    for label in ["Snap to edge", "Snap to face", "Snap to face center", "Only to visible element"] {
+    for label in ["Snap to edge", "Snap to face", "Snap to face center", "Snap to guide", "Only to visible element"] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let checkbox = text_position(&output, label);
         h.click(checkbox);
@@ -773,6 +773,7 @@ fn geometry_snapping_menu_toggles_are_independent_preferences() {
         assert_eq!(h.app.snap_to_edge, label != "Snap to edge");
         assert_eq!(h.app.snap_to_face, label != "Snap to face");
         assert_eq!(h.app.snap_to_face_center, label != "Snap to face center");
+        assert_eq!(h.app.snap_to_guide, label != "Snap to guide");
         assert!(h.app.doc.snap_to_geometry);
         assert!(h.app.doc.snap_to_axes);
         assert!(!h.app.project.modified);
@@ -780,6 +781,7 @@ fn geometry_snapping_menu_toggles_are_independent_preferences() {
         assert!(h.app.snap_to_edge);
         assert!(h.app.snap_to_face);
         assert!(h.app.snap_to_face_center);
+        assert!(h.app.snap_to_guide);
         assert!(!h.app.snap_only_visible);
     }
 }

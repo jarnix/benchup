@@ -117,6 +117,7 @@ impl benchup_core::inference::FaceQuery for SnapQuery<'_> {
             cursor,
             SnapTargets {
                 measurements: false,
+                guides: false,
                 edges: kind == Inference::OnEdge,
                 faces: kind == Inference::OnFace,
                 face_centers: false,
@@ -246,6 +247,7 @@ impl PickingCache {
                     pixel,
                     benchup_core::inference::SnapTargets {
                         measurements: false,
+                        guides: false,
                         edges: true,
                         faces: false,
                         face_centers: false,

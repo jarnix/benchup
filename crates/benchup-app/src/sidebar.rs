@@ -950,6 +950,8 @@ struct SnappingPreferences {
     faces: bool,
     face_centers: bool,
     measurements: bool,
+    // Older preferences tied construction guides to enabled geometry targets.
+    guides: Option<bool>,
     axes: bool,
     grid: bool,
     only_visible: bool,
@@ -963,6 +965,7 @@ impl Default for SnappingPreferences {
             faces: true,
             face_centers: true,
             measurements: false,
+            guides: None,
             axes: true,
             grid: false,
             only_visible: false,
@@ -1351,6 +1354,9 @@ impl BenchUpApp {
             self.doc.snap_to_axes = snapping.axes;
         }
         self.sync_geometry_snapping();
+        self.snap_to_guide = preferences.snapping.as_ref()
+            .and_then(|snapping| snapping.guides)
+            .unwrap_or(self.doc.snap_to_geometry);
         self.snap_to_grid = preferences
             .snapping
             .as_ref()
@@ -1444,6 +1450,7 @@ impl BenchUpApp {
                 faces: self.doc.snap_to_geometry && self.snap_to_face,
                 face_centers: self.doc.snap_to_geometry && self.snap_to_face_center,
                 measurements: self.snap_to_measurements,
+                guides: Some(self.snap_to_guide),
                 axes: self.doc.snap_to_axes,
                 grid: self.snap_to_grid,
                 only_visible: self.snap_only_visible,
@@ -3345,8 +3352,9 @@ mod preference_tests {
 
     #[test]
     fn each_additional_option_saves_independently_without_a_model_edit() {
-        let options: [(&str, fn(&mut BenchUpApp)); 22] = [
+        let options: [(&str, fn(&mut BenchUpApp)); 23] = [
             ("measurement snapping", |app| app.snap_to_measurements = true),
+            ("guide snapping", |app| app.snap_to_guide = false),
             ("face center snapping", |app| app.snap_to_face_center = false),
             ("axis snapping", |app| app.doc.snap_to_axes = false),
             ("edge snapping", |app| app.snap_to_edge = false),
@@ -3429,24 +3437,29 @@ mod preference_tests {
     }
 
     #[test]
-    fn grid_snapping_defaults_off_for_new_and_older_preferences() {
-        for json in ["{}", r#"{"snapping":{"geometry":false,"axes":true}}"#] {
+    fn new_and_older_preferences_keep_existing_snapping_defaults() {
+        for (json, geometry) in [
+            ("{}", true),
+            (r#"{"snapping":{"geometry":false,"axes":true}}"#, false),
+            (r#"{"snapping":{"edges":false,"faces":false,"face_centers":false}}"#, false),
+        ] {
             let preferences: InspectorPreferences = serde_json::from_str(json).unwrap();
             let mut storage = SavedPreferences::default();
             eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             assert!(!app.snap_to_grid);
             assert!(!app.snap_only_visible);
+            assert!(app.snap_to_guide);
             assert!(app.snap_to_edge);
             assert!(app.snap_to_face);
             app.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert!(!app.snap_to_grid);
             assert!(!app.snap_only_visible);
-            let geometry = preferences.snapping.as_ref().is_none_or(|s| s.geometry);
             assert_eq!(app.snap_to_edge, geometry);
             assert_eq!(app.snap_to_face, geometry);
             assert_eq!(app.snap_to_face_center, geometry);
             assert_eq!(app.doc.snap_to_geometry, geometry);
+            assert_eq!(app.snap_to_guide, geometry);
         }
     }
 

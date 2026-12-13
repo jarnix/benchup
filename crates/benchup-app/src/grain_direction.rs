@@ -171,7 +171,7 @@ impl BenchUpApp {
             }) {
                 snap
             } else {
-                self.construction_snap(pos, Some(anchor.point), self.lock)
+                self.construction_snap(pos, Some(anchor.point), lock)
                     .or(snap)
             };
             self.update_drawing_inference(pos);

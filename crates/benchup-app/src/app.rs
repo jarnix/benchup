@@ -491,6 +491,7 @@ pub struct BenchUpApp {
     line_group: Option<u64>,
     snap: Option<Snap>,
     snap_to_grid: bool,
+    snap_to_guide: bool,
     snap_to_edge: bool,
     snap_to_measurements: bool,
     snap_to_face: bool,
@@ -714,6 +715,7 @@ impl BenchUpApp {
             line_group: None,
             snap: None,
             snap_to_grid: false,
+            snap_to_guide: geometry_snapping,
             snap_to_edge: geometry_snapping,
             snap_to_measurements: false,
             snap_to_face: geometry_snapping,
@@ -2014,7 +2016,7 @@ impl BenchUpApp {
                         benchup_core::inference::MoveSnapCache::excluding(&self.doc.model, &snap_excluded)
                             .with_x_ray(self.tool == Tool::Move)
                     };
-                    cache.with_measurement_visibility(self.doc.display.dimensions, self.doc.display.guides)
+                    cache.with_measurement_visibility(self.doc.display.dimensions)
                 }),
             snap_excluded,
             move_preview: (self.tool == Tool::Move)
@@ -2230,9 +2232,10 @@ impl BenchUpApp {
         let offset_snap = (self.tool == Tool::Offset && self.length_input.trim().is_empty())
             .then(|| self.offset_snap(pos))
             .flatten();
+        let targets = self.snap_targets();
         let guide_snap = self.modeling.as_ref()
             .filter(|_| matches!(self.tool, Tool::Move | Tool::Scale))
-            .and_then(|edit| self.construction_snap(pos, Some(edit.anchor), self.lock));
+            .and_then(|edit| self.construction_snap(pos, Some(edit.anchor), constraint));
         let Some(edit) = self.modeling.as_mut() else {
             return;
         };
@@ -2265,13 +2268,7 @@ impl BenchUpApp {
                     constraint,
                     self.doc.snap_to_geometry,
                     self.doc.snap_to_axes,
-                    benchup_core::inference::SnapTargets {
-                        measurements: self.snap_to_measurements,
-                        edges: self.snap_to_edge,
-                        faces: self.snap_to_face,
-                        face_centers: self.snap_to_face_center,
-                        only_visible: self.snap_only_visible,
-                    },
+                    targets,
                 ) {
                     if let Some(guide) = guide_snap.filter(|_| !matches!(inference.snap.kind,
                         Inference::Endpoint | Inference::Midpoint | Inference::FaceCenter | Inference::Origin | Inference::OnEdge)) {
@@ -4907,6 +4904,7 @@ impl BenchUpApp {
     fn snap_targets(&self) -> benchup_core::inference::SnapTargets {
         benchup_core::inference::SnapTargets {
             measurements: self.snap_to_measurements,
+            guides: self.snap_to_guide && self.doc.display.guides,
             edges: self.snap_to_edge,
             faces: self.snap_to_face,
             face_centers: self.snap_to_face_center,
@@ -4926,15 +4924,16 @@ impl BenchUpApp {
         lock: Option<Axis>,
         axes: bool,
     ) -> Option<Snap> {
+        let constraint = lock.map(|axis| {
+            self.plane_lock().map_or(AxisConstraint::Axis(axis), AxisConstraint::Plane)
+        });
         let base = benchup_core::inference::infer_with_constraint(
             &self.doc.model,
             &self.doc.camera,
             dv(self.viewport.size()),
             dv(pos - self.viewport.min),
             start,
-            lock.map(|axis| {
-                self.plane_lock().map_or(AxisConstraint::Axis(axis), AxisConstraint::Plane)
-            }),
+            constraint,
             self.doc.snap_to_geometry,
             axes,
             Some(
@@ -4963,7 +4962,7 @@ impl BenchUpApp {
         if base.is_some_and(|snap| matches!(snap.kind, Inference::Endpoint | Inference::Midpoint | Inference::FaceCenter | Inference::Origin | Inference::OnEdge)) {
             base
         } else {
-            self.construction_snap(pos, start, lock).or(base)
+            self.construction_snap(pos, start, constraint).or(base)
         }
     }
     fn pick_at(&mut self, pixel: DVec2, size: DVec2, include_faces: bool) -> Option<u64> {
@@ -7419,7 +7418,7 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let response = ui
             .add(egui::Button::new("").min_size(egui::vec2(48., 32.)))
-            .on_hover_text(tr!("app.configure_edge_face_face_center_axis_and_grid"));
+            .on_hover_text(tr!("app.snapping"));
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("app.snapping")));
         icons::line_icon(
             ui.painter(),
@@ -7453,6 +7452,9 @@ impl BenchUpApp {
                     .changed();
                 let measurements_changed = Self::menu_checkbox(ui, &mut self.snap_to_measurements, tr!("app.snap_to_measurements"))
                     .on_hover_text(tr!("app.snap_to_measurements_tooltip")).changed();
+                let guide_changed = Self::menu_checkbox(ui, &mut self.snap_to_guide, tr!("app.snap_to_guide"))
+                    .on_hover_text(tr!("app.snap_to_guide_tooltip"))
+                    .changed();
                 ui.separator();
                 let visible_changed = Self::menu_checkbox(ui, &mut self.snap_only_visible, tr!("app.snap_only_visible"))
                     .on_hover_text(tr!("app.snap_only_visible_tooltip"))
@@ -7460,14 +7462,14 @@ impl BenchUpApp {
                 if edges_changed || faces_changed || face_centers_changed || measurements_changed {
                     self.sync_geometry_snapping();
                 }
-                if axes_changed || grid_changed || edges_changed || faces_changed || face_centers_changed || visible_changed || measurements_changed {
+                if axes_changed || grid_changed || edges_changed || faces_changed || face_centers_changed || visible_changed || measurements_changed || guide_changed {
                     self.drawing_reference = None;
                     self.drawing_axis_guides.clear();
                     self.snap = None;
                     if axes_changed {
                         self.changed(ui.ctx());
                     }
-                    if self.tool == Tool::Scale {
+                    if self.tool == Tool::Scale || guide_changed {
                         self.refresh_axis_lock(ui.ctx());
                     }
                 }
