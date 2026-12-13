@@ -2691,6 +2691,7 @@ mod preference_tests {
         let group = doc.model.make_object(&grouped, false, "Group").unwrap();
         let child_key = format!("outliner_geometry_rows/{:?}", Some(group));
         set_section_open(&ctx, &format!("outliner_object/{group}"), true);
+        set_section_open(&ctx, "outliner_geometry/None", true);
         remember_scroll(&ctx, "outliner_geometry_rows/None", egui::vec2(0., 120.));
         remember_scroll(&ctx, &child_key, egui::vec2(0., 240.));
         let mut app = BenchUpApp::with_document(doc.clone(), None, true);
@@ -2712,9 +2713,9 @@ mod preference_tests {
         let mut restored = BenchUpApp::with_document(doc, None, true);
         restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
         render(&restored_ctx, &mut restored);
-        let positions = restored
-            .current_inspector_preferences(&restored_ctx)
-            .scroll_positions;
+        let preferences = restored.current_inspector_preferences(&restored_ctx);
+        assert!(preferences.sections["outliner_geometry/None"]);
+        let positions = preferences.scroll_positions;
         assert_eq!(positions["outliner_geometry_rows/None"], [0., 120.]);
         assert_eq!(positions[&child_key], [0., 240.]);
         assert!(restored.dirty_since.is_none());

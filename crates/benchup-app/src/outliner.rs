@@ -5,6 +5,7 @@ use egui::AtomExt as _;
 use std::collections::BTreeMap;
 
 const MATERIAL_SWATCH_SIZE: f32 = 12.;
+const ROOT_GEOMETRY_SECTION: &str = "outliner_geometry/None";
 
 #[derive(Clone, Copy)]
 struct OutlinerAction {
@@ -1399,6 +1400,60 @@ impl Outliner<'_> {
             .filter(|id| !model.objects.contains_key(id))
             .copied()
             .collect();
+        if geometry.is_empty() {
+            return;
+        }
+        if parent.is_some() {
+            self.geometry_rows(ui, &geometry, parent, right_edge);
+            return;
+        }
+
+        let state_id = ui.make_persistent_id(ROOT_GEOMETRY_SECTION);
+        restore_section(ui.ctx(), state_id, ROOT_GEOMETRY_SECTION, false);
+        let mut clicked = false;
+        let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            state_id,
+            false,
+        )
+        .show_header(ui, |ui| {
+            let icon = egui::Atom::paint(egui::vec2(14., 18.), |ui, args| {
+                icons::line_icon(
+                    ui.painter(),
+                    args.rect.center(),
+                    "geometry",
+                    args.fallback_text_color,
+                );
+            });
+            let label = tr!("outliner.geometry", count = geometry.len());
+            let size = egui::vec2(
+                (right_edge - ui.cursor().left()).max(0.),
+                ui.spacing().interact_size.y.max(24.),
+            );
+            let response = ui.add_sized(
+                size,
+                egui::Button::new((icon, label, egui::Atom::grow()))
+                    .stroke(Stroke::NONE)
+                    .corner_radius(8)
+                    .truncate(),
+            );
+            clicked = response.clicked();
+            response
+        });
+        if clicked {
+            header.toggle();
+        }
+        header.body(|ui| self.geometry_rows(ui, &geometry, None, right_edge));
+        remember_section(ui.ctx(), state_id, ROOT_GEOMETRY_SECTION);
+    }
+
+    fn geometry_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        geometry: &[u64],
+        parent: Option<u64>,
+        right_edge: f32,
+    ) {
         let mut draw_rows = |ui: &mut egui::Ui, range: std::ops::Range<usize>| {
             let right_edge = right_edge.min(ui.clip_rect().right());
             for &id in &geometry[range] {
@@ -1886,6 +1941,7 @@ mod tests {
         }
 
         let (mut app, group, component, _) = nested_model();
+        app.doc.model.add_edge(DVec3::Y, DVec3::Z).unwrap();
         let ctx = egui::Context::default();
         ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
         set_section_open(&ctx, &format!("outliner_object/{group}"), false);
@@ -1916,6 +1972,7 @@ mod tests {
         let rendered = labels(&mut app, &ctx);
         assert!(rendered.contains(&"Cabinet".into()));
         assert!(!rendered.contains(&"Handle".into()));
+        assert!(rendered.contains(&"Geometry (1)".into()));
     }
 
     #[test]
@@ -2011,7 +2068,7 @@ mod tests {
         let (mut app, group, component, _) = nested_model();
         let ctx = egui::Context::default();
         app.selected = BTreeSet::from([group, component]);
-        set_section_open(&ctx, "outliner_geometry/None", false);
+        set_section_open(&ctx, ROOT_GEOMETRY_SECTION, false);
         set_section_open(&ctx, "outliner_object/9999", true);
         for open in [true, false] {
             app.set_outliner_children_open(&ctx, open);
@@ -2023,7 +2080,7 @@ mod tests {
             for id in [group, component] {
                 assert_eq!(sections[&format!("outliner_object/{id}")], open);
             }
-            assert!(!sections["outliner_geometry/None"]);
+            assert!(!sections[ROOT_GEOMETRY_SECTION]);
             assert!(sections["outliner_object/9999"]);
         }
     }
@@ -2096,6 +2153,7 @@ mod tests {
     fn tree_ranges_include_offscreen_geometry_in_object_first_order() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let ctx = egui::Context::default();
+        set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
         let edges: Vec<_> = (0..100)
             .map(|index| {
                 let start = DVec3::Y * index as f64;
@@ -2169,7 +2227,7 @@ mod tests {
             .unwrap();
         app.selected.insert(id);
         let ctx = egui::Context::default();
-        ctx.memory_mut(|memory| memory.set_everything_is_visible(true));
+        set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
         let output = ctx.run_test_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
@@ -2225,6 +2283,7 @@ mod tests {
         for mode in [FaceStyle::Shaded, FaceStyle::Materials] {
             app.doc.display.face_style = mode;
             let ctx = egui::Context::default();
+            set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
             let output = ctx.run_test_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.))),
@@ -2364,19 +2423,16 @@ mod tests {
     }
 
     #[test]
-    fn tree_renders_nested_components_and_inherited_hidden_geometry() {
-        let (mut app, group, _, edge) = nested_model();
+    fn tree_wraps_only_root_geometry_and_preserves_inherited_row_state() {
+        let (mut app, group, component, edge) = nested_model();
+        let loose_edge = app.doc.model.add_edge(DVec3::Y, DVec3::Z).unwrap();
         app.doc.model.hidden.insert(group);
         app.doc.model.locked.insert(group);
         let ctx = egui::Context::default();
-        ctx.memory_mut(|memory| memory.set_everything_is_visible(true));
-        let output = ctx.run_test_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
-                ..Default::default()
-            },
-            |ui| app.outliner_contents(ui, false),
-        );
+        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+        for id in [group, component] {
+            set_section_open(&ctx, &format!("outliner_object/{id}"), true);
+        }
         fn texts(shape: &egui::Shape, labels: &mut Vec<String>) {
             match shape {
                 egui::Shape::Text(text) => labels.push(text.galley.job.text.clone()),
@@ -2388,15 +2444,33 @@ mod tests {
                 _ => {}
             }
         }
-        let mut labels = Vec::new();
-        for shape in &output.shapes {
-            texts(&shape.shape, &mut labels);
-        }
+        let render = |app: &mut BenchUpApp| {
+            let output = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
+                    ..Default::default()
+                },
+                |ui| app.outliner_contents(ui, false),
+            );
+            let mut labels = Vec::new();
+            for shape in &output.shapes {
+                texts(&shape.shape, &mut labels);
+            }
+            labels
+        };
+        let labels = render(&mut app);
         assert!(labels.contains(&"Cabinet · Locked".into()));
         assert!(labels.contains(&"Handle · Locked".into()));
-        assert!(!labels.contains(&"Geometry (1)".into()));
+        assert_eq!(
+            labels.iter().filter(|label| *label == "Geometry (1)").count(),
+            1
+        );
+        assert!(!labels.contains(&format!("#{loose_edge}")));
         assert!(labels.contains(&format!("#{edge} · Locked")));
         assert!(labels.iter().all(|label| !label.contains(" · Hidden")));
+
+        set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
+        assert!(render(&mut app).contains(&format!("#{loose_edge}")));
     }
 
     #[test]
@@ -3131,7 +3205,10 @@ impl BenchUpApp {
             });
         }
         let mut order: Vec<_> = groups.into_values().flatten().collect();
-        if visible.is_none() {
+        if visible.is_none()
+            && (model.edit_context.is_some()
+                || remembered_section_open(ctx, ROOT_GEOMETRY_SECTION).unwrap_or(false))
+        {
             // Include offscreen rows from the same virtualized geometry list.
             order.extend(
                 siblings
