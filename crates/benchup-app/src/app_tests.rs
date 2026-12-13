@@ -1673,6 +1673,52 @@ fn mouse_inversions_apply_regardless_of_the_selected_settings_device() {
 }
 
 #[test]
+fn settings_fits_a_small_viewport_and_scrolls_to_the_last_section() {
+    let mut h = Harness::new();
+    let id = egui::Id::unique("general_settings");
+    let preferred = egui::vec2(950., 720.);
+    remember_modal_size(&h.ctx, "general_settings", preferred);
+    h.app.settings_open = true;
+    h.app.general_settings.section = settings::Section::StockPricing;
+    h.app.general_settings.stock.wood.push(stock_settings::Stock::default());
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
+
+    h.size = egui::vec2(520., 360.);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let modal = egui::AreaState::load(&h.ctx, id).unwrap().rect();
+    assert!(Rect::from_min_size(Pos2::ZERO, h.size).contains_rect(modal));
+    let header = text_position(&output, "Language");
+    let sidebar = text_position(&output, "Workspace");
+    let footer = text_position(&output, "Close");
+    assert!(header.y < sidebar.y && sidebar.y < footer.y);
+    assert!(modal.contains(header) && modal.contains(footer));
+    h.frame(
+        vec![
+            egui::Event::PointerMoved(sidebar),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                delta: egui::vec2(0., -10000.),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        egui::Modifiers::NONE,
+    );
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let last_section = text_position(&output, "Export scales");
+    assert!(last_section.y > header.y && last_section.y < footer.y);
+    h.click(last_section);
+    assert_eq!(h.app.general_settings.section, settings::Section::ExportScales);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Close"));
+    assert!(!h.app.settings_open);
+    assert_eq!(modal_size(&h.ctx, "general_settings"), Some(preferred));
+}
+
+#[test]
 fn middle_mouse_setting_updates_the_shortcut_reference() {
     let mut h = Harness::new();
     for (pan, selected, option) in [

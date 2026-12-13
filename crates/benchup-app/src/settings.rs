@@ -506,33 +506,45 @@ impl BenchUpApp {
             .dismissible(self.material_removal.is_none())
             .show(ctx, |modal| {
                 modal.header(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.text_heading(tr!("settings.settings"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let language = &mut self.general_settings.language;
-                            let languages = languages();
-                            let selected = languages
-                                .iter()
-                                .find(|&&(code, _)| code == language.as_str())
-                                .unwrap_or(&languages[0]);
-                            let picker = crate::theme::select_box("settings_language")
-                                .selected_text(selected.1)
-                                .show_ui(ui, |ui| {
-                                    for &(code, name) in &languages {
-                                        if ui
-                                            .selectable_label(code == language.as_str(), name)
-                                            .clicked()
-                                        {
-                                            *language = code.into();
-                                            benchup_core::i18n::set_language(language);
-                                            ui.ctx().request_repaint();
-                                        }
+                    let mut language_picker = |ui: &mut egui::Ui| {
+                        let language = &mut self.general_settings.language;
+                        let languages = languages();
+                        let selected = languages
+                            .iter()
+                            .find(|&&(code, _)| code == language.as_str())
+                            .unwrap_or(&languages[0]);
+                        crate::theme::select_box("settings_language")
+                            .selected_text(selected.1)
+                            .show_ui(ui, |ui| {
+                                for &(code, name) in &languages {
+                                    if ui
+                                        .selectable_label(code == language.as_str(), name)
+                                        .clicked()
+                                    {
+                                        *language = code.into();
+                                        benchup_core::i18n::set_language(language);
+                                        ui.ctx().request_repaint();
                                     }
-                                });
+                                }
+                            })
+                            .response
+                    };
+                    if ui.available_width() < 420. {
+                        ui.text_heading(tr!("settings.settings"));
+                        ui.horizontal_wrapped(|ui| {
                             let label = ui.text_label(tr!("settings.language"));
-                            picker.response.labelled_by(label.id);
+                            language_picker(ui).labelled_by(label.id);
                         });
-                    });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.text_heading(tr!("settings.settings"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let picker = language_picker(ui);
+                                let label = ui.text_label(tr!("settings.language"));
+                                picker.labelled_by(label.id);
+                            });
+                        });
+                    }
                     ui.text_weak(tr!("settings.changes_are_saved_automatically_on_this_device"));
                 });
                 modal.body_unpadded(650., |ui| {
@@ -547,35 +559,26 @@ impl BenchUpApp {
                             |ui| {
                                 egui::Frame::new()
                                     .fill(Palette::for_ui(ui).canvas)
-                                    .inner_margin(14)
                                     .show(ui, |ui| {
-                                        ui.set_width((sidebar_width - 28.).max(1.));
-                                        ui.set_min_height((size.y - 28.).max(24.));
-                                        ui.spacing_mut().item_spacing.y = 8.;
-                                        for (index, (title, sections)) in
-                                            Section::groups().iter().enumerate()
-                                        {
-                                            if index > 0 {
-                                                ui.add_space(12.);
-                                            }
-                                            ui.text_label(
-                                                RichText::new(*title)
-                                                    .small()
-                                                    .strong()
-                                                    .color(Palette::for_ui(ui).muted),
-                                            );
-                                            for &section in *sections {
-                                                if section
-                                                    .button(
-                                                        ui,
-                                                        self.general_settings.section == section,
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    self.general_settings.section = section;
-                                                }
-                                            }
-                                        }
+                                        let key = "settings/sections";
+                                        let scroll = sidebar::restored_scroll_area(
+                                            ui,
+                                            key,
+                                            egui::ScrollArea::vertical()
+                                                .id_salt(key)
+                                                .min_scrolled_height(0.)
+                                                .auto_shrink([false, false]),
+                                        );
+                                        let output = scroll.show(ui, |ui| {
+                                            egui::Frame::new().inner_margin(14).show(ui, |ui| {
+                                                self.settings_sections(ui);
+                                            });
+                                        });
+                                        sidebar::remember_scroll(
+                                            ui.ctx(),
+                                            key,
+                                            output.state.clamped_offset(),
+                                        );
                                     });
                             },
                         );
@@ -599,8 +602,10 @@ impl BenchUpApp {
                                 let scroll = sidebar::restored_scroll_area(
                                     ui,
                                     key,
-                                    egui::ScrollArea::vertical()
+                                    egui::ScrollArea::both()
                                         .id_salt(key)
+                                        .min_scrolled_width(0.)
+                                        .min_scrolled_height(0.)
                                         .auto_shrink([false, false]),
                                 );
                                 let output = scroll.show(ui, |ui| {
@@ -609,7 +614,7 @@ impl BenchUpApp {
                                     egui::Frame::new().inner_margin(20).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.spacing_mut().item_spacing = egui::vec2(8., 12.);
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             let (rect, _) = ui.allocate_exact_size(
                                                 egui::vec2(22., 22.),
                                                 Sense::hover(),
@@ -643,6 +648,30 @@ impl BenchUpApp {
             });
         if response.should_close() {
             self.settings_open = false;
+        }
+    }
+
+    fn settings_sections(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.;
+        for (index, (title, sections)) in Section::groups().iter().enumerate() {
+            if index > 0 {
+                ui.add_space(12.);
+            }
+            ui.text_label(
+                RichText::new(*title)
+                    .small()
+                    .strong()
+                    .color(Palette::for_ui(ui).muted),
+            );
+            for &section in *sections {
+                if section
+                    .button(ui, self.general_settings.section == section)
+                    .clicked()
+                {
+                    self.general_settings.section = section;
+                }
+            }
         }
     }
 

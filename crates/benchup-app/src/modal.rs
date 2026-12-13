@@ -128,6 +128,8 @@ impl Modal {
                     let max_size = (ctx.content_rect().size() - egui::vec2(32., 32.))
                         .max(egui::vec2(80., 80.));
                     let min_size = egui::vec2(400., 280.).min(max_size);
+                    // Clamp the displayed size to the viewport. Only a resize
+                    // gesture should update the preferred size.
                     let size = crate::app::modal_size(ctx, self.key)
                         .unwrap_or(egui::vec2(self.width, 790.))
                         .max(min_size)
@@ -144,7 +146,6 @@ impl Modal {
                                 resizable: true,
                             });
                             if !ui.is_sizing_pass() {
-                                crate::app::remember_modal_size(ctx, self.key, size);
                                 self.resize_borders(ui, size, min_size, max_size);
                             }
                             inner
