@@ -60,6 +60,10 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     render(&mut app, &ctx, rect.translate(egui::vec2(10., 20.)));
     assert_eq!(app.scene_cache.mesh_builds, 1);
 
+    app.doc.display.ground_shadow = false;
+    render(&mut app, &ctx, rect);
+    assert_eq!(app.scene_cache.mesh_builds, 1);
+
     let changes: &[fn(&mut BenchUpApp)] = &[
         |app| app.hover = Some(*app.doc.model.objects.keys().next().unwrap()),
         |app| {

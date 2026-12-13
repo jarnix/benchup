@@ -15,6 +15,8 @@ pub(crate) mod agent_effects;
 mod scene_buffers;
 #[path = "reference_volume_gpu.rs"]
 mod reference_volume;
+#[path = "ground_shadow.rs"]
+pub(crate) mod ground_shadow;
 use scene_buffers::GpuBuffers;
 pub(crate) use scale_handles::{Cache as ScaleHandleCache, paint as paint_scale_handles};
 pub(crate) use resident::{CaptureScene, edited_geometry as geometry_changes, supported as resident_supported};
@@ -284,6 +286,7 @@ pub(crate) fn include_reference_bounds(
 #[derive(Default)]
 pub struct SceneCache {
     pub(crate) scale_transform: Option<ScaleTransform>,
+    pub(crate) ground_shadow: ground_shadow::Cache,
     pub(crate) agent_effects: agent_effects::Frame,
     pub(crate) agent_effects_cache: agent_effects::Cache,
     image_matrix: Option<glam::DMat4>,
@@ -3564,6 +3567,7 @@ pub(crate) fn install_resources(
         shadow_faces,
     });
     resident::install(device, format, renderer);
+    ground_shadow::install(device, format, renderer);
     crate::reference_image_gpu::install(device, format, renderer);
     scale_handles::install(device, format, renderer);
     agent_effects::install(device, format, renderer);

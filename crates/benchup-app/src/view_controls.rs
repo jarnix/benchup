@@ -285,6 +285,7 @@ impl BenchUpApp {
 
         before.grain_direction = self.doc.display.grain_direction;
         before.environment_horizon = self.doc.display.environment_horizon;
+        before.ground_shadow = self.doc.display.ground_shadow;
         if before != self.doc.display {
             self.changed(ui.ctx());
         }
@@ -649,6 +650,7 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         },
     );
     display_section(ui, tr!("sidebar.shadows"), "shadows", false, |ui| {
+        ui.checkbox(&mut display.ground_shadow, tr!("sidebar.ground_shadow"));
         ui.checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
         ui.add_enabled_ui(display.shadows, |ui| {
             inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {

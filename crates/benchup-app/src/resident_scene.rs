@@ -181,6 +181,7 @@ fn geometry_key(key: &SceneKey) -> SceneKey {
     key.display.grid = false;
     key.display.guides = false;
     key.display.edges = true;
+    key.display.ground_shadow = false;
     // Light, intensity and filtering affect the cached shadow map/uniform,
     // never the retained world geometry.
     key.display.shadows = false;

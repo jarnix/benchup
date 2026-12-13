@@ -3104,6 +3104,35 @@ mod preference_tests {
     }
 
     #[test]
+    fn ground_shadow_saves_immediately_and_defaults_on() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert!(app.doc.display.ground_shadow);
+        let old: DisplaySettings = serde_json::from_str(r#"{"shadows":false}"#).unwrap();
+        assert!(old.ground_shadow);
+
+        for enabled in [false, true] {
+            app.doc.display.ground_shadow = enabled;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.doc.display.ground_shadow, enabled);
+            assert!(!restored.doc.display.shadows);
+            let mut project = Document::default();
+            project.display.ground_shadow = !enabled;
+            restored.replace_project(project, None, &ctx);
+            assert_eq!(restored.doc.display.ground_shadow, enabled);
+            restored.new_model(&ctx);
+            assert_eq!(restored.doc.display.ground_shadow, enabled);
+        }
+    }
+
+    #[test]
     fn shadow_antialiasing_saves_immediately_and_defaults_on() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();

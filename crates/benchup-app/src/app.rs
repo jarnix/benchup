@@ -6273,6 +6273,15 @@ impl BenchUpApp {
             ));
         if background {
             crate::environment::paint(&p, rect, camera, display, ui.visuals().dark_mode, self.doc.display.shadows);
+            if self.gpu_ready
+                && display.ground_shadow
+                && display.face_style != benchup_core::FaceStyle::Wireframe
+            {
+                let scale_preview = self.scene_cache.scale_transform.map(|scale| (scale, selected));
+                self.scene_cache.ground_shadow.paint(
+                    &p, rect, camera, model, entities, model_revision, scale_preview, display, ui.visuals().dark_mode,
+                );
+            }
         }
         // Drawing previews are tiny additions to the retained GPU scene.
         // Scaling retains the GPU scene and replaces only changed primitives.
@@ -6299,7 +6308,11 @@ impl BenchUpApp {
             camera: camera.clone(),
             size,
             pixels_per_point: ui.ctx().pixels_per_point(),
-            display: display.clone(),
+            // The backdrop shadow is drawn separately from the cached mesh.
+            display: benchup_core::DisplaySettings {
+                ground_shadow: false,
+                ..display.clone()
+            },
             surface_catalog: surface_catalog.clone(),
             dark: ui.visuals().dark_mode,
             reference_bounds,
