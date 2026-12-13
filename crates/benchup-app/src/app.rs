@@ -7601,7 +7601,11 @@ impl BenchUpApp {
                                 |ui| {
                                     if Self::icon_button(
                                         ui,
-                                        "panel",
+                                        if self.inspector {
+                                            "sidebar_open"
+                                        } else {
+                                            "sidebar_closed"
+                                        },
                                         tr!("app.toggle_model_inspector_tab"),
                                         true,
                                         colors.muted,

@@ -1629,14 +1629,17 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
                 p.add(egui::Shape::line(points, s));
             }
         }
-        "panel" => {
+        "sidebar_open" | "sidebar_closed" => {
             p.rect_stroke(
                 Rect::from_center_size(c, egui::vec2(18., 15.)),
                 2,
                 s,
                 egui::StrokeKind::Inside,
             );
-            p.line_segment([c + egui::vec2(3., -7.), c + egui::vec2(3., 7.)], s);
+            p.line_segment([at(3., -7.), at(3., 7.)], s);
+            if kind == "sidebar_open" {
+                p.rect_filled(Rect::from_min_max(at(3., -6.), at(8., 6.)), 0, color);
+            }
         }
         "home" => {
             p.add(egui::Shape::line(
