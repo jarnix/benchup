@@ -1,6 +1,7 @@
 use super::*;
 use crate::theme::PartsTextColors;
 use benchup_core::{FaceStyle, tr};
+use egui::AtomExt as _;
 use std::collections::BTreeMap;
 
 const MATERIAL_SWATCH_SIZE: f32 = 12.;
@@ -2500,6 +2501,125 @@ mod tests {
     }
 }
 
+fn parts_search(
+    ui: &mut egui::Ui,
+    hint: &str,
+    edit: egui::TextEdit<'_>,
+) -> egui::WidgetAtomResponse {
+    let colors = Palette::for_ui(ui);
+    let text_colors = PartsTextColors::for_ui(ui);
+    let fill = if ui.visuals().dark_mode {
+        colors.paper.lerp_to_gamma(Color32::BLACK, 0.2)
+    } else {
+        colors.surface.lerp_to_gamma(colors.canvas, 0.65)
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_spacing = 8.;
+        ui.visuals_mut().weak_text_color = Some(text_colors.muted);
+        edit.align(Align2::LEFT_CENTER)
+            .min_size(egui::vec2(0., 32.))
+            .prefix(
+                egui::Atom::paint(Vec2::splat(16.), move |ui, args| {
+                    icons::sized_line_icon(
+                        ui.painter(),
+                        args.rect.center(),
+                        "search",
+                        text_colors.faint,
+                        22.,
+                    );
+                })
+                .atom_align(Align2::CENTER_CENTER),
+            )
+            .hint_text(hint.to_owned())
+            .desired_width(f32::INFINITY)
+            .text_color(text_colors.faint)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(10, 0)),
+            )
+            .show(ui)
+            .response
+    })
+    .inner
+}
+
+fn component_library_row(
+    ui: &mut egui::Ui,
+    definition: uuid::Uuid,
+    name: &str,
+    count: usize,
+) -> egui::Response {
+    let colors = crate::theme::ControlPalette::for_ui(ui);
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 48.));
+    let id = ui.make_persistent_id(("component_placement", definition));
+    let response = ui.interact(rect, id, Sense::click());
+    let instances = tr!("sidebar.component_instances", count = count);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            response.enabled(),
+            tr!("outliner.place_named_component", name = name),
+        )
+    });
+    ui.ctx().accesskit_node_builder(id, |node| node.set_description(instances.clone()));
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+
+    let painter = ui.painter();
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, 8, colors.hover);
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            8,
+            Stroke::new(1., colors.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let center = egui::pos2(rect.left() + 23., rect.center().y);
+    painter.rect_filled(Rect::from_center_size(center, Vec2::splat(30.)), 7, colors.subtle);
+    icons::sized_line_icon(painter, center, "component", colors.muted, 30.);
+
+    let text = |label, style, width| {
+        egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), width, style)
+    };
+    let action = text(
+        RichText::new(tr!("sidebar.place_instance")).strong(),
+        egui::TextStyle::Small,
+        rect.width() * 0.3,
+    );
+    let action_rect = Align2::RIGHT_CENTER.anchor_size(
+        egui::pos2(rect.right() - 10., center.y),
+        action.size() + egui::vec2(16., 10.),
+    );
+    let x = rect.left() + 46.;
+    let name_width = (action_rect.left() - x - 8.).max(0.);
+    let title = text(RichText::new(name).strong(), egui::TextStyle::Body, name_width);
+    let truncated = title.elided;
+    let detail = text(RichText::new(instances), egui::TextStyle::Small, name_width);
+    let y = center.y - (title.size().y + detail.size().y + 2.) * 0.5;
+    let detail_y = y + title.size().y + 2.;
+    painter.galley(egui::pos2(x, y), title, colors.ink);
+    painter.galley(egui::pos2(x, detail_y), detail, colors.muted);
+    painter.rect_filled(action_rect, 6, colors.subtle);
+    painter.galley(action_rect.center() - action.size() * 0.5, action, colors.ink);
+
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if truncated {
+        response.on_hover_text(name)
+    } else {
+        response
+    }
+}
+
 impl BenchUpApp {
     pub(super) fn parts_add_menu(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let label = tr!("outliner.place_component");
@@ -2523,60 +2643,153 @@ impl BenchUpApp {
             return;
         }
         let mut open = self.component_library_open ^ button.clicked();
+        let focus_search = button.clicked() && open && !ui.input(|i| i.has_touch_screen());
+        let screen = ui.ctx().content_rect();
+        let width = (screen.width() - 36.).clamp(1., 336.);
         egui::Popup::menu(&button)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .gap(5.)
+            .width(width + 24.)
+            .frame(egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(10))
+            .accessible_name(label)
             .show(|ui| {
-                ui.set_width((ui.ctx().content_rect().width() - 24.).clamp(1., 300.));
-                ui.text_heading(label);
-                let key = "parts/component_library";
-                let scroll = restored_scroll_area(
-                    ui,
-                    key,
-                    egui::ScrollArea::vertical()
-                        .id_salt(key)
-                        .max_height((ui.ctx().content_rect().height() * 0.55).min(420.)),
-                )
-                .show(ui, |ui| self.components_contents(ui));
-                remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
+                ui.set_width(width);
+                self.component_library(ui, (screen.height() * 0.48).min(320.), focus_search);
             });
         self.component_library_open = open;
+    }
+
+    fn component_library(&mut self, ui: &mut egui::Ui, list_height: f32, focus_search: bool) {
+        const SCROLL_KEY: &str = "parts/component_library";
+        let colors = crate::theme::ControlPalette::for_ui(ui);
+        ui.text_label(RichText::new(tr!("outliner.place_component")).size(18.).strong());
+
+        let mut definitions = BTreeMap::new();
+        for object in self.doc.model.objects.values() {
+            if let ObjectKind::Component { definition } = object.kind {
+                let entry = definitions.entry(definition).or_insert((object, 0));
+                entry.1 += 1;
+            }
+        }
+        if definitions.is_empty() {
+            ui.add_space(4.);
+            ui.text_strong(tr!("sidebar.no_components_yet"));
+            ui.text_small(
+                RichText::new(tr!("sidebar.select_geometry_and_choose_create_component_from_the"))
+                    .color(colors.muted),
+            );
+            return;
+        }
+
+        ui.text_small(RichText::new(tr!("outliner.component_placement_help")).color(colors.muted));
+        ui.add_space(8.);
+        let hint = tr!("sidebar.search_components");
+        let clear_slot = egui::IdSalt::new("clear_component_search");
+        let field = parts_search(
+            ui,
+            hint,
+            egui::TextEdit::singleline(&mut self.component_filter)
+                .return_key(None)
+                .suffix(
+                    egui::Atom::custom(clear_slot, Vec2::splat(24.))
+                        .atom_align(Align2::CENTER_CENTER),
+                ),
+        );
+        let clear_rect = field.rect(clear_slot);
+        let mut search = field.response.accessible_name(hint);
+        if !self.component_filter.is_empty()
+            && let Some(rect) = clear_rect
+        {
+            let label = tr!("common.clear_search");
+            let icon = egui::Atom::paint(Vec2::splat(16.), move |ui, args| {
+                icons::sized_line_icon(ui.painter(), args.rect.center(), "close", colors.muted, 20.);
+            });
+            if ui
+                .place(
+                    rect,
+                    egui::Button::new(icon)
+                        .frame_when_inactive(false)
+                        .corner_radius(6),
+                )
+                .accessible_name(label)
+                .on_hover_text(label)
+                .clicked()
+            {
+                self.component_filter.clear();
+                search.mark_changed();
+                search.request_focus();
+            }
+        }
+        if focus_search {
+            search.request_focus();
+        }
+        ui.add_space(4.);
+        ui.separator();
+
+        let mut rows: Vec<_> = definitions
+            .into_iter()
+            .filter(|(_, (object, _))| {
+                searchable_selector::matches_query(&object.name, &self.component_filter)
+            })
+            .collect();
+        rows.sort_by_cached_key(|(_, (object, _))| (object.name.to_lowercase(), object.id));
+
+        let mut results = restored_scroll_area(
+            ui,
+            SCROLL_KEY,
+            egui::ScrollArea::vertical()
+                .id_salt(SCROLL_KEY)
+                .auto_shrink([false, true])
+                .max_height(list_height),
+        );
+        if search.changed() {
+            results = results.vertical_scroll_offset(0.);
+        }
+        let keyboard_place = rows.len() == 1
+            && search.has_focus()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let results = results.show(ui, |ui| {
+            if rows.is_empty() {
+                ui.add_space(6.);
+                ui.text_strong(tr!("sidebar.no_matching_components"));
+                ui.text_small(
+                    RichText::new(tr!("sidebar.try_another_name_or_clear_the_search_to"))
+                        .color(colors.muted),
+                );
+                ui.add_space(6.);
+            }
+            ui.spacing_mut().item_spacing.y = 2.;
+            let mut selected = None;
+            for (definition, (object, count)) in rows {
+                if component_library_row(ui, definition, &object.name, count).clicked()
+                    || keyboard_place
+                {
+                    selected = Some(object.id);
+                }
+            }
+            selected
+        });
+        remember_scroll(ui.ctx(), SCROLL_KEY, results.state.clamped_offset());
+        if let Some(id) = results.inner {
+            self.begin_component_placement(id, ui.ctx());
+            ui.close();
+        }
     }
 
     pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
         let hint = tr!("design.find_part");
         let colors = Palette::for_ui(ui);
         let text_colors = PartsTextColors::for_ui(ui);
-        let search_fill = if ui.visuals().dark_mode {
-            colors.paper.lerp_to_gamma(Color32::BLACK, 0.2)
-        } else {
-            colors.surface.lerp_to_gamma(colors.canvas, 0.65)
-        };
-        let search = ui
-            .scope(|ui| {
-                ui.spacing_mut().icon_spacing = 8.;
-                ui.visuals_mut().weak_text_color = Some(text_colors.muted);
-                ui.add(
-                    inspector_search(
-                        ui,
-                        &mut self.outliner_filter,
-                        hint,
-                        22.,
-                        text_colors.faint,
-                    )
-                    .id(egui::Id::unique(OUTLINER_SEARCH_ID))
-                    .text_color(text_colors.faint)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(search_fill)
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(10, 0)),
-                    ),
-                )
-            })
-            .inner
-            .accessible_name(hint)
-            .on_hover_text(tr!("outliner.find_groups_and_components_at_any_depth_by"));
+        let search = parts_search(
+            ui,
+            hint,
+            egui::TextEdit::singleline(&mut self.outliner_filter)
+                .id(egui::Id::unique(OUTLINER_SEARCH_ID)),
+        )
+        .response
+        .accessible_name(hint)
+        .on_hover_text(tr!("outliner.find_groups_and_components_at_any_depth_by"));
         if self.focus_outliner_search {
             search.request_focus();
             search.scroll_to_me(Some(egui::Align::Center));

@@ -3981,6 +3981,7 @@ fn clipboard_events_support_in_place_paste_click_placement_cut_cancel_and_undo()
     );
     h.click(h.at(DVec3::new(4., 3., 0.)));
     assert!(h.app.paste_preview.is_none());
+    assert_eq!(h.app.tool, Tool::Select);
     assert_eq!(h.app.doc.model.edges.len(), 3);
     let edge = &h.app.doc.model.edges[h.app.selected.first().unwrap()];
     let (a, b) = h.app.doc.model.points(edge);
@@ -6806,8 +6807,10 @@ fn expanding_edge_style_in_the_display_menu_keeps_the_viewport_width_stable() {
 }
 
 #[test]
-fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
+fn library_placement_follows_the_pointer_in_move_and_finishes_in_one_click() {
     let mut h = Harness::new();
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     let component = h
         .app
@@ -6822,16 +6825,46 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
     assert!(add.x > title.x && (add.y - title.y).abs() < 4.);
     h.click(add);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(menu_text_position(&output, tr!("sidebar.place_instance")));
+    h.click(menu_text_position(&output, "Beam"));
     assert!(!h.app.component_library_open);
+    assert_eq!(h.app.tool, Tool::Move);
     assert!(h.app.paste_preview.is_some());
     h.key(Key::Escape);
     assert!(h.app.paste_preview.is_none());
     assert_eq!(h.app.doc.model, before);
+
     h.app.begin_component_placement(component, &h.ctx);
-    let at = h.at(DVec3::new(0., 3., 0.));
-    h.click(at);
+    let destination = DVec3::new(2., 2., 0.);
+    for target in [DVec3::new(0., 3., 0.), destination] {
+        let cursor = h.at(target);
+        h.frame(
+            vec![egui::Event::PointerMoved(cursor)],
+            egui::Modifiers::NONE,
+        );
+        let preview = h.app.paste_preview.as_ref().unwrap();
+        assert!(preview.point.distance(target) < 1e-5);
+        assert_eq!(h.app.doc.model, before);
+    }
+
+    h.click(h.at(destination));
     assert_eq!(h.app.doc.model.objects.len(), 2);
+    assert_eq!(h.app.tool, Tool::Move);
+    assert!(h.app.paste_preview.is_none());
+    assert!(h.app.modeling.is_none());
+    let placed = *h.app.selected.first().unwrap();
+    assert_ne!(placed, component);
+    assert_eq!(h.app.selected, BTreeSet::from([placed]));
+    assert!(h.app.doc.model.objects.contains_key(&placed));
+    let center = h.app.doc.model.selection_center(&h.app.selected).unwrap();
+    assert!(center.distance(destination + DVec3::X * 0.5) < 1e-5);
+    let positioned = h.app.doc.model.clone();
+    let cursor = h.at(DVec3::new(3., 3., 0.));
+    h.frame(
+        vec![egui::Event::PointerMoved(cursor)],
+        egui::Modifiers::NONE,
+    );
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model, positioned);
     assert!(
         h.app
             .doc
@@ -6843,6 +6876,38 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
     h.app.doc.model.validate().unwrap();
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn component_library_search_can_be_cleared_and_places_a_single_match_with_enter() {
+    let mut h = Harness::new();
+    for (x, name) in [(0., "Oak shelf"), (2., "Ash leg")] {
+        let start = DVec3::X * x;
+        let edge = h.app.doc.model.add_edge(start, start + DVec3::Y).unwrap();
+        h.app.doc.model.make_object(&BTreeSet::from([edge]), true, name).unwrap();
+    }
+    let before = h.app.doc.model.clone();
+    let add = accessible_control_position(&mut h, tr!("outliner.place_component"));
+    h.click(add);
+    let initial = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(menu_text_position(&initial, "Ash leg").y < menu_text_position(&initial, "Oak shelf").y);
+
+    let output = h.frame(vec![egui::Event::Text("missing".into())], egui::Modifiers::NONE);
+    assert!(find_text_position(&output, tr!("sidebar.no_matching_components")).is_some());
+    let clear = accessible_control_position(&mut h, tr!("common.clear_search"));
+    h.click(clear);
+    assert!(h.app.component_filter.is_empty());
+    assert!(h.app.component_library_open);
+
+    h.frame(vec![egui::Event::Text("SHELF oak".into())], egui::Modifiers::NONE);
+    h.key(Key::Enter);
+    assert!(!h.app.component_library_open);
+    assert_eq!(h.app.tool, Tool::Move);
+    let preview = h.app.paste_preview.as_ref().unwrap();
+    assert_eq!(preview.clipboard.model.objects.len(), 1);
+    assert_eq!(preview.clipboard.model.objects.values().next().unwrap().name, "Oak shelf");
+    assert_eq!(h.app.doc.model, before);
+    assert!(!h.app.project.modified);
 }
 
 #[test]

@@ -1117,8 +1117,10 @@ impl BenchUpApp {
             );
             return;
         }
-        self.selected = selected;
-        self.finish_edit(tr!("app.paste"), before, ctx);
+        let previous_selection = std::mem::replace(&mut self.selected, selected);
+        if !self.commit_changed_edit(tr!("app.paste"), before, ctx) {
+            self.selected = previous_selection;
+        }
     }
     fn request_name_input_focus(ctx: &egui::Context, id: egui::Id) {
         ctx.data_mut(|data| data.insert_temp(id.with("focus_name"), true));
@@ -2726,6 +2728,16 @@ impl BenchUpApp {
             }
             return;
         }
+        if self.component_library_open
+            && self.inspector
+            && self.object_creation.is_none()
+            && self.object_rename.is_none()
+            && self.text_editor.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.component_library_open = false;
+            return;
+        }
         if selection_toolbar::cancel_dimension_input(ctx) {
             return;
         }
@@ -3825,7 +3837,11 @@ impl BenchUpApp {
                 (false, false) => tr!("app.orbiting_hold_shift_to_pan"),
             }
         } else if self.paste_preview.is_some() {
-            tr!("app.click_to_place_the_copy_escape_to_cancel")
+            if self.tool == Tool::Move {
+                tr!("sidebar.click_to_place_the_component_escape_to_cancel")
+            } else {
+                tr!("app.click_to_place_the_copy_escape_to_cancel")
+            }
         } else if self.tool == Tool::PushPull && self.push_pull_new_faces {
             tr!("app.push_pull_new_faces_status")
         } else if self.tool == Tool::Rotate {
@@ -6372,6 +6388,7 @@ impl BenchUpApp {
             // Derive this every frame so selecting after entering Move works too.
             let move_x_ray = display.move_wireframe
                 && self.tool == Tool::Move
+                && self.paste_preview.is_none()
                 && !selected_entities.is_empty();
             let mut mesh = renderer::Mesh::cached(camera, size, &mut self.scene_cache);
             mesh.remap_agent_effects(model);

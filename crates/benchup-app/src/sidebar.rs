@@ -5622,10 +5622,12 @@ mod preference_tests {
     fn parts_component_library_restores_without_a_model_edit() {
         let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert!(!defaults.component_library_open);
+        assert!(defaults.component_filter.is_empty());
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.component_library_open = true;
         app.component_filter = "Leg".into();
+        remember_scroll(&ctx, "parts/component_library", egui::vec2(0., 48.));
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -5634,6 +5636,10 @@ mod preference_tests {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert!(restored.component_library_open);
         assert_eq!(restored.component_filter, "Leg");
+        assert_eq!(
+            restored.inspector_preferences.scroll_positions["parts/component_library"],
+            [0., 48.],
+        );
     }
 
     #[test]
@@ -6267,35 +6273,6 @@ fn inspector_section_sized<R>(
     })
 }
 
-fn inspector_search<'a>(
-    ui: &egui::Ui,
-    text: &'a mut String,
-    hint: &str,
-    icon_size: f32,
-    icon_color: Color32,
-) -> egui::TextEdit<'a> {
-    use egui::AtomExt as _;
-
-    egui::TextEdit::singleline(text)
-        .background_color(crate::theme::ControlPalette::for_ui(ui).subtle)
-        .align(egui::Align2::LEFT_CENTER)
-        .min_size(egui::vec2(0., 32.))
-        .prefix(
-            egui::Atom::paint(egui::vec2(16., 16.), move |ui, args| {
-                icons::sized_line_icon(
-                    ui.painter(),
-                    args.rect.center(),
-                    "search",
-                    icon_color,
-                    icon_size,
-                );
-            })
-            .atom_align(egui::Align2::CENTER_CENTER),
-        )
-        .hint_text(hint.to_owned())
-        .desired_width(f32::INFINITY)
-}
-
 impl BenchUpApp {
     pub(super) fn begin_component_placement(&mut self, id: u64, ctx: &egui::Context) {
         if !self
@@ -6325,75 +6302,12 @@ impl BenchUpApp {
         };
         let anchor = points.fold(first, |lo, point| lo.min(point));
         let clipboard = GeometryClipboard { model, anchor };
-        self.set_tool(Tool::Select);
+        self.set_tool(Tool::Move);
         self.paste_preview = Some(PastePreview {
             clipboard,
             point: self.doc.camera.target,
         });
         self.say(ctx, tr!("sidebar.click_to_place_the_component_escape_to_cancel"));
-    }
-
-    fn components_contents(&mut self, ui: &mut egui::Ui) {
-        let mut definitions = std::collections::BTreeMap::new();
-        for object in self.doc.model.objects.values() {
-            if let ObjectKind::Component { definition } = object.kind {
-                let entry =
-                    definitions
-                        .entry(definition)
-                        .or_insert((object.id, object.name.clone(), 0));
-                entry.2 += 1;
-            }
-        }
-        if definitions.is_empty() {
-            crate::empty_state::EmptyState::new(tr!("sidebar.no_components_yet"),
-                tr!("sidebar.select_geometry_and_choose_create_component_from_the")).show(ui);
-        } else {
-            let hint = tr!("sidebar.search_components");
-            let icon_color = Palette::for_ui(ui).muted;
-            ui.add(inspector_search(ui, &mut self.component_filter, hint, 32., icon_color))
-                .accessible_name(hint);
-            let query = self.component_filter.to_lowercase();
-            let mut rows: Vec<_> = definitions
-                .into_values()
-                .filter(|(_, name, _)| name.to_lowercase().contains(&query))
-                .collect();
-            rows.sort_by(|a, b| {
-                a.1.to_lowercase()
-                    .cmp(&b.1.to_lowercase())
-                    .then(a.0.cmp(&b.0))
-            });
-            if rows.is_empty() {
-                crate::empty_state::EmptyState::new(tr!("sidebar.no_matching_components"),
-                    tr!("sidebar.try_another_name_or_clear_the_search_to")).show(ui);
-            }
-            for (id, name, count) in rows {
-                ui.push_id(id, |ui| {
-                    egui::Frame::new()
-                        .fill(Palette::for_ui(ui).canvas)
-                        .inner_margin(8)
-                        .corner_radius(4)
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.text_label(RichText::new(name).strong());
-                            ui.text_label(
-                                RichText::new(tr!("sidebar.component_instances", count = count))
-                                .small()
-                                .color(Palette::for_ui(ui).muted),
-                            );
-                            if ui
-                                .add_sized(
-                                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                                    egui::Button::new(tr!("sidebar.place_instance")),
-                                )
-                                .clicked()
-                            {
-                                self.begin_component_placement(id, ui.ctx());
-                                ui.close();
-                            }
-                        });
-                });
-            }
-        }
     }
 
     pub(super) fn view_menu(&mut self, ui: &mut egui::Ui) {
