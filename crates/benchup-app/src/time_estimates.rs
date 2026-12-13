@@ -336,98 +336,6 @@ fn treatment_areas(
     areas
 }
 
-// Apply only edited fields when a selection contains different configurations.
-fn apply_treatment_changes(target: &mut Settings, before: &Settings, after: &Settings) {
-    fn step(target: &mut Step, before: &Step, after: &Step) {
-        macro_rules! apply { ($($field:ident),*) => { $(
-            if before.$field != after.$field { target.$field = after.$field; }
-        )* }; }
-        apply!(
-            enabled,
-            product_id,
-            minutes_per_m2,
-            coats,
-            drying_hours,
-            final_drying_hours
-        );
-        if before.appearance.tint != after.appearance.tint {
-            target.appearance.tint = after.appearance.tint;
-        }
-        if before.appearance.strength != after.appearance.strength {
-            target.appearance.strength = after.appearance.strength;
-        }
-        if before.appearance.sheen != after.appearance.sheen {
-            target.appearance.sheen = after.appearance.sheen;
-        }
-    }
-    target.sanitize();
-    // Match by grit rather than position: mixed selections may have different
-    // custom lists. Removing a row must not shift edits onto another grit.
-    for i in (0..target.sanding_grits.len()).rev() {
-        let grit = target.sanding_grits[i];
-        if before.sanding_grits.contains(&grit) && !after.sanding_grits.contains(&grit) {
-            target.sanding_grits.remove(i);
-            target.sanding.remove(i);
-            target.sanding_after_varnish.remove(i);
-        }
-    }
-    for (i, grit) in after.sanding_grits.iter().enumerate() {
-        let previous = before.sanding_grits.iter().position(|value| value == grit);
-        let edited = previous.is_none_or(|j| {
-            before.sanding[j] != after.sanding[i]
-                || before.sanding_after_varnish[j] != after.sanding_after_varnish[i]
-        });
-        if !edited {
-            continue;
-        }
-        if let Some(j) = target.sanding_grits.iter().position(|value| value == grit) {
-            if let Some(k) = previous {
-                step(
-                    &mut target.sanding[j],
-                    &before.sanding[k],
-                    &after.sanding[i],
-                );
-                if before.sanding_after_varnish[k] != after.sanding_after_varnish[i] {
-                    target.sanding_after_varnish[j] = after.sanding_after_varnish[i];
-                }
-            } else {
-                target.sanding[j] = after.sanding[i].clone();
-                target.sanding_after_varnish[j] = after.sanding_after_varnish[i];
-            }
-        } else {
-            target.sanding_grits.push(*grit);
-            target.sanding.push(after.sanding[i].clone());
-            target
-                .sanding_after_varnish
-                .push(after.sanding_after_varnish[i]);
-        }
-    }
-    // A reorder changes only the relative order of passes in the edited
-    // recipe. Keep the positions of extra passes in other selected objects.
-    if before.sanding_grits != after.sanding_grits
-        && before.sanding_grits.len() == after.sanding_grits.len()
-        && before.sanding_grits.iter().all(|grit| after.sanding_grits.contains(grit))
-    {
-        let order: std::collections::BTreeMap<_, _> = after.sanding_grits.iter()
-            .enumerate().map(|(i, &grit)| (grit, i)).collect();
-        let slots: Vec<_> = target.sanding_grits.iter().enumerate()
-            .filter_map(|(i, grit)| order.contains_key(grit).then_some(i)).collect();
-        let mut passes: Vec<_> = slots.iter().map(|&i| (
-            target.sanding_grits[i], target.sanding[i].clone(), target.sanding_after_varnish[i],
-        )).collect();
-        passes.sort_by_key(|(grit, _, _)| order[grit]);
-        for (i, (grit, step, between)) in slots.into_iter().zip(passes) {
-            target.sanding_grits[i] = grit;
-            target.sanding[i] = step;
-            target.sanding_after_varnish[i] = between;
-        }
-    }
-    step(&mut target.pre_stain, &before.pre_stain, &after.pre_stain);
-    step(&mut target.stain, &before.stain, &after.stain);
-    step(&mut target.varnish, &before.varnish, &after.varnish);
-    target.sanitize();
-}
-
 fn object_tasks(
     model: &Model,
     areas: &std::collections::BTreeMap<u64, f64>,
@@ -926,32 +834,21 @@ fn finish_controls(
     });
 }
 
-/// Shared editor for device defaults and document-owned object configurations.
+/// Editor for surface treatment defaults.
 pub(super) fn treatment_controls(
     ui: &mut egui::Ui,
     settings: &mut Settings,
-    defaults: bool,
     products: &[finish_settings::Finish],
     filters: &mut std::collections::BTreeMap<String, String>,
 ) {
     let colors = Palette::for_ui(ui);
-    let keys = if defaults {
-        [
-            "settings/treatment/sanding",
-            "settings/treatment/finishing",
-            "settings/treatment/pre_stain",
-            "settings/treatment/stain",
-            "settings/treatment/varnish",
-        ]
-    } else {
-        [
-            "entity/treatment/sanding",
-            "entity/treatment/finishing",
-            "entity/treatment/pre_stain",
-            "entity/treatment/stain",
-            "entity/treatment/varnish",
-        ]
-    };
+    let keys = [
+        "settings/treatment/sanding",
+        "settings/treatment/finishing",
+        "settings/treatment/pre_stain",
+        "settings/treatment/stain",
+        "settings/treatment/varnish",
+    ];
     sidebar::inspector_section(ui, tr!("time_estimates.sanding"), keys[0], false, |ui| {
         settings.sanitize();
         let mut remove = None;
@@ -1374,60 +1271,6 @@ impl BenchUpApp {
         report
     }
 
-    pub(super) fn apply_materials_to_children(&mut self, ctx: &egui::Context) {
-        if self.doc.model.selection_locked(&self.selected) {
-            return;
-        }
-        let parents: std::collections::BTreeMap<_, _> = self
-            .doc
-            .model
-            .objects
-            .values()
-            .flat_map(|object| object.entities.iter().map(move |id| (*id, object.id)))
-            .collect();
-        // Snapshot every source before editing. For nested selections the nearest
-        // selected ancestor wins, and selected objects retain their own settings.
-        let updates: Vec<_> = self
-            .doc
-            .model
-            .objects
-            .keys()
-            .filter_map(|id| {
-                if self.selected.contains(id) {
-                    return None;
-                }
-                let mut ancestor = parents.get(id).copied();
-                while let Some(parent) = ancestor {
-                    if self.selected.contains(&parent) {
-                        let source = &self.doc.model.objects[&parent];
-                        return Some((
-                            *id,
-                            source.stock_material_id,
-                            source.stock_material.clone(),
-                            source
-                                .surface_treatment_override()
-                                .unwrap_or(&self.time_estimates)
-                                .clone(),
-                        ));
-                    }
-                    ancestor = parents.get(&parent).copied();
-                }
-                None
-            })
-            .collect();
-        let before = self.doc.model.clone();
-        for (id, material_id, material, treatment) in updates {
-            let object = self.doc.model.objects.get_mut(&id).unwrap();
-            object.stock_material_id = material_id;
-            object.stock_material = material;
-            object.surface_treatment = treatment;
-            object.surface_treatment_customized = true;
-        }
-        if self.doc.model != before {
-            self.finish_edit(tr!("time_estimates.apply_materials_to_children"), before, ctx);
-        }
-    }
-
     fn material_cost_estimate_contents(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
         self.estimate_cache.area(
@@ -1586,107 +1429,6 @@ impl BenchUpApp {
             if self.project.cutting_plan_layout.allow_rotation { tr!("time_estimates.rotation_on") } else { tr!("time_estimates.rotation_off") }
         )).small().color(colors.muted))
             .on_hover_text(tr!("time_estimates.uses_each_part_s_full_bounding_box_with"));
-    }
-
-    pub(super) fn surface_treatment_info(&mut self, ui: &mut egui::Ui) {
-        // Unassigned imported assemblies have no wood treatment to display.
-        // Avoid constructing a parent entry for every piece of mesh geometry.
-        if self.doc.model.objects.values().all(|object| object.stock_material_id.is_none() && object.stock_material.is_none()) {return;}
-        let parents: std::collections::BTreeMap<_, _> = self
-            .doc
-            .model
-            .objects
-            .values()
-            .flat_map(|object| object.entities.iter().map(move |id| (*id, object.id)))
-            .collect();
-        let objects: Vec<_> = self
-            .doc
-            .model
-            .expand_entities(&self.selected)
-            .into_iter()
-            .filter(|id| self.doc.model.objects.contains_key(id))
-            .filter(|&id| {
-                std::iter::successors(Some(id), |id| parents.get(id).copied()).any(|id| {
-                    self.doc.model.objects.get(&id).is_some_and(|object| {
-                        object.stock_material_id.is_some() || object.stock_material.is_some()
-                    })
-                })
-            })
-            .collect();
-        let Some(first) = objects.first() else {
-            return;
-        };
-        let effective = |id: &u64| {
-            self.doc.model.objects[id]
-                .surface_treatment_override()
-                .unwrap_or(&self.time_estimates)
-                .clone()
-        };
-        let mut settings = effective(first);
-        let original = settings.clone();
-        let mixed = objects.iter().any(|id| effective(id) != original);
-        let all_defaults = objects.iter().all(|id| {
-            self.doc.model.objects[id]
-                .surface_treatment_override()
-                .is_none()
-        });
-        if mixed {
-            ui.text_weak(tr!("time_estimates.mixed_sanding_and_finishing_settings_changes_apply_to"));
-        }
-        let mut reset = false;
-        let mut apply_children = false;
-        let has_children = self.selected.iter().any(|id| {
-            self.doc.model.objects.get(id).is_some_and(|object| {
-                self.doc
-                    .model
-                    .expand_entities(&object.entities)
-                    .iter()
-                    .any(|child| self.doc.model.objects.contains_key(child))
-            })
-        });
-        let editable =
-            !self.doc.model.selection_locked(&self.selected) && self.shared_edit_allowed(ui.ctx());
-        ui.add_enabled_ui(editable, |ui| {
-            treatment_controls(
-                ui,
-                &mut settings,
-                false,
-                &self.general_settings.stock.finishes,
-                &mut self.finish_product_filters,
-            );
-            apply_children = ui
-                .add_enabled(has_children, egui::Button::new(tr!("time_estimates.apply_to_all_children"))
-                    .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y)))
-                .on_hover_text(tr!("time_estimates.copy_each_selected_object_s_stock_material_sanding"))
-                .clicked();
-            reset = ui
-                .add_enabled(!all_defaults, egui::Button::new(tr!("time_estimates.revert_to_defaults"))
-                    .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y)))
-                .on_hover_text(tr!("time_estimates.restore_sanding_and_finishing_defaults_from_settings_for"))
-                .clicked();
-        });
-        if reset || settings != original {
-            let before = self.doc.model.clone();
-            for id in objects {
-                let object = self.doc.model.objects.get_mut(&id).unwrap();
-                if reset {
-                    object.surface_treatment = Settings::default();
-                    object.surface_treatment_customized = false;
-                } else {
-                    let mut target = object
-                        .surface_treatment_override()
-                        .unwrap_or(&self.time_estimates)
-                        .clone();
-                    apply_treatment_changes(&mut target, &original, &settings);
-                    object.surface_treatment = target;
-                    object.surface_treatment_customized = true;
-                }
-            }
-            self.finish_edit(tr!("time_estimates.change_sanding_and_finishing"), before, ui.ctx());
-        }
-        if apply_children {
-            self.apply_materials_to_children(ui.ctx());
-        }
     }
 
     pub(super) fn time_estimates_contents(&mut self, ui: &mut egui::Ui) {

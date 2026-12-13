@@ -939,38 +939,42 @@ impl BenchUpApp {
             } else {
                 egui::Button::new(icons::ellipsis_atom(colors.muted))
             };
-            let menu_button = action_ui
+            let action = action_ui
                 .put(
                     rect,
                     button
                         .min_size(rect.size())
                         .stroke(Stroke::NONE)
-                        // The menu owns pointer gestures within its target.
+                        // The action owns pointer gestures within its target.
                         .sense(Sense::click_and_drag()),
                 )
                 .on_hover_text(if adding_material { tr!("design.add_material") } else { label });
-            menu_button.widget_info(|| {
+            action.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::Role::Button,
                     action_ui.is_enabled(),
                     label,
                 )
             });
-            egui::Popup::menu(&menu_button)
-                .align(egui::emath::RectAlign::BOTTOM_END)
-                .style(Self::menu_style)
-                .show(|ui| {
-                    if adding_material {
-                        self.project_materials_menu(ui);
-                    } else if ui
-                        .add_enabled(!self.project.blocked(), egui::Button::new(tr!("inspector_docking.generate_pdf")))
-                        .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
-                        .clicked()
-                    {
-                        self.export_time_estimates(ui.ctx());
-                        ui.close();
-                    }
-                });
+            if adding_material {
+                if action.clicked() {
+                    self.open_material_settings(ui.ctx());
+                }
+            } else {
+                egui::Popup::menu(&action)
+                    .align(egui::emath::RectAlign::BOTTOM_END)
+                    .style(Self::menu_style)
+                    .show(|ui| {
+                        if ui
+                            .add_enabled(!self.project.blocked(), egui::Button::new(tr!("inspector_docking.generate_pdf")))
+                            .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
+                            .clicked()
+                        {
+                            self.export_time_estimates(ui.ctx());
+                            ui.close();
+                        }
+                    });
+            }
         }
         (header, panel_ui.min_rect().height())
     }

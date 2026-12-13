@@ -703,12 +703,12 @@ impl BenchUpApp {
                 time_estimates::treatment_controls(
                     ui,
                     &mut self.time_estimates,
-                    true,
                     &self.general_settings.stock.finishes,
                     &mut self.finish_product_filters,
                 );
             }
             Section::StockPricing => {
+                self.project_materials_add_button(ui);
                 if let Some(id) = self
                     .general_settings
                     .stock

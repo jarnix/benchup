@@ -611,85 +611,6 @@ impl BenchUpApp {
     }
 }
 
-const MATERIAL_RESULTS_SCROLL_KEY: &str = "entity/material/results";
-
-struct MaterialChoice {
-    id: benchup_core::MaterialId,
-    label: String,
-}
-
-fn material_choices(
-    wood: &[Stock],
-    project_materials: &std::collections::BTreeMap<
-        benchup_core::MaterialId,
-        benchup_core::StockMaterial,
-    >,
-    query: &str,
-) -> Vec<MaterialChoice> {
-    let mut choices = Vec::new();
-    let mut listed = BTreeSet::new();
-    for stock in wood {
-        listed.insert(stock.id);
-        choices.push(MaterialChoice {
-            id: stock.id,
-            label: tr!(
-                "stock_settings.mm",
-                stock.name, stock.thickness_mm, stock.width_mm, stock.length_mm
-            ),
-        });
-    }
-    for (id, material) in project_materials {
-        if !listed.contains(id) {
-            choices.push(MaterialChoice {
-                id: *id,
-                label: tr!("stock_settings.project_material", material.name),
-            });
-        }
-    }
-    choices.retain(|choice| super::searchable_selector::matches_query(&choice.label, query));
-    choices
-}
-
-/// Search catalog and project-only stock without changing assignments until a
-/// result is explicitly picked. Return the action separately from the value so
-/// choosing an unchanged value can still unify a mixed selection.
-pub(super) fn material_selector(
-    ui: &mut egui::Ui,
-    selected_label: &str,
-    swatch: Option<Color32>,
-    selected_id: &mut Option<benchup_core::MaterialId>,
-    wood: &[Stock],
-    project_materials: &std::collections::BTreeMap<
-        benchup_core::MaterialId,
-        benchup_core::StockMaterial,
-    >,
-    filter: &mut String,
-) -> egui::InnerResponse<bool> {
-    use super::searchable_selector::{Choice, SearchableSelector};
-    let mut none = Choice::new(None, tr!("stock_settings.unassigned"));
-    none.always_visible = true;
-    let mut choices = vec![none];
-    choices.extend(
-        material_choices(wood, project_materials, "")
-            .into_iter()
-            .map(|choice| Choice::new(Some(choice.id), choice.label)),
-    );
-    let mut selected = egui::Atoms::new(selected_label);
-    if let Some(color) = swatch {
-        selected.push_left(wood_swatch(color));
-    }
-    SearchableSelector {
-        id_salt: egui::IdSalt::new("entity_stock_material"),
-        scroll_key: MATERIAL_RESULTS_SCROLL_KEY,
-        selected,
-        width: ui.available_width(),
-        popup_width: 300.,
-        hint: tr!("stock_settings.search_name_or_size"),
-        empty_text: tr!("stock_settings.no_stock_materials_match_your_search"),
-    }
-    .show(ui, selected_id, filter, choices)
-}
-
 pub(super) fn wood_swatch(color: Color32) -> egui::Atom<'static> {
     egui::Atom::paint(Vec2::splat(14.), move |ui, args| {
         ui.painter().rect_filled(args.rect, 4, color);
@@ -821,4 +742,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "stock_settings_tests.rs"]
-mod material_selector_tests;
+mod stock_settings_tests;

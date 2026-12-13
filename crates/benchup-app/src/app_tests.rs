@@ -7085,272 +7085,175 @@ fn tools_screenshot_dialog_supports_multiple_views_and_cancels_without_editing()
 }
 
 #[test]
-fn materials_selection_assigns_catalog_material_as_an_undoable_document_edit() {
+fn selection_heading_stays_visible_in_shape_and_materials_modes() {
     let mut h = Harness::new();
-    h.size.y = 4000.;
-    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
-    let object = h
-        .app
-        .doc
-        .model
-        .make_object(&BTreeSet::from([edge]), false, "Board")
-        .unwrap();
-    h.app.selected = BTreeSet::from([object]);
-    h.app
-        .general_settings
-        .stock
-        .wood
-        .push(stock_settings::Stock {
-            id: benchup_core::MaterialId::new_v4(),
-            name: "Test oak".into(),
-            thickness_mm: 19.,
-            width_mm: 89.,
-            length_mm: 2440.,
-            price: 10.,
-            wood_type: Default::default(),
-            appearance_color: None,
-            dimension_locks: Default::default(),
-        });
-    let materials = tr!("design.project_materials").to_uppercase();
+    h.size.y = 1400.;
+    let part = ui_solid_box(
+        &mut h.app.doc.model,
+        DVec3::ZERO,
+        DVec3::new(1.234, 0.28, 0.019),
+    );
+    h.app.doc.model.objects.get_mut(&part).unwrap().name = "Wood stock".into();
+    h.app.selected = BTreeSet::from([part]);
+
+    for style in [
+        benchup_core::FaceStyle::Shaded,
+        benchup_core::FaceStyle::Materials,
+    ] {
+        h.app.doc.display.face_style = style;
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let title = text_position(&output, "Wood stock");
+        let category = text_position(&output, "Boards");
+        let selection = text_position(&output, "SELECTION");
+        assert!(title.y < category.y && category.y < selection.y);
+        if style == benchup_core::FaceStyle::Materials {
+            assert!(selection.y < text_position(&output, "Grain").y);
+            for label in [
+                "1234 × 280 × 19",
+                "Material",
+                "Stock, mm",
+                "Surface area",
+                "Treatment details",
+            ] {
+                assert!(find_text_position(&output, label).is_none(), "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn project_materials_add_opens_settings_and_catalog_stock_can_be_used_as_a_brush() {
+    let mut h = Harness::new();
+    h.size.y = 1400.;
+    let object = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+    let stock = stock_settings::Stock {
+        name: "Test oak".into(),
+        ..Default::default()
+    };
+    let material_id = stock.id;
+    let definition = stock.definition();
+    h.app.general_settings.stock.wood.push(stock);
+    h.app.general_settings.section = settings::Section::Colors;
+    sidebar::set_section_open(&h.ctx, "settings/stock/wood", false);
+
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let material_y = text_position(&output, "Material").y;
-    assert!(text_position(&output, "SELECTION").y < material_y);
-    assert!(material_y < text_position(&output, &materials).y);
-    assert!(find_text_position(&output, "Surface area").is_none());
-    sidebar::set_section_open(&h.ctx, "materials", false);
-    sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
+    let before = h.app.doc.model.clone();
+    h.click(text_position(&output, tr!("common.add")));
+    assert!(h.app.settings_open);
+    assert_eq!(
+        h.app.general_settings.section,
+        settings::Section::StockPricing
+    );
+    assert_eq!(h.app.doc.model, before);
+    assert!(!h.app.project.modified);
+    assert_eq!(h.app.general_settings.stock.wood.len(), 1);
+
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&output, "Revert to defaults").is_none());
-    h.click(text_position(&output, "Unassigned"));
+    text_position(&output, tr!("stock_settings.add_wood_stock"));
+    h.click(text_position(&output, tr!("design.add_material_to_project")));
     h.frame(vec![], egui::Modifiers::NONE);
-    let before_search = h.app.doc.model.clone();
     h.frame(
         vec![egui::Event::Text("TeSt oak".into())],
         egui::Modifiers::NONE,
     );
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Test oak (19 × 89 × 2440 mm)");
-    assert_eq!(h.app.doc.model, before_search);
+    assert_eq!(h.app.doc.model, before);
     assert_eq!(h.app.stock_material_filter, "TeSt oak");
     h.key(Key::Enter);
-    let material_id = h.app.general_settings.stock.wood[0].id;
-    let assigned = benchup_core::StockMaterial {
-        name: "Test oak".into(),
-        dimensions: [190, 890, 24400],
-    };
-    assert_eq!(
-        h.app.doc.model.objects[&object].stock_material_id,
-        Some(material_id)
-    );
-    assert!(h.app.doc.model.objects[&object].stock_material.is_none());
-    assert_eq!(h.app.doc.model.stock_materials[&material_id], assigned);
-    assert!(h.app.project.modified);
+    assert_eq!(h.app.doc.model.stock_materials[&material_id], definition);
+    assert_eq!(h.app.doc.model.objects[&object].stock_material_id, None);
+
+    h.app.settings_open = false;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(
-        h.app.selected.contains(&object),
-        "Selection after assigning material: {:?}",
-        h.app.selected
-    );
-    assert!(text_position(&output, "Material").y < text_position(&output, "Sanding").y);
-    assert!(text_position(&output, "Treatment details").y < text_position(&output, "Finishing").y);
-    assert!(text_position(&output, "Revert to defaults").y < text_position(&output, &materials).y);
     h.click(text_position(&output, "Test oak"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Unassigned"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&output, "Revert to defaults").is_none());
-    // History navigation clears the selection; reselect the restored object.
-    h.app.undo(&h.ctx, false);
-    h.app.selected = BTreeSet::from([object]);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Sanding");
-    text_position(&output, "Finishing");
-    h.app.general_settings.stock.wood[0].name = "Renamed oak".into();
-    h.app.general_settings.stock.wood[0].width_mm = 140.;
-    h.app.sync_stock_materials(&h.ctx);
+    assert_eq!(h.app.active_material_brush(), Some(material_id));
+    h.app.paint_stock_material(
+        benchup_core::Ray {
+            origin: DVec3::new(0.5, 0.5, 2.),
+            direction: -DVec3::Z,
+        },
+        &h.ctx,
+    );
     assert_eq!(
         h.app.doc.model.objects[&object].stock_material_id,
         Some(material_id)
     );
-    assert_eq!(
-        h.app.doc.model.stock_materials[&material_id].name,
-        "Renamed oak"
-    );
-    assert_eq!(
-        h.app.doc.model.stock_materials[&material_id].dimensions[1],
-        1400
-    );
-    h.app.general_settings.stock.wood.clear();
-    h.app.sync_stock_materials(&h.ctx);
-    assert_eq!(
-        h.app.doc.model.stock_materials[&material_id].name,
-        "Renamed oak"
-    );
     h.app.undo(&h.ctx, false);
-    assert!(h.app.doc.model.objects[&object].stock_material_id.is_none());
+    assert_eq!(h.app.doc.model.objects[&object].stock_material_id, None);
     h.app.undo(&h.ctx, true);
     assert_eq!(
         h.app.doc.model.objects[&object].stock_material_id,
         Some(material_id)
     );
-    assert_eq!(
-        h.app.doc.model.stock_materials[&material_id].name,
-        "Renamed oak"
-    );
-    assert_eq!(
-        h.app.doc.model.stock_materials[&material_id].dimensions[1],
-        1400
-    );
 }
 
 #[test]
-fn shared_finishing_editor_selects_products_for_defaults_and_objects() {
-    for defaults in [true, false] {
-        let mut h = Harness::new();
-        h.size.y = 4000.;
-        let product = finish_settings::Finish {
-            name: "Golden oak".into(),
+fn settings_finishing_editor_selects_products_for_defaults() {
+    let mut h = Harness::new();
+    h.size.y = 4000.;
+    let product = finish_settings::Finish {
+        name: "Golden oak".into(),
+        ..Default::default()
+    };
+    let product_id = product.id;
+    h.app.general_settings.stock.finishes = vec![
+        product,
+        finish_settings::Finish {
+            name: "Clear topcoat".into(),
+            finish_type: finish_settings::FinishType::Varnish,
             ..Default::default()
-        };
-        let product_id = product.id;
-        h.app.general_settings.stock.finishes = vec![
-            product,
-            finish_settings::Finish {
-                name: "Clear topcoat".into(),
-                finish_type: finish_settings::FinishType::Varnish,
-                ..Default::default()
-            },
-        ];
-        h.app.time_estimates.stain.enabled = true;
-        let object = if defaults {
-            h.app.general_settings.section = settings::Section::SurfaceTreatment;
-            h.app.settings_open = true;
-            None
-        } else {
-            let stock = stock_settings::Stock::default();
-            let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
-            let id = h
-                .app
-                .doc
-                .model
-                .make_object(&BTreeSet::from([edge]), false, "Board")
-                .unwrap();
-            h.app
-                .doc
-                .model
-                .stock_materials
-                .insert(stock.id, stock.definition());
-            h.app
-                .doc
-                .model
-                .objects
-                .get_mut(&id)
-                .unwrap()
-                .stock_material_id = Some(stock.id);
-            h.app.general_settings.stock.wood.push(stock);
-            h.app.selected = BTreeSet::from([id]);
-            sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
-            Some(id)
-        };
-        // Let the newly opened settings modal complete its sizing pass.
-        h.frame(vec![], egui::Modifiers::NONE);
-        let before = h.app.doc.model.clone();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Finishing"));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Stain"));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "No product"));
-        h.frame(vec![], egui::Modifiers::NONE);
-        h.frame(
-            vec![egui::Event::Text("GoLdEn STAIN".into())],
-            egui::Modifiers::NONE,
-        );
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&output, "Golden oak");
-        assert!(!output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Clear topcoat")
-        }));
-        assert_eq!(
-            h.app.doc.model, before,
-            "Searching must not edit the document"
-        );
-        assert_eq!(h.app.time_estimates.stain.product_id, None);
-        let filter_key = if defaults {
-            "settings/treatment/stain"
-        } else {
-            "entity/treatment/stain"
-        };
-        assert_eq!(h.app.finish_product_filters[filter_key], "GoLdEn STAIN");
-        h.key(Key::Enter);
+        },
+    ];
+    h.app.time_estimates.stain.enabled = true;
+    h.app.general_settings.section = settings::Section::SurfaceTreatment;
+    h.app.settings_open = true;
+    // Let the newly opened settings modal complete its sizing pass.
+    h.frame(vec![], egui::Modifiers::NONE);
+    let before = h.app.doc.model.clone();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Finishing"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Stain"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "No product"));
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(
+        vec![egui::Event::Text("GoLdEn STAIN".into())],
+        egui::Modifiers::NONE,
+    );
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, "Golden oak");
+    assert!(!output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Clear topcoat")
+    }));
+    assert_eq!(
+        h.app.doc.model, before,
+        "Searching must not edit the document"
+    );
+    assert_eq!(h.app.time_estimates.stain.product_id, None);
+    let filter_key = "settings/treatment/stain";
+    assert_eq!(h.app.finish_product_filters[filter_key], "GoLdEn STAIN");
+    h.key(Key::Enter);
+    assert_eq!(h.app.time_estimates.stain.product_id, Some(product_id));
+    assert_eq!(h.app.doc.model, before);
+    assert!(!h.app.project.modified);
 
-        if let Some(id) = object {
-            assert_eq!(
-                h.app.doc.model.objects[&id]
-                    .surface_treatment
-                    .stain
-                    .product_id,
-                Some(product_id)
-            );
-            assert!(h.app.doc.model.objects[&id].surface_treatment_customized);
-            assert_eq!(h.app.time_estimates.stain.product_id, None);
-            assert!(h.app.project.modified);
-            let restored =
-                Document::from_json(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
-            assert_eq!(
-                restored.model.objects[&id]
-                    .surface_treatment
-                    .stain
-                    .product_id,
-                Some(product_id)
-            );
-            h.app.undo(&h.ctx, false);
-            assert_eq!(h.app.doc.model, before);
-            h.app.undo(&h.ctx, true);
-            assert_eq!(
-                h.app.doc.model.objects[&id]
-                    .surface_treatment
-                    .stain
-                    .product_id,
-                Some(product_id)
-            );
-            h.app.replace_project(Document::default(), None, &h.ctx);
-            assert!(h.app.doc.model.objects.is_empty());
-            assert_eq!(h.app.time_estimates.stain.product_id, None);
-            h.app.replace_project(restored, None, &h.ctx);
-            h.app.selected = BTreeSet::from([id]);
-        } else {
-            assert_eq!(h.app.time_estimates.stain.product_id, Some(product_id));
-            assert_eq!(h.app.doc.model, before);
-            assert!(!h.app.project.modified);
-        }
-
-        // The selection follows the catalog ID through renames and removals.
-        h.app.general_settings.stock.finishes[0].name = "Renamed stain".into();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&output, "Renamed stain");
-        h.app.general_settings.stock.finishes.clear();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Unavailable product"));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&output, "No products match your search.");
-        h.click(text_position(&output, "Clear"));
-        assert!(h.app.finish_product_filters[filter_key].is_empty());
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "No product"));
-        if let Some(id) = object {
-            assert_eq!(
-                h.app.doc.model.objects[&id]
-                    .surface_treatment
-                    .stain
-                    .product_id,
-                None
-            );
-        } else {
-            assert_eq!(h.app.time_estimates.stain.product_id, None);
-            assert!(!h.app.project.modified);
-        }
-    }
+    // The selection follows the catalog ID through renames and removals.
+    h.app.general_settings.stock.finishes[0].name = "Renamed stain".into();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, "Renamed stain");
+    h.app.general_settings.stock.finishes.clear();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Unavailable product"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, "No products match your search.");
+    h.click(text_position(&output, "Clear"));
+    assert!(h.app.finish_product_filters[filter_key].is_empty());
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "No product"));
+    assert_eq!(h.app.time_estimates.stain.product_id, None);
+    assert!(!h.app.project.modified);
 }
 
 #[test]
@@ -7505,65 +7408,6 @@ fn push_pull_face_snapping_yields_to_typed_distances() {
             .iter()
             .all(|id| (h.app.doc.model.vertices[id].position.z - 1.).abs() < 1e-7)
     );
-}
-
-#[test]
-fn materials_revert_button_clears_only_selected_treatment_overrides_and_is_undoable() {
-    let mut h = Harness::new();
-    h.size.y = 4000.;
-    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
-    let object = h
-        .app
-        .doc
-        .model
-        .make_object(&BTreeSet::from([edge]), false, "Board")
-        .unwrap();
-    let stock = stock_settings::Stock::default();
-    h.app
-        .doc
-        .model
-        .stock_materials
-        .insert(stock.id, stock.definition());
-    h.app.general_settings.stock.wood.push(stock.clone());
-    let board = h.app.doc.model.objects.get_mut(&object).unwrap();
-    board.stock_material_id = Some(stock.id);
-    board.surface_treatment_customized = true;
-    board.surface_treatment.stain.enabled = true;
-    h.app.selected = BTreeSet::from([object]);
-    h.frame(vec![], egui::Modifiers::NONE); // Register the project's material usage first.
-    let defaults = h.app.time_estimates.clone();
-    let catalog = h.app.general_settings.stock.clone();
-    let customized = h.app.doc.model.clone();
-    sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Revert to defaults").y > text_position(&output, "Finishing").y);
-    assert!(
-        text_position(&output, "Apply to all children").y
-            < text_position(&output, "Revert to defaults").y
-    );
-    h.click(text_position(&output, "Revert to defaults"));
-    assert!(
-        h.app.doc.model.objects[&object]
-            .surface_treatment_override()
-            .is_none()
-    );
-    assert_eq!(
-        h.app.doc.model.objects[&object].stock_material_id,
-        Some(stock.id)
-    );
-    assert_eq!(h.app.time_estimates, defaults);
-    assert_eq!(h.app.general_settings.stock, catalog);
-    assert!(h.app.project.modified);
-    // The absence of an override survives saving and follows future Settings defaults.
-    let saved = serde_json::to_string(&h.app.doc).unwrap();
-    let restored: Document = serde_json::from_str(&saved).unwrap();
-    assert!(
-        restored.model.objects[&object]
-            .surface_treatment_override()
-            .is_none()
-    );
-    h.app.undo(&h.ctx, false);
-    assert_eq!(h.app.doc.model, customized);
 }
 
 #[test]

@@ -5013,7 +5013,6 @@ mod preference_tests {
                     time_estimates::treatment_controls(
                         ui,
                         &mut app.time_estimates,
-                        true,
                         &app.general_settings.stock.finishes,
                         &mut app.finish_product_filters,
                     );
@@ -5524,7 +5523,6 @@ mod preference_tests {
     fn materials_controls_restore_without_changing_the_project() {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.material_brush, None);
-        assert!(!old.sections.contains_key("materials/treatment_details"));
 
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
@@ -5543,7 +5541,6 @@ mod preference_tests {
         app.material_brush = Some(brush);
         app.paint_target = PaintTarget::Material;
         app.set_tool(Tool::Paint);
-        set_section_open(&ctx, "materials/treatment_details", true);
         remember_scroll(&ctx, "materials/add_catalog", egui::vec2(0., 120.));
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -5556,11 +5553,6 @@ mod preference_tests {
         assert_eq!(restored.tool, Tool::Paint);
         assert_eq!(restored.paint_target, PaintTarget::Material);
         assert_eq!(restored.active_material_brush(), Some(brush.material));
-        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            ui.push_id("floating_materials", |ui| {
-                assert_eq!(restored_header_open(ui, "materials/treatment_details", false), Some(true));
-            });
-        });
         assert_eq!(restored.current_inspector_preferences(&ctx)
             .scroll_positions["materials/add_catalog"], [0., 120.]);
         doc.project_id = Some(benchup_core::MaterialId::new_v4());

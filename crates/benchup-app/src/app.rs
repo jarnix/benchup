@@ -4807,7 +4807,6 @@ impl BenchUpApp {
             None
         };
         if side == sidebar::InspectorSide::Right
-            && self.doc.display.face_style != benchup_core::FaceStyle::Materials
             && (part.is_some() || self.selected.is_empty() && !self.inspector_layout.is_empty(side))
         {
             self.sidebar_selection_heading(ui, part);
