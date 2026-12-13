@@ -289,21 +289,12 @@ pub(super) fn selector_with_label(
     filter: &mut String,
     label: Option<&str>,
 ) -> egui::Response {
-    use super::searchable_selector::{Choice, SearchableSelector};
+    use super::searchable_selector::SearchableSelector;
     let selected = label.unwrap_or_else(|| selected_id.map_or(tr!("finish_settings.no_product"), |id| {
         products
             .iter()
             .find(|product| product.id == id)
             .map_or(tr!("finish_settings.unavailable_product"), |product| product.name.as_str())
-    }));
-    let mut none = Choice::new(None, tr!("finish_settings.no_product"));
-    none.always_visible = true;
-    let mut choices = vec![none];
-    choices.extend(products.iter().map(|product| {
-        let mut choice = Choice::new(Some(product.id), &product.name);
-        choice.search_text = format!("{} {}", product.name, product.finish_type.label());
-        choice.tooltip = Some(product.finish_type.label().into());
-        choice
     }));
     SearchableSelector {
         id_salt: egui::IdSalt::new((key, "product")),
@@ -314,8 +305,24 @@ pub(super) fn selector_with_label(
         hint: tr!("finish_settings.search_name_or_type"),
         empty_text: tr!("finish_settings.no_products_match_your_search"),
     }
-    .show(ui, selected_id, filter, choices)
+    .show(ui, selected_id, filter, product_choices(products))
     .response
+}
+
+pub(super) fn product_choices(
+    products: &[Finish],
+) -> Vec<super::searchable_selector::Choice<Option<benchup_core::MaterialId>>> {
+    use super::searchable_selector::Choice;
+    let mut none = Choice::new(None, tr!("finish_settings.no_product"));
+    none.always_visible = true;
+    let mut choices = vec![none];
+    choices.extend(products.iter().map(|product| {
+        let mut choice = Choice::new(Some(product.id), &product.name);
+        choice.search_text = format!("{} {}", product.name, product.finish_type.label());
+        choice.tooltip = Some(product.finish_type.label().into());
+        choice
+    }));
+    choices
 }
 
 pub(super) fn show(ui: &mut egui::Ui, finishes: &mut Vec<Finish>, currency: &str) {

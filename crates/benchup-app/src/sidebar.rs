@@ -88,6 +88,10 @@ pub(super) struct InspectorPreferences {
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     material_brush: Option<materials_sidebar::Brush>,
+    material_tool: Option<material_tools::MaterialTool>,
+    material_grain: material_tools::GrainChoice,
+    material_tool_filter: String,
+    material_stock_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
     sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
@@ -168,6 +172,10 @@ impl Default for InspectorPreferences {
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             material_brush: None,
+            material_tool: None,
+            material_grain: Default::default(),
+            material_tool_filter: String::new(),
+            material_stock_filter: String::new(),
             sketch_stock_id: None,
             sketch_stock_lock_overrides: Default::default(),
             wood_type_filters: Default::default(),
@@ -886,7 +894,7 @@ impl Default for ToolPreferences {
 impl ToolPreferences {
     fn capture(app: &BenchUpApp) -> Self {
         Self {
-            active: app.tool,
+            active: app.tool_before_materials.map_or(app.tool, |(tool, _)| tool),
             drawing: app.drawing_tool,
             measurement: app.measurement_tool,
             solid: app.solid_tool,
@@ -1242,6 +1250,7 @@ impl BenchUpApp {
         }
         self.general_settings.normalize();
         benchup_core::i18n::set_language(&self.general_settings.language);
+        self.tool_before_materials = None;
         preferences.tools.restore(self);
         self.sketch_stock_id = preferences.sketch_stock_id;
         self.sketch_stock_lock_overrides = preferences.sketch_stock_lock_overrides.clone();
@@ -1320,6 +1329,10 @@ impl BenchUpApp {
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.material_brush = preferences.material_brush;
+        self.material_tool = preferences.material_tool;
+        self.material_grain = preferences.material_grain;
+        self.material_tool_filter = preferences.material_tool_filter.clone();
+        self.material_stock_filter = preferences.material_stock_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();
         self.inspector = preferences.visible;
         let restore_width = |width: f32| {
@@ -1370,6 +1383,12 @@ impl BenchUpApp {
             && display.valid()
         {
             self.doc.display = display.clone();
+        }
+        if self.doc.display.face_style == FaceStyle::Materials {
+            self.sync_material_tools();
+            self.lock = preferences.tools.axis_lock;
+            self.second_lock = preferences.tools.second_axis_lock
+                .filter(|axis| self.lock.is_some_and(|first| first != *axis));
         }
         if let Some(camera) = &preferences.camera {
             camera.restore(&mut self.doc.camera);
@@ -1438,7 +1457,7 @@ impl BenchUpApp {
             shortcut_filter: self.shortcut_filter.clone(),
             image: self.images.preferences.clone(),
             paint_color: self.paint_color,
-            paint_target: self.paint_target,
+            paint_target: self.tool_before_materials.map_or(self.paint_target, |(_, target)| target),
             tools: ToolPreferences::capture(self),
             orbit_origin: self.orbit_origin,
             tool_rail_order: self.tool_rail_order.clone(),
@@ -1466,6 +1485,10 @@ impl BenchUpApp {
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
             material_brush: self.material_brush,
+            material_tool: self.material_tool,
+            material_grain: self.material_grain,
+            material_tool_filter: self.material_tool_filter.clone(),
+            material_stock_filter: self.material_stock_filter.clone(),
             sketch_stock_id: self.sketch_stock_id,
             sketch_stock_lock_overrides: self.sketch_stock_lock_overrides.clone(),
             wood_type_filters: self.wood_type_filters.clone(),
@@ -5548,6 +5571,40 @@ mod preference_tests {
             assert_eq!(reloaded.doc.model, model);
             assert!(!reloaded.project.modified);
         }
+    }
+
+    #[test]
+    fn material_tools_restore_without_editing_the_model() {
+        use material_tools::{GrainChoice, MaterialTool};
+
+        let older: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(older.material_tool, None);
+        assert_eq!(older.material_grain, GrainChoice::Custom);
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.set_tool(Tool::Move);
+        app.doc.display.face_style = FaceStyle::Materials;
+        app.sync_material_tools();
+        app.activate_material_tool(MaterialTool::Stock);
+        app.material_grain = GrainChoice::Across;
+        app.material_tool_filter = "oak".into();
+        app.material_stock_filter = "27".into();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.active_material_tool(), Some(MaterialTool::Stock));
+        assert_eq!(restored.material_grain, GrainChoice::Across);
+        assert_eq!(restored.material_tool_filter, "oak");
+        assert_eq!(restored.material_stock_filter, "27");
+        assert_eq!(restored.doc.model, app.doc.model);
+        restored.doc.display.face_style = FaceStyle::Shaded;
+        restored.sync_material_tools();
+        assert_eq!(restored.tool, Tool::Move);
     }
 
     #[test]

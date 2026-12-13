@@ -1,4 +1,5 @@
 use super::*;
+use material_tools::MaterialTool;
 
 const BUTTON_SIZE: Vec2 = egui::vec2(64., 54.);
 const ITEM_GAP: f32 = 2.;
@@ -50,8 +51,11 @@ pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [3, 6];
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
-        let tools = self.tool_rail_order.len();
-        let separators = self.tool_rail_separators.len();
+        let (tools, separators) = if self.doc.display.face_style == benchup_core::FaceStyle::Materials {
+            (MaterialTool::ALL.len(), 1)
+        } else {
+            (self.tool_rail_order.len(), self.tool_rail_separators.len())
+        };
         BUTTON_SIZE.x * tools as f32
             + SEPARATOR_WIDTH * separators as f32
             + ITEM_GAP * (tools + separators).saturating_sub(1) as f32
@@ -95,17 +99,7 @@ impl BenchUpApp {
                 let context_open = egui::Popup::is_id_open(ui.ctx(), context_id);
                 let secondary_down = ui.input(|input| input.pointer.secondary_down());
                 let colors = RailColors::for_ui(ui);
-                let response = egui::Frame::new()
-                    .fill(Palette::sidebar_fill(ui))
-                    .stroke(Stroke::new(1., colors.border))
-                    .inner_margin(6)
-                    .corner_radius(14)
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 4],
-                        blur: 18,
-                        spread: 0,
-                        color: colors.shadow,
-                    })
+                let response = rail_frame(ui, &colors)
                     .show(ui, |ui| {
                         let width = rect.width() - FRAME_INSET * 2.;
                         ui.set_width(width);
@@ -212,6 +206,102 @@ impl BenchUpApp {
                 frame.rect
             });
         Some(area.inner)
+    }
+
+    pub(super) fn material_tool_rail(
+        &mut self,
+        ui: &egui::Ui,
+        viewport: Rect,
+    ) -> (Option<Rect>, Option<Rect>) {
+        let Some(rect) = self.tool_rail_rect(viewport) else {
+            return (None, None);
+        };
+        let overflow = rect.width() < self.tool_rail_width();
+        let enabled = ui.is_enabled() && self.gesture.is_none() && self.section_drag.is_none();
+        let area = egui::Area::new(egui::Id::unique("floating_material_tool_rail"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .default_size(rect.size())
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                if !enabled {
+                    ui.visuals_mut().disabled_alpha = 1.;
+                    ui.disable();
+                }
+                let colors = RailColors::for_ui(ui);
+                rail_frame(ui, &colors).show(ui, |ui| {
+                    let width = rect.width() - FRAME_INSET * 2.;
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = egui::vec2(ITEM_GAP, 0.);
+                    let mut draw_tools = |ui: &mut egui::Ui| {
+                        ui.horizontal(|ui| self.material_tool_buttons(ui, &colors)).inner
+                    };
+                    if !overflow {
+                        return draw_tools(ui);
+                    }
+                    let scroll_style = &mut ui.spacing_mut().scroll;
+                    scroll_style.floating = false;
+                    scroll_style.bar_width = 4.;
+                    scroll_style.bar_inner_margin = 2.;
+                    scroll_style.bar_outer_margin = 0.;
+                    ui.style_mut().always_scroll_the_only_direction = true;
+                    let key = "materials/viewport/tools";
+                    let scroll = sidebar::restored_scroll_area(
+                        ui,
+                        key,
+                        egui::ScrollArea::horizontal()
+                            .max_width(width)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            ),
+                    ).show(ui, draw_tools);
+                    sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
+                    scroll.inner
+                })
+            });
+        (Some(area.inner.response.rect), area.inner.inner)
+    }
+
+    fn material_tool_buttons(&mut self, ui: &mut egui::Ui, colors: &RailColors) -> Option<Rect> {
+        let buttons = MaterialTool::ALL.map(|choice| {
+            if choice == MaterialTool::Assign {
+                let (_, separator) = ui.allocate_space(egui::vec2(SEPARATOR_WIDTH, BUTTON_SIZE.y));
+                ui.painter().vline(
+                    separator.center().x,
+                    separator.shrink2(egui::vec2(0., 6.)).y_range(),
+                    Stroke::new(1., colors.border),
+                );
+            }
+            (choice, ui.allocate_exact_size(BUTTON_SIZE, Sense::click()))
+        });
+        if let Some((choice, _)) = buttons.iter().find(|(_, (_, response))| response.clicked()) {
+            egui::Popup::close_all(ui.ctx());
+            self.activate_material_tool(*choice);
+        }
+        let current = self.active_material_tool();
+        let mut anchor = None;
+        for (choice, (rect, response)) in buttons {
+            let label = choice.label();
+            let active = current == Some(choice);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, label)
+            });
+            let color = if active {
+                ui.painter().rect_filled(rect, 10, colors.selected);
+                anchor = Some(rect.intersect(ui.clip_rect()));
+                colors.accent
+            } else if response.hovered() || response.has_focus() {
+                ui.painter().rect_filled(rect, 10, colors.hovered);
+                colors.ink
+            } else {
+                colors.muted
+            };
+            paint_rail_button(ui, rect, label, "", color, |painter, icon| {
+                choice.paint_icon(painter, icon, color);
+            });
+        }
+        anchor.filter(Rect::is_positive)
     }
 
     pub(super) fn show_tool_hint(&self, ui: &egui::Ui, viewport: Rect, rail: Rect) {
@@ -470,25 +560,9 @@ impl BenchUpApp {
         } else {
             colors.muted
         };
-        let mut job = tool_label_layout(
-            label,
-            self.general_settings.tool_shortcut(tool),
-            FontId::proportional(11.),
-            color,
-        );
-        job.halign = egui::Align::Center;
-        job.wrap.max_width = BUTTON_SIZE.x - 6.;
-        job.wrap.max_rows = 2;
-        let galley = ui.painter().layout_job(job);
-        let icon_size = 20.;
-        let label_gap = 4.;
-        let top = rect.center().y - (icon_size + label_gap + galley.size().y) * 0.5;
-        let icon = egui::pos2(rect.center().x, top + icon_size * 0.5);
-        icons::rail_tool(ui.painter(), Rect::from_center_size(icon, Vec2::splat(icon_size)), tool, color);
-        ui.painter().galley(
-            egui::pos2(rect.center().x, top + icon_size + label_gap),
-            galley,
-            color,
+        paint_rail_button(
+            ui, rect, label, self.general_settings.tool_shortcut(tool), color,
+            |painter, icon| icons::rail_tool(painter, icon, tool, color),
         );
         if !groups.is_empty() {
             // Point toward the flyout without taking space from the label.
@@ -623,6 +697,45 @@ impl BenchUpApp {
             insertion.min(self.tool_rail_order.len()),
         );
     }
+}
+
+fn rail_frame(ui: &egui::Ui, colors: &RailColors) -> egui::Frame {
+    egui::Frame::new()
+        .fill(Palette::sidebar_fill(ui))
+        .stroke(Stroke::new(1., colors.border))
+        .inner_margin(6)
+        .corner_radius(14)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 18,
+            spread: 0,
+            color: colors.shadow,
+        })
+}
+
+fn paint_rail_button(
+    ui: &egui::Ui,
+    rect: Rect,
+    label: &str,
+    shortcut: &str,
+    color: Color32,
+    icon: impl FnOnce(&egui::Painter, Rect),
+) {
+    let mut job = tool_label_layout(label, shortcut, FontId::proportional(11.), color);
+    job.halign = egui::Align::Center;
+    job.wrap.max_width = BUTTON_SIZE.x - 6.;
+    job.wrap.max_rows = 2;
+    let galley = ui.painter().layout_job(job);
+    let icon_size = 20.;
+    let label_gap = 4.;
+    let top = rect.center().y - (icon_size + label_gap + galley.size().y) * 0.5;
+    let center = egui::pos2(rect.center().x, top + icon_size * 0.5);
+    icon(ui.painter(), Rect::from_center_size(center, Vec2::splat(icon_size)));
+    ui.painter().galley(
+        egui::pos2(rect.center().x, top + icon_size + label_gap),
+        galley,
+        color,
+    );
 }
 
 pub(super) fn tool_label_layout(

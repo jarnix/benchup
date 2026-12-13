@@ -291,26 +291,61 @@ impl BenchUpApp {
         .then_some(brush.material)
     }
 
-    pub(super) fn paint_stock_material(&mut self, ray: benchup_core::Ray, ctx: &egui::Context) {
+    pub(super) fn material_part_at(&mut self, ray: benchup_core::Ray) -> Option<u64> {
+        self.prepare_picking();
+        self.picking_cache
+            .nearest(&self.face_cache, &self.entity_cache, ray, false)
+            .and_then(|(face, _, _)| self.entity_cache.get(face).context)
+            .filter(|id| self.doc.model.objects.contains_key(id))
+    }
+
+    fn material_brush_targets(
+        &mut self,
+        ray: benchup_core::Ray,
+        identical: bool,
+        ctx: &egui::Context,
+    ) -> Option<Vec<u64>> {
+        if !self.shared_edit_allowed(ctx) || self.history_preview.is_some() {
+            return None;
+        }
+        let part = self.material_part_at(ray)?;
+        if self.doc.model.selection_locked(&BTreeSet::from([part])) {
+            self.say(ctx, tr!("app.locked"));
+            return None;
+        }
+        let mut parts = vec![part];
+        if identical {
+            let revision = self.document_revision(ctx);
+            parts.extend(self.identical_material_targets(revision, &[part]).into_keys());
+        }
+        Some(parts)
+    }
+
+    pub(super) fn paint_stock_material(
+        &mut self,
+        ray: benchup_core::Ray,
+        identical: bool,
+        ctx: &egui::Context,
+    ) {
         let Some(material) = self.active_material_brush() else {
             self.say(ctx, tr!("design.choose_brush"));
             return;
         };
-        self.prepare_picking();
-        let model = &self.doc.model;
-        let target = self
-            .picking_cache
-            .nearest(&self.face_cache, &self.entity_cache, ray, false)
-            .and_then(|(face, _, _)| self.entity_cache.get(face).context)
-            .filter(|id| model.objects.contains_key(id));
-        if let Some(part) = target {
-            if model.selection_locked(&BTreeSet::from([part])) {
-                self.say(ctx, tr!("app.locked"));
-            } else {
-                self.assign_design_material(&[part], Some(material), ctx);
-            }
-        } else {
-            self.say(ctx, tr!("design.brush_instructions"));
+        if let Some(parts) = self.material_brush_targets(ray, identical, ctx) {
+            self.assign_design_material(&parts, Some(material), ctx);
+        }
+    }
+
+    pub(super) fn apply_grain_brush(
+        &mut self,
+        pos: Pos2,
+        index: usize,
+        identical: bool,
+        ctx: &egui::Context,
+    ) {
+        let ray = self.doc.camera.ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
+        if let Some(parts) = self.material_brush_targets(ray, identical, ctx) {
+            self.apply_part_grain(&parts, index, ctx);
         }
     }
 
@@ -552,8 +587,11 @@ impl BenchUpApp {
                     project,
                     material: id,
                 });
-                self.paint_target = PaintTarget::Material;
-                self.set_tool(if selected { Tool::Select } else { Tool::Paint });
+                self.activate_material_tool(if selected {
+                    material_tools::MaterialTool::Select
+                } else {
+                    material_tools::MaterialTool::Assign
+                });
             }
             ui.add_space(9.);
         }
@@ -670,7 +708,7 @@ impl BenchUpApp {
     }
 }
 
-fn inherited_material(model: &Model, id: u64) -> (Option<MaterialId>, Option<&StockMaterial>) {
+pub(super) fn inherited_material(model: &Model, id: u64) -> (Option<MaterialId>, Option<&StockMaterial>) {
     let object = &model.objects[&id];
     if object.stock_material_id.is_some() || object.stock_material.is_some() {
         return (
@@ -689,7 +727,7 @@ fn inherited_material(model: &Model, id: u64) -> (Option<MaterialId>, Option<&St
     (None, None)
 }
 
-fn common<T: Copy + PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn common<T: Copy + PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let first = values.next()?;
     values.all(|value| value == first).then_some(first)
 }
@@ -729,7 +767,7 @@ fn set_grit(settings: &mut surface_treatment::Settings, grit: u32, enabled: bool
     }
 }
 
-enum TreatmentEdit {
+pub(super) enum TreatmentEdit {
     Sand(u32, bool),
     Finish(Option<MaterialId>),
     Coats(u32),
@@ -904,64 +942,71 @@ impl BenchUpApp {
                 .clicked();
         });
         if let Some(index) = grain_edit {
-            let before = self.doc.model.clone();
-            let mut definitions = BTreeSet::new();
-            for (&id, size) in objects.iter().zip(&sizes) {
-                if let ObjectKind::Component { definition } = self.doc.model.objects[&id].kind
-                    && !definitions.insert(definition)
-                {
-                    continue;
-                }
-                let size = size.unwrap();
-                if let Err(message) = self
-                    .doc
-                    .model
-                    .set_grain_direction(id, Some(size.basis.col(size.order[index])))
-                {
-                    self.doc.model = before;
-                    self.say(ui.ctx(), message);
-                    return;
-                }
-            }
-            self.finish_edit(tr!("grain_direction.assign"), before, ui.ctx());
+            self.apply_part_grain(&objects, index, ui.ctx());
         }
         if let Some(edit) = treatment_edit {
-            let before = self.doc.model.clone();
-            for id in objects {
-                let object = self.doc.model.objects.get_mut(&id).unwrap();
-                let mut settings = object
-                    .surface_treatment_override()
-                    .unwrap_or(&self.time_estimates)
-                    .clone();
-                match edit {
-                    TreatmentEdit::Sand(grit, enabled) => set_grit(&mut settings, grit, enabled),
-                    TreatmentEdit::Finish(id) => {
-                        settings.varnish.enabled = id.is_some();
-                        settings.varnish.product_id = id;
-                    }
-                    TreatmentEdit::Coats(coats) => {
-                        settings.varnish.enabled = true;
-                        settings.varnish.coats = coats;
-                    }
-                }
-                if &settings
-                    != object
-                        .surface_treatment_override()
-                        .unwrap_or(&self.time_estimates)
-                {
-                    object.surface_treatment = settings;
-                    object.surface_treatment_customized = true;
-                }
-            }
-            self.finish_edit(
-                tr!("time_estimates.change_sanding_and_finishing"),
-                before,
-                ui.ctx(),
-            );
+            self.apply_treatment_edit(&objects, edit, ui.ctx());
         }
         if apply_identical {
             self.apply_materials_to_identical(identical, ui.ctx());
         }
+    }
+
+    fn apply_part_grain(&mut self, objects: &[u64], index: usize, ctx: &egui::Context) {
+        let revision = self.document_revision(ctx);
+        let model = &self.doc.model;
+        let mut definitions = BTreeSet::new();
+        let mut edits = Vec::new();
+        for &id in objects {
+            let Some(size) = self.outliner_cache.part_size(model, revision, id) else {
+                return;
+            };
+            if let ObjectKind::Component { definition } = model.objects[&id].kind
+                && !definitions.insert(definition)
+            {
+                continue;
+            }
+            edits.push((id, size.basis.col(size.order[index])));
+        }
+        let before = self.doc.model.clone();
+        for (id, axis) in edits {
+            if let Err(message) = self.doc.model.set_grain_direction(id, Some(axis)) {
+                self.doc.model = before;
+                self.say(ctx, message);
+                return;
+            }
+        }
+        self.finish_edit(tr!("grain_direction.assign"), before, ctx);
+    }
+
+    pub(super) fn apply_treatment_edit(
+        &mut self,
+        objects: &[u64],
+        edit: TreatmentEdit,
+        ctx: &egui::Context,
+    ) {
+        let before = self.doc.model.clone();
+        for id in objects {
+            let object = self.doc.model.objects.get_mut(id).unwrap();
+            let current = object.surface_treatment_override().unwrap_or(&self.time_estimates);
+            let mut settings = current.clone();
+            match edit {
+                TreatmentEdit::Sand(grit, enabled) => set_grit(&mut settings, grit, enabled),
+                TreatmentEdit::Finish(id) => {
+                    settings.varnish.enabled = id.is_some();
+                    settings.varnish.product_id = id;
+                }
+                TreatmentEdit::Coats(coats) => {
+                    settings.varnish.enabled = true;
+                    settings.varnish.coats = coats;
+                }
+            }
+            if &settings != current {
+                object.surface_treatment = settings;
+                object.surface_treatment_customized = true;
+            }
+        }
+        self.finish_edit(tr!("time_estimates.change_sanding_and_finishing"), before, ctx);
     }
 
     fn identical_material_targets(
@@ -973,7 +1018,7 @@ impl BenchUpApp {
         let model = &self.doc.model;
         for &source in selected {
             for &target in self.outliner_cache.identical_parts(model, revision, source) {
-                if !self.selected.contains(&target)
+                if !selected.contains(&target)
                     && model.entity_in_context(target) == Some(target)
                     && !model.is_hidden(target)
                     && !model.selection_locked(&BTreeSet::from([target]))

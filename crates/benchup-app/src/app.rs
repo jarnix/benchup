@@ -99,6 +99,8 @@ mod grain_direction;
 mod printer_volume;
 #[path = "measurement_tools.rs"]
 mod measurement_tools;
+#[path = "material_tools.rs"]
+mod material_tools;
 #[path = "materials_sidebar.rs"]
 mod materials_sidebar;
 #[path = "move_tool.rs"]
@@ -552,6 +554,11 @@ pub struct BenchUpApp {
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     material_brush: Option<materials_sidebar::Brush>,
+    material_tool: Option<material_tools::MaterialTool>,
+    material_grain: material_tools::GrainChoice,
+    material_tool_filter: String,
+    material_stock_filter: String,
+    tool_before_materials: Option<(Tool, PaintTarget)>,
     materials_cache: materials_sidebar::Cache,
     sketch_stock_id: Option<benchup_core::MaterialId>,
     sketch_stock_lock_overrides: std::collections::BTreeMap<benchup_core::MaterialId, stock_settings::DimensionLockOverrides>,
@@ -771,6 +778,11 @@ impl BenchUpApp {
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             material_brush: None,
+            material_tool: None,
+            material_grain: Default::default(),
+            material_tool_filter: String::new(),
+            material_stock_filter: String::new(),
+            tool_before_materials: None,
             materials_cache: Default::default(),
             sketch_stock_id: None,
             sketch_stock_lock_overrides: Default::default(),
@@ -909,6 +921,11 @@ impl BenchUpApp {
             self.router_editor = Default::default();
         }
         self.tool = tool;
+        if self.tool_before_materials.is_some()
+            && let Some(choice) = material_tools::MaterialTool::from_tool(tool, self.paint_target)
+        {
+            self.material_tool = Some(choice);
+        }
         if Tool::DRAWING.contains(&tool) {
             self.drawing_tool = tool;
         }
@@ -919,7 +936,7 @@ impl BenchUpApp {
             self.advanced_tool = tool;
         }
         self.drawing = None;
-        if tool == Tool::Paint {
+        if tool == Tool::Paint && self.tool_before_materials.is_none() {
             self.inspector = true;
         }
         self.modeling = None;
@@ -1871,7 +1888,7 @@ impl BenchUpApp {
         let ray = self.doc.camera.ray(pixel, size);
         if self.tool == Tool::Paint {
             if self.paint_target == PaintTarget::Material {
-                self.paint_stock_material(ray, ctx);
+                self.paint_stock_material(ray, ctx.input(|input| input.modifiers.shift), ctx);
                 return;
             }
             if let Some((face, _, _)) = self.doc.model.nearest_context_face(ray) {
@@ -3861,6 +3878,8 @@ impl BenchUpApp {
             self.measurement_status()
         } else if self.tool == Tool::Walk {
             self.walk_status()
+        } else if let Some(hint) = self.material_tool_hint() {
+            return hint;
         } else if self.tool == Tool::Paint {
             self.paint_instructions()
         } else if self.grain_anchor.is_some() {
@@ -5064,7 +5083,12 @@ impl BenchUpApp {
             return;
         }
         if self.tool == Tool::GrainDirection && self.paste_preview.is_none() {
-            self.update_grain_pointer(pos);
+            if self.material_grain_preset().is_some() {
+                self.hover = self.material_part_at(self.doc.camera.ray(local, size));
+                self.snap = None;
+            } else {
+                self.update_grain_pointer(pos);
+            }
             return;
         }
         if self.tool == Tool::Router && self.paste_preview.is_none() {
@@ -5821,7 +5845,11 @@ impl BenchUpApp {
                                 if self.viewport.contains(pos)
                                     && gesture.start.distance(pos) < 5. =>
                             {
-                                self.grain_click(pos, ctx);
+                                if let Some(index) = self.material_grain_preset() {
+                                    self.apply_grain_brush(pos, index, modifiers.shift, ctx);
+                                } else {
+                                    self.grain_click(pos, ctx);
+                                }
                             }
                             GestureKind::Line
                                 if self.viewport.contains(pos)
@@ -7802,6 +7830,7 @@ impl eframe::App for BenchUpApp {
                 return;
             }
         }
+        self.sync_material_tools();
         self.keyboard(&ctx);
         if self.project.blocked() || self.screenshot.open {
             let opacity = ui.opacity();

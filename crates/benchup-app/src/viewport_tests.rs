@@ -135,6 +135,58 @@ fn shape_and_materials_have_a_separate_group_before_camera_buttons() {
 }
 
 #[test]
+fn materials_toolbar_opens_each_tool_panel_above_its_button() {
+    use super::material_tools::{GrainChoice, MaterialTool};
+    use benchup_core::{FaceStyle, MaterialId, StockMaterial};
+
+    let mut harness = UiHarness::new();
+    let part_material = MaterialId::new_v4();
+    harness.app.doc.project_id = Some(MaterialId::new_v4());
+    harness.app.doc.model.stock_materials.insert(part_material, StockMaterial {
+        name: "Test walnut".into(),
+        dimensions: [250, 1500, 20000],
+    });
+    let original_model = harness.app.doc.model.clone();
+    harness.app.set_tool(Tool::Move);
+    harness.app.doc.display.face_style = FaceStyle::Materials;
+    harness.frame(vec![]);
+    harness.frame(vec![]);
+    let viewport = harness.app.viewport;
+    let rail = harness.app.tool_rail_rect(viewport).unwrap();
+    let buttons = MaterialTool::ALL.map(|tool| harness.label_in(tool.label(), rail));
+    assert!(buttons.windows(2).all(|pair| pair[0].x < pair[1].x));
+
+    let above_rail = Rect::from_min_max(viewport.min, egui::pos2(viewport.right(), rail.top()));
+    for (index, label) in [
+        (2, "Test walnut (25 × 150 × 2000 mm)"),
+        (3, tr!("design.grain_across")),
+        (4, tr!("design.finish_tool_hint")),
+        (5, tr!("design.stock_tool_hint")),
+    ] {
+        harness.click(buttons[index]);
+        harness.frame(vec![]);
+        let control = harness.label_in(label, above_rail);
+        assert_eq!(harness.app.active_material_tool(), Some(MaterialTool::ALL[index]));
+        assert!((control.x - buttons[index].x).abs() < 140.);
+        if index == 2 || index == 3 {
+            harness.click(control);
+        }
+    }
+    assert_eq!(harness.app.active_material_brush(), Some(part_material));
+    assert_eq!(harness.app.material_grain, GrainChoice::Across);
+    assert_eq!(harness.app.doc.model, original_model);
+    assert!(!harness.app.project.modified);
+
+    harness.click(buttons[1]);
+    assert_eq!(harness.app.tool, Tool::Orbit);
+    harness.click(buttons[0]);
+    assert_eq!(harness.app.tool, Tool::Select);
+    harness.app.doc.display.face_style = FaceStyle::Shaded;
+    harness.frame(vec![]);
+    assert_eq!(harness.app.tool, Tool::Move);
+}
+
+#[test]
 fn axis_lock_panel_is_centered_and_clickable_before_choosing_a_base_point() {
     for width in [1920., 520., 260.] {
         let mut harness = UiHarness::new();

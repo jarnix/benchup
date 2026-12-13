@@ -240,6 +240,9 @@ impl BenchUpApp {
             || self.snap_to_face
             || self.snap_to_face_center
             || self.snap_to_measurements;
+        if let Some((_, paint_target)) = self.tool_before_materials.take() {
+            self.paint_target = paint_target;
+        }
         self.set_tool(Tool::Select);
         egui::DragAndDrop::clear_payload(ctx);
         storage::invalidate_selection_source();

@@ -7232,6 +7232,7 @@ fn project_materials_add_opens_settings_and_catalog_stock_can_be_used_as_a_brush
             origin: DVec3::new(0.5, 0.5, 2.),
             direction: -DVec3::Z,
         },
+        false,
         &h.ctx,
     );
     assert_eq!(

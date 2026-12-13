@@ -225,11 +225,19 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
-        let rail = self.tool_rail(ui, rect);
         let view_bar = self.quick_view_bar(ui, rect);
+        self.sync_material_tools();
+        let (rail, material_anchor) = if self.doc.display.face_style == benchup_core::FaceStyle::Materials {
+            self.material_tool_rail(ui, rect)
+        } else {
+            (self.tool_rail(ui, rect), None)
+        };
         let surface_bar = self.surface_view_bar(ui, rect, view_bar);
         let view_bar = surface_bar.map_or(view_bar, |bar| view_bar.union(bar));
-        let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
+        let material_panel = rail.zip(material_anchor).and_then(|(rail, anchor)| {
+            self.material_tool_panel(ui, rect, view_bar, anchor, rail)
+        });
+        let axis_lock_bar = self.axis_lock_bar(ui, rect, material_panel.or(rail), view_bar);
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
         if self.view_transition.is_some() && response.enabled() {
             let navigation_requested = if response.contains_pointer() {
@@ -274,7 +282,7 @@ impl BenchUpApp {
             self.context_menu(&response);
         }
 
-        let bottom_overlays = rail.into_iter().chain(axis_lock_bar).reduce(Rect::union);
+        let bottom_overlays = rail.into_iter().chain(material_panel).chain(axis_lock_bar).reduce(Rect::union);
         if self.doc.display.tool_tooltips
             && (axis_lock_bar.is_none() || self.modeling.is_none())
             && let Some(overlay) = bottom_overlays
@@ -326,6 +334,7 @@ impl BenchUpApp {
 
     pub(super) fn can_lock_axes(&self) -> bool {
         self.paste_preview.is_none()
+            && self.material_grain_preset().is_none()
             && self.sketch_thickness().is_none()
             && (self.tool.is_drawing()
                 || self.tool.is_measuring()
