@@ -1,7 +1,9 @@
 //! Material-constrained rectangle drawing followed by thickness placement.
 use super::*;
 use benchup_core::tr;
-use stock_settings::{DimensionLockOverrides, DimensionLocks, Stock, dimension_lock_button};
+use stock_settings::{
+    DimensionLockOverrides, DimensionLocks, Stock, dimension_lock_button, wood_swatch,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct ThicknessChoice {
@@ -40,7 +42,7 @@ impl BenchUpApp {
         let selected = self.sketch_stock();
         let label = tr!("stock_settings.wood_stock");
         let chosen = selected.map(|stock| stock.id);
-        let title = selected.map_or_else(|| label.to_owned(), stock_label);
+        let title = selected.map_or_else(|| egui::Atoms::new(label), stock_option);
         ui.add_enabled_ui(chosen.is_some(), |ui| {
             crate::theme::select_box("sketch-stock")
                 .width(width)
@@ -108,7 +110,7 @@ impl BenchUpApp {
                     }
                     for stock in &self.general_settings.stock.wood {
                         if ui
-                            .selectable_label(chosen == Some(stock.id), stock_label(stock))
+                            .selectable_label(chosen == Some(stock.id), stock_option(stock))
                             .on_hover_text(stock.wood_type.label())
                             .clicked()
                         {
@@ -441,12 +443,13 @@ impl BenchUpApp {
     }
 }
 
-fn stock_label(stock: &stock_settings::Stock) -> String {
-    tr!(
+fn stock_option(stock: &Stock) -> egui::Atoms<'static> {
+    let label = tr!(
         "stock_settings.mm",
         stock.name,
         stock.thickness_mm,
         stock.width_mm,
         stock.length_mm
-    )
+    );
+    egui::Atoms::new((wood_swatch(stock.color()), label))
 }
