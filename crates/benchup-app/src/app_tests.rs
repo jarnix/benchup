@@ -6964,6 +6964,11 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let empty_tags = popup_height(&output, "Add tag");
+    assert!(
+        empty_tags < 150.,
+        "The empty Tags menu should fit its message"
+    );
+    menu_text_position(&output, tr!("tag_menu.no_tags_yet"));
     h.app.doc.model.add_tag("Sample").unwrap();
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6980,13 +6985,18 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!((popup_height(&output, "Add tag") - single_tag).abs() <= 2.);
 
+    let delete = accessible_control_position(&mut h, tr!("tag_menu.delete", "Sample"));
+    h.click(delete);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(h.app.doc.model.tags.is_empty());
+    assert!((popup_height(&output, "Add tag") - empty_tags).abs() <= 2.);
+
     for index in 0..40 {
         h.app.doc.model.add_tag(&format!("Tag {index}")).unwrap();
     }
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let full_tags = popup_height(&output, "Add tag");
-    assert!(empty_tags < full_tags);
     assert!((full_tags - h.size.y * 0.66).abs() <= 2.);
 }
 

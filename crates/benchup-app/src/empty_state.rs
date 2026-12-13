@@ -1,15 +1,26 @@
-//! Shared empty states fill allocated panes and wrap text without widening them.
+//! Shared empty states wrap text within panes and content-sized popups.
 use crate::theme::Palette;
 use eframe::egui::{self, Align, FontId, Vec2};
 
 pub(crate) struct EmptyState<'a> {
     title: &'a str,
     description: &'a str,
+    fit_content: bool,
 }
 impl<'a> EmptyState<'a> {
     pub fn new(title: &'a str, description: &'a str) -> Self {
-        Self { title, description }
+        Self {
+            title,
+            description,
+            fit_content: false,
+        }
     }
+
+    pub fn fit_content(mut self) -> Self {
+        self.fit_content = true;
+        self
+    }
+
     pub fn show(self, ui: &mut egui::Ui) -> egui::Response {
         let colors = Palette::for_ui(ui);
         let available = ui.available_size();
@@ -40,7 +51,9 @@ impl<'a> EmptyState<'a> {
         let content_height = title.size().y + gap + description.size().y;
         // Stacked content-sized sections have no assigned height. Give those
         // a compact natural size; docked/floating panes use their full height.
-        let height = if available.y.is_finite() {
+        let height = if self.fit_content {
+            0.
+        } else if available.y.is_finite() {
             available.y.max(0.)
         } else {
             120.

@@ -138,6 +138,7 @@ impl BenchUpApp {
                 tr!("tag_menu.no_tags_yet"),
                 tr!("tag_menu.create_a_tag_above_to_organize_objects_and"),
             )
+            .fit_content()
             .show(ui);
             return;
         }
