@@ -4791,10 +4791,8 @@ impl BenchUpApp {
         } else {
             None
         };
-        let material_selection_shown = self.doc.display.face_style == benchup_core::FaceStyle::Materials
-            && sidebar::remembered_section_open(ui.ctx(), "materials").unwrap_or(false);
         if side == sidebar::InspectorSide::Right
-            && !material_selection_shown
+            && self.doc.display.face_style != benchup_core::FaceStyle::Materials
             && (part.is_some() || self.selected.is_empty() && !self.inspector_layout.is_empty(side))
         {
             self.sidebar_selection_heading(ui, part);

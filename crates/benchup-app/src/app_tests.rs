@@ -6561,10 +6561,14 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     let mut h = Harness::new();
     // Make all sections accessible in the viewport without scrolling.
     h.size.y = 2600.;
+    let materials = tr!("design.project_materials").to_uppercase();
+    let hint = tr!("design.select_parts_for_materials");
+    let geometry_hint = tr!("app.select_an_entity_to_see_its_details");
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    for title in ["SELECTION", "MATERIALS"] {
-        text_position(&output, title);
-    }
+    let selection_y = text_position(&output, "SELECTION").y;
+    let hint_y = text_position(&output, hint).y;
+    assert!(selection_y < hint_y && hint_y < text_position(&output, &materials).y);
+    assert!(find_text_position(&output, geometry_hint).is_none());
 
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Axes"));
@@ -6572,26 +6576,27 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     assert!(!h.app.doc.display.axes);
     assert!(h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let materials_y = text_position(&output, "MATERIALS").y;
+    let materials_y = text_position(&output, &materials).y;
     h.click(text_position(&output, "SELECTION"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    // The next section moves up when Properties is collapsed.
-    assert!(text_position(&output, "MATERIALS").y < materials_y - 30.);
-    assert!(text_position(&output, "Nothing selected").y < text_position(&output, "SELECTION").y);
-    assert!(find_text_position(&output, "Select an entity to see its details.").is_none());
+    assert!(text_position(&output, &materials).y < materials_y);
+    assert!(find_text_position(&output, hint).is_none());
+    text_position(&output, &tr!("design.material_estimate").to_uppercase());
     h.click(text_position(&output, "SELECTION"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Select an entity to see its details.");
+    text_position(&output, hint);
     assert!(find_text_position(&output, "JOINTS").is_none());
     h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&output, "MATERIALS").is_none());
+    assert!(find_text_position(&output, &materials).is_none());
+    assert!(find_text_position(&output, hint).is_none());
+    text_position(&output, geometry_hint);
     h.click(text_position(&output, "JOINTS"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(
@@ -6624,10 +6629,11 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     // A section alone in its area opens automatically and cannot collapse.
     h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Select an entity to see its details.");
+    text_position(&output, tr!("design.select_parts_for_materials"));
 
     let from = text_position(&output, "SELECTION");
-    let mut to = text_position(&output, "MATERIALS") + egui::vec2(0., 8.);
+    let materials = tr!("design.project_materials").to_uppercase();
+    let mut to = text_position(&output, &materials) + egui::vec2(0., 8.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -6659,21 +6665,23 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
 fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     let mut h = Harness::new();
     h.size.y = 2000.;
+    let materials = tr!("design.project_materials").to_uppercase();
+    let hint = tr!("design.select_parts_for_materials");
     h.ctx
         .style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.2);
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "MATERIALS"));
+    h.click(text_position(&output, &materials));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let from = text_position(&output, "SELECTION");
-    let body_offset = text_position(&output, "Select an entity to see its details.") - from;
-    let neighbor_start = text_position(&output, "MATERIALS").y;
-    let mut to = text_position(&output, "MATERIALS") + egui::vec2(0., 30.);
+    let body_offset = text_position(&output, hint) - from;
+    let neighbor_start = text_position(&output, &materials).y;
+    let mut to = text_position(&output, &materials) + egui::vec2(0., 30.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     let viewport = h.app.viewport;
     let order = h.app.inspector_order;
@@ -6681,18 +6689,18 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(text_position(&output, "SELECTION").distance(to) < 1.);
-    assert!((text_position(&output, "Select an entity to see its details.") - to - body_offset).length() < 1.);
-    let neighbor_first = text_position(&output, "MATERIALS").y;
+    assert!((text_position(&output, hint) - to - body_offset).length() < 1.);
+    let neighbor_first = text_position(&output, &materials).y;
     for _ in 0..8 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_middle = text_position(&output, "MATERIALS").y;
+    let neighbor_middle = text_position(&output, &materials).y;
     for _ in 0..25 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_end = text_position(&output, "MATERIALS").y;
+    let neighbor_end = text_position(&output, &materials).y;
     assert!(neighbor_first < neighbor_start - 1.);
     assert!((neighbor_middle - neighbor_first).abs() < 0.01);
     assert!((neighbor_end - neighbor_first).abs() < 0.01);
@@ -6708,7 +6716,7 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let dropped = text_position(&output, "SELECTION");
     assert!(dropping.distance(dropped) < 0.01);
-    assert!(dropped.y > text_position(&output, "MATERIALS").y);
+    assert!(dropped.y > text_position(&output, &materials).y);
     assert!((dropped.x - from.x).abs() < 1.);
     assert!(!h.app.project.modified);
 }
@@ -7012,7 +7020,7 @@ fn tools_screenshot_dialog_supports_multiple_views_and_cancels_without_editing()
 }
 
 #[test]
-fn materials_section_assigns_catalog_material_as_an_undoable_document_edit() {
+fn materials_selection_assigns_catalog_material_as_an_undoable_document_edit() {
     let mut h = Harness::new();
     h.size.y = 4000.;
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
@@ -7038,15 +7046,16 @@ fn materials_section_assigns_catalog_material_as_an_undoable_document_edit() {
             appearance_color: None,
             dimension_locks: Default::default(),
         });
+    let materials = tr!("design.project_materials").to_uppercase();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "SELECTION"));
+    let material_y = text_position(&output, "Material").y;
+    assert!(text_position(&output, "SELECTION").y < material_y);
+    assert!(material_y < text_position(&output, &materials).y);
+    assert!(find_text_position(&output, "Surface area").is_none());
+    sidebar::set_section_open(&h.ctx, "materials", false);
+    sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "MATERIALS").y < text_position(&output, "Stock material").y);
-    for label in ["Sanding", "Finishing", "Revert to defaults"] {
-        assert!(!output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label)
-        }));
-    }
+    assert!(find_text_position(&output, "Revert to defaults").is_none());
     h.click(text_position(&output, "Unassigned"));
     h.frame(vec![], egui::Modifiers::NONE);
     let before_search = h.app.doc.model.clone();
@@ -7077,18 +7086,14 @@ fn materials_section_assigns_catalog_material_as_an_undoable_document_edit() {
         "Selection after assigning material: {:?}",
         h.app.selected
     );
-    assert!(text_position(&output, "Stock material").y < text_position(&output, "Sanding").y);
-    assert!(text_position(&output, "Sanding").y < text_position(&output, "Finishing").y);
-    text_position(&output, "Revert to defaults");
+    assert!(text_position(&output, "Material").y < text_position(&output, "Sanding").y);
+    assert!(text_position(&output, "Treatment details").y < text_position(&output, "Finishing").y);
+    assert!(text_position(&output, "Revert to defaults").y < text_position(&output, &materials).y);
     h.click(text_position(&output, "Test oak"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "Unassigned"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    for label in ["Sanding", "Finishing", "Revert to defaults"] {
-        assert!(!output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label)
-        }));
-    }
+    assert!(find_text_position(&output, "Revert to defaults").is_none());
     // History navigation clears the selection; reselect the restored object.
     h.app.undo(&h.ctx, false);
     h.app.selected = BTreeSet::from([object]);
@@ -7179,8 +7184,7 @@ fn shared_finishing_editor_selects_products_for_defaults_and_objects() {
                 .stock_material_id = Some(stock.id);
             h.app.general_settings.stock.wood.push(stock);
             h.app.selected = BTreeSet::from([id]);
-            let output = h.frame(vec![], egui::Modifiers::NONE);
-            h.click(text_position(&output, "SELECTION"));
+            sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
             Some(id)
         };
         // Let the newly opened settings modal complete its sizing pass.
@@ -7465,8 +7469,7 @@ fn materials_revert_button_clears_only_selected_treatment_overrides_and_is_undoa
     let defaults = h.app.time_estimates.clone();
     let catalog = h.app.general_settings.stock.clone();
     let customized = h.app.doc.model.clone();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "SELECTION"));
+    sidebar::set_section_open(&h.ctx, "materials/treatment_details", true);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(text_position(&output, "Revert to defaults").y > text_position(&output, "Finishing").y);
     assert!(

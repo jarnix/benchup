@@ -433,27 +433,7 @@ impl BenchUpApp {
         self.material_palette(ui, &rows);
         ui.add_space(8.);
         ui.separator();
-        self.material_selection(ui, revision);
-        ui.add_space(8.);
-        ui.separator();
         self.material_estimate(ui, &rows);
-        if self
-            .selected
-            .iter()
-            .any(|id| self.doc.model.objects.contains_key(id))
-        {
-            sidebar::inspector_section(
-                ui,
-                tr!("design.treatment_details"),
-                "materials/treatment_details",
-                false,
-                |ui| {
-                    ui.add_enabled_ui(self.history_preview.is_none(), |ui| {
-                        self.surface_treatment_info(ui)
-                    });
-                },
-            );
-        }
     }
 
     fn material_palette(
@@ -831,7 +811,7 @@ enum TreatmentEdit {
 }
 
 impl BenchUpApp {
-    fn material_selection(&mut self, ui: &mut egui::Ui, revision: u64) {
+    pub(super) fn material_selection(&mut self, ui: &mut egui::Ui) {
         let objects: Vec<_> = self
             .selected
             .iter()
@@ -839,10 +819,10 @@ impl BenchUpApp {
             .filter(|id| self.doc.model.objects.contains_key(id))
             .collect();
         let Some(&first) = objects.first() else {
-            caption(ui, tr!("selection_toolbar.selection"), "");
             ui.text_weak(tr!("design.select_parts_for_materials"));
             return;
         };
+        let revision = self.document_revision(ui.ctx());
         let identical = self.identical_material_targets(revision, &objects);
         let model = &self.doc.model;
         let stock_unit = self.general_settings.stock.units;
@@ -862,15 +842,18 @@ impl BenchUpApp {
             .map(|&id| self.outliner_cache.part_size(model, revision, id))
             .collect();
         let lengths = common(sizes.iter().map(|size| size.map(|size| size.lengths()))).flatten();
-        let size = lengths
-            .map(|lengths| {
-                lengths
-                    .map(|value| stock_length(value, stock_unit))
-                    .join(" × ")
-            })
-            .unwrap_or_default();
-        caption(ui, tr!("selection_toolbar.selection"), &size);
         ui.add(crate::natural_text::Label::new(RichText::new(name).size(16.).strong()).truncate());
+        if let Some(lengths) = lengths {
+            let size = lengths
+                .map(|value| stock_length(value, stock_unit))
+                .join(" × ");
+            compact_label(
+                ui,
+                RichText::new(size)
+                    .size(11.)
+                    .color(PartsTextColors::for_ui(ui).muted),
+            );
+        }
         if model.selection_locked(&self.selected) {
             ui.text_label(RichText::new(tr!("app.locked")).color(Palette::for_ui(ui).accent));
         }
@@ -1150,6 +1133,17 @@ impl BenchUpApp {
         if apply_identical {
             self.apply_materials_to_identical(identical, ui.ctx());
         }
+        sidebar::inspector_section(
+            ui,
+            tr!("design.treatment_details"),
+            "materials/treatment_details",
+            false,
+            |ui| {
+                ui.add_enabled_ui(self.history_preview.is_none(), |ui| {
+                    self.surface_treatment_info(ui)
+                });
+            },
+        );
     }
 
     fn identical_material_targets(

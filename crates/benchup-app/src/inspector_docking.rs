@@ -860,6 +860,11 @@ impl BenchUpApp {
             (!floating).then_some(ui.clip_rect()),
             |ui| match section {
                 InspectorSection::Outliner => self.outliner_contents(ui, fill_height.is_some()),
+                InspectorSection::EntityInfo
+                    if self.doc.display.face_style == FaceStyle::Materials =>
+                {
+                    self.material_selection(ui);
+                }
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
