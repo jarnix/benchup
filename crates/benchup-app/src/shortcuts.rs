@@ -225,7 +225,10 @@ impl BenchUpApp {
                         tr!("shortcuts.lock_shape_plane_normal_x_y_z"),
                         tr!("shortcuts.axis_lock_keys"),
                     ),
-                    (tr!("shortcuts.clear_all_axis_locks"), "↓"),
+                    (
+                        tr!("shortcuts.clear_all_axis_locks"),
+                        tr!("shortcuts.arrow_down"),
+                    ),
                     (
                         tr!("shortcuts.set_length_or_radius"),
                         tr!("shortcuts.value_enter"),

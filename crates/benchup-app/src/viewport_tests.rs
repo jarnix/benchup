@@ -135,6 +135,103 @@ fn shape_and_materials_have_a_separate_group_before_camera_buttons() {
 }
 
 #[test]
+fn axis_lock_panel_is_centered_and_clickable_before_choosing_a_base_point() {
+    for width in [1920., 520., 260.] {
+        let mut harness = UiHarness::new();
+        harness
+            .ctx
+            .style_mut_of(harness.ctx.theme(), |style| style.animation_time = 0.);
+        harness.size.x = width;
+        harness.app.set_tool(Tool::Move);
+        harness.frame(vec![]);
+        let viewport = harness.app.viewport;
+        let [x, y, z, clear] = [
+            tr!("shortcuts.arrow_right"),
+            tr!("shortcuts.arrow_left"),
+            tr!("shortcuts.arrow_up"),
+            tr!("shortcuts.arrow_down"),
+        ]
+        .map(|shortcut| harness.label_in(shortcut, viewport));
+        let rail = harness.app.tool_rail_rect(viewport).unwrap();
+        let bar = egui::AreaState::load(&harness.ctx, viewports::axis_lock_layer_id().id)
+            .unwrap()
+            .rect();
+        assert!(x.x < y.x);
+        assert!((bar.center().x - rail.center().x).abs() < 1.);
+        assert!(bar.bottom() < rail.top());
+        assert!(viewport.contains_rect(bar));
+        assert!([x, y, z, clear].iter().all(|point| bar.contains(*point)));
+        let compass = Rect::from_center_size(
+            harness.app.compass_center().unwrap(),
+            Vec2::splat(2. * COMPASS_RADIUS),
+        );
+        assert!(!compass.intersects(bar));
+        harness.label_in(tr!("viewports.axis_unlocked"), bar);
+
+        harness.click(x);
+        assert_eq!(harness.app.single_axis_lock(), Some(Axis::X));
+        harness.label_in(
+            &tr!("viewports.axis_locked", axis = tr!("settings.x_axis")),
+            bar,
+        );
+        harness.click(y);
+        assert_eq!(harness.app.plane_lock(), Some(Axis::Z));
+        harness.label_in(&tr!("viewports.plane_locked", plane = "XY"), bar);
+        harness.click(z);
+        assert_eq!(harness.app.plane_lock(), Some(Axis::Z));
+        harness.click(clear);
+        assert_eq!(harness.app.axis_constraint(), None);
+        harness.label_in(tr!("viewports.axis_unlocked"), bar);
+        assert!(harness.app.modeling.is_none());
+        assert!(!harness.app.project.modified);
+    }
+}
+
+#[test]
+fn axis_lock_panel_slides_up_and_down_with_tool_availability() {
+    let mut harness = UiHarness::new();
+    let layer = viewports::axis_lock_layer_id();
+    harness
+        .ctx
+        .style_mut_of(harness.ctx.theme(), |style| style.animation_time = 0.2);
+    assert!(egui::AreaState::load(&harness.ctx, layer.id).is_none());
+    harness.app.set_tool(Tool::Rectangle);
+    for _ in 0..6 {
+        harness.frame(vec![]);
+    }
+    let partially_open = egui::AreaState::load(&harness.ctx, layer.id)
+        .unwrap()
+        .rect();
+    for _ in 0..24 {
+        harness.frame(vec![]);
+    }
+    let open = egui::AreaState::load(&harness.ctx, layer.id)
+        .unwrap()
+        .rect();
+    assert!(partially_open.top() > open.top() + 10.);
+    assert!((partially_open.bottom() - open.bottom()).abs() < 1.);
+    harness.label_in(tr!("viewports.axis_lock"), open);
+
+    harness.app.set_tool(Tool::Select);
+    for _ in 0..6 {
+        harness.frame(vec![]);
+    }
+    let closing = egui::AreaState::load(&harness.ctx, layer.id)
+        .unwrap()
+        .rect();
+    assert!(closing.top() > open.top() + 5.);
+    assert_ne!(harness.ctx.layer_id_at(closing.center()), Some(layer));
+    for _ in 0..24 {
+        harness.frame(vec![]);
+    }
+    let output = harness.frame(vec![]);
+    assert!(!output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text)
+            if text.galley.job.text == tr!("viewports.axis_lock"))
+    }));
+}
+
+#[test]
 fn live_snap_marker_hides_over_viewport_buttons_and_returns_to_the_canvas() {
     let mut harness = UiHarness::new();
     harness.app.set_tool(Tool::Rectangle);

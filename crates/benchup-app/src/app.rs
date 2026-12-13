@@ -1446,7 +1446,10 @@ impl BenchUpApp {
         }
         if let Some(pos) = ctx
             .input(|i| i.pointer.hover_pos())
-            .filter(|pos| self.viewport.contains(*pos))
+            .filter(|pos| {
+                self.viewport.contains(*pos)
+                    && ctx.layer_id_at(*pos) != Some(viewports::axis_lock_layer_id())
+            })
             .or_else(|| {
                 self.modeling.as_ref()
                     .filter(|_| matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset))
@@ -3006,11 +3009,7 @@ impl BenchUpApp {
                                 ctx,
                             );
                         }
-                        Key::ArrowRight | Key::ArrowLeft | Key::ArrowUp
-                            if self.tool.is_drawing()
-                                || self.tool == Tool::GrainDirection
-                                || matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset)
-                                || self.tool.is_measuring() =>
+                        Key::ArrowRight | Key::ArrowLeft | Key::ArrowUp if self.can_lock_axes() =>
                         {
                             let axis = match key {
                                 Key::ArrowRight => Axis::X,
@@ -6052,7 +6051,7 @@ impl BenchUpApp {
 
     #[cfg(test)]
     fn paint_scene(&mut self, ui: &egui::Ui, rect: Rect) {
-        self.paint_scene_with_background(ui, rect, true, true);
+        self.paint_scene_with_background(ui, rect, true, true, None);
     }
 
     fn paint_scene_with_background(
@@ -6061,6 +6060,7 @@ impl BenchUpApp {
         rect: Rect,
         background: bool,
         show_live_snap: bool,
+        axis_lock_bar: Option<Rect>,
     ) {
         let evaluated = self.history_preview.is_some()
             || self
@@ -6091,7 +6091,7 @@ impl BenchUpApp {
             }
         }
         if !evaluated {
-            self.paint_evaluated_scene(ui, rect, background, show_live_snap);
+            self.paint_evaluated_scene(ui, rect, background, show_live_snap, axis_lock_bar);
             return;
         }
         // All scene helpers see the same evaluated geometry while painting.
@@ -6099,7 +6099,7 @@ impl BenchUpApp {
         std::mem::swap(&mut self.face_cache, &mut self.render_face_cache);
         std::mem::swap(&mut self.entity_cache, &mut self.render_entity_cache);
         std::mem::swap(&mut self.picking_cache, &mut self.render_picking_cache);
-        self.paint_evaluated_scene(ui, rect, background, show_live_snap);
+        self.paint_evaluated_scene(ui, rect, background, show_live_snap, axis_lock_bar);
         std::mem::swap(&mut self.face_cache, &mut self.render_face_cache);
         std::mem::swap(&mut self.entity_cache, &mut self.render_entity_cache);
         std::mem::swap(&mut self.picking_cache, &mut self.render_picking_cache);
@@ -6150,6 +6150,7 @@ impl BenchUpApp {
         rect: Rect,
         background: bool,
         show_live_snap: bool,
+        axis_lock_bar: Option<Rect>,
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         let _profile = viewport_benchmark::scope("scene");
@@ -6257,6 +6258,25 @@ impl BenchUpApp {
             themed_display.section_fill = false;
         }
         let display = &themed_display;
+        let move_axis_guide = if background
+            && display.guides
+            && self.tool == Tool::Move
+            && self.history_preview.is_none()
+            && let Some((edit, axis)) = self.modeling.as_ref().zip(self.single_axis_lock())
+        {
+            let direction = axis.vector();
+            let displacement = self
+                .modeling_preview_snap()
+                .map_or(0., |snap| (snap.point - edit.anchor).dot(direction));
+            let extension = camera.distance * 0.5 * if displacement < 0. { -1. } else { 1. };
+            Some((
+                axis,
+                edit.anchor,
+                edit.anchor + direction * (displacement + extension),
+            ))
+        } else {
+            None
+        };
         let grid_bounds = if !display.grid || !display.grid_fade_beyond_model {
             None
         } else if display.hidden_geometry {
@@ -6756,6 +6776,9 @@ impl BenchUpApp {
                 }
             }
             mesh.set_entity(None);
+            if let Some((axis, start, end)) = move_axis_guide {
+                mesh.overlay_line(start, end, 1.5, self.axis_color(axis), false);
+            }
             self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode);
             let annotations = {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -7049,7 +7072,44 @@ impl BenchUpApp {
             let arc_end = self.drawing.as_ref().and_then(|drawing| drawing.arc_end);
             for point in start.into_iter().chain(arc_end).filter_map(screen) {
                 p.circle_filled(point, 3.5, colors.paper);
-                p.circle_stroke(point, 3.5, Stroke::new(1.5, colors.ink));
+                let color = move_axis_guide.map_or(colors.ink, |(axis, ..)| self.axis_color(axis));
+                p.circle_stroke(point, 3.5, Stroke::new(1.5, color));
+            }
+            if let Some((axis, start, end)) = move_axis_guide
+                && let Some((a, b)) = display.section_segment(start, end)
+                && let Some((a, b)) = view.segment(a, b)
+                && a.distance_squared(b) > 40. * 40.
+            {
+                // The guide is in the scene mesh. Its small label uses the
+                // same GPU font atlas as the other viewport readouts.
+                let color = self.axis_color(axis).lerp_to_gamma(colors.ink, 0.45);
+                let label = p.layout_no_wrap(
+                    viewports::axis_name(axis).into(),
+                    FontId::proportional(12.),
+                    color,
+                );
+                let badge_size = label.size() + egui::vec2(29., 8.);
+                let available = rect.shrink(4.);
+                if badge_size.x <= available.width() && badge_size.y <= available.height() {
+                    let at = rect.min + pv(a.lerp(b, 0.83)) + egui::vec2(8., -badge_size.y - 6.);
+                    let at = at.clamp(available.min, available.max - badge_size);
+                    let badge = Rect::from_min_size(at, badge_size);
+                    p.rect(
+                        badge,
+                        9,
+                        colors.surface,
+                        Stroke::new(1., colors.border),
+                        egui::StrokeKind::Inside,
+                    );
+                    icons::sized_line_icon(
+                        &p,
+                        at + egui::vec2(11., badge.height() * 0.5),
+                        "lock",
+                        color,
+                        18.,
+                    );
+                    p.galley(at + egui::vec2(22., 4.), label, color);
+                }
             }
             let live_snap = if !show_live_snap {
                 None
@@ -7103,7 +7163,7 @@ impl BenchUpApp {
                             p.circle_stroke(point, 4., Stroke::new(1.5, color));
                         }
                     }
-                    let label = if modeling_anchor
+                    let label = if modeling_anchor || move_axis_guide.is_some()
                         || (self.tool == Tool::GrainDirection && self.grain_anchor.is_none())
                     {
                         snap.kind.label().into()
@@ -7120,21 +7180,25 @@ impl BenchUpApp {
                     } else {
                         snap.kind.label().into()
                     };
-                    let galley = p.layout_no_wrap(label, FontId::proportional(11.), color);
                     let at = point + if modeling_anchor || modeling_start.is_some() {
                         egui::vec2(45., 18.)
                     } else {
                         egui::vec2(14., 16.)
                     };
-                    p.rect_filled(
-                        Rect::from_min_size(
-                            at - egui::vec2(6., 4.),
-                            galley.size() + egui::vec2(12., 8.),
-                        ),
-                        4,
-                        colors.paper.gamma_multiply(0.95),
-                    );
-                    p.galley(at, galley, color);
+                    if move_axis_guide.is_none()
+                        || !matches!(snap.kind, Inference::Plane | Inference::Axis(_) | Inference::OnAxis(_))
+                    {
+                        let galley = p.layout_no_wrap(label, FontId::proportional(11.), color);
+                        p.rect_filled(
+                            Rect::from_min_size(
+                                at - egui::vec2(6., 4.),
+                                galley.size() + egui::vec2(12., 8.),
+                            ),
+                            4,
+                            colors.paper.gamma_multiply(0.95),
+                        );
+                        p.galley(at, galley, color);
+                    }
                     // The floating dimension box replaces this inline length.
                     if let Some(start) = self.line_start.filter(|_| !display.dimension_input_overlay) {
                         if let Some(a) = screen(start) {
@@ -7233,7 +7297,7 @@ impl BenchUpApp {
                     )
                 }
             });
-            let galley = p.layout_no_wrap(
+            let galley = p.layout(
                 text,
                 FontId::monospace(12.),
                 if edit.error.is_some() {
@@ -7241,8 +7305,17 @@ impl BenchUpApp {
                 } else {
                     colors.ink
                 },
+                axis_lock_bar.map_or(f32::INFINITY, |_| (rect.width() - 24.).max(1.)),
             );
-            let at = rect.left_bottom() + egui::vec2(20., -40.);
+            let at = axis_lock_bar.map_or_else(
+                || egui::pos2(rect.left() + 20., rect.bottom() - 40.),
+                |bar| {
+                    egui::pos2(
+                        (bar.center().x - galley.size().x * 0.5).max(rect.left() + 10.),
+                        bar.top() - galley.size().y - 14.,
+                    )
+                },
+            );
             p.rect_filled(
                 Rect::from_min_size(
                     at - egui::vec2(8., 6.),
@@ -7256,7 +7329,7 @@ impl BenchUpApp {
                 self.paint_rotation(&p, rect);
             }
             if matches!(self.tool, Tool::Move | Tool::Scale) {
-                if display.guides && self.length_input.is_empty() {
+                if display.guides && self.length_input.is_empty() && move_axis_guide.is_none() {
                     for guide in &edit.guides {
                         if let Some((a, b)) =
                             camera.segment(guide.origin, edit.anchor + edit.direction, size)
@@ -7276,8 +7349,9 @@ impl BenchUpApp {
                         }
                     }
                 }
-                if let (Some(a), Some(b)) =
-                    (screen(edit.anchor), screen(edit.anchor + edit.direction))
+                if move_axis_guide.is_none()
+                    && let (Some(a), Some(b)) =
+                        (screen(edit.anchor), screen(edit.anchor + edit.direction))
                 {
                     p.line_segment(
                         [a, b],
@@ -7340,45 +7414,6 @@ impl BenchUpApp {
         sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
         if let Some(context) = destination {
             self.navigate_context(context, ui.ctx());
-        }
-    }
-    fn drawing_lock_buttons(&mut self, ui: &mut egui::Ui) {
-        let enabled = (self.tool.is_drawing() && self.sketch_thickness().is_none())
-            || self.tool == Tool::GrainDirection
-            || matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset)
-            || self.tool.is_measuring();
-        let colors = Palette::for_ui(ui);
-        // The viewport toolbar flows right to left: show X, Y, then Z.
-        for (axis, label) in [
-            (Axis::Z, tr!("app.toggle_z_axis_lock_select_up_to_two")),
-            (Axis::Y, tr!("app.toggle_y_axis_lock_select_up_to_two")),
-            (Axis::X, tr!("app.toggle_x_axis_lock_select_up_to_two")),
-        ] {
-            let active = self.lock == Some(axis) || self.second_lock == Some(axis);
-            let available = enabled && (active || self.second_lock.is_none());
-            let response = ui.add_enabled(
-                available,
-                egui::Button::new("")
-                    .min_size(Vec2::splat(26.))
-                    .frame_when_inactive(active)
-                    .stroke(Stroke::NONE)
-                    .selected(active),
-            );
-            let opacity = if available { 1. } else { 0.3 };
-            icons::axis_lock(
-                ui.painter(),
-                response.rect.center(),
-                axis,
-                active,
-                self.axis_color(axis).gamma_multiply(opacity),
-                colors.muted.gamma_multiply(opacity),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, available, active, label)
-            });
-            if response.on_hover_text(label).clicked() {
-                self.toggle_axis_lock(axis, ui.ctx());
-            }
         }
     }
     fn snapping_menu(&mut self, ui: &mut egui::Ui) {
@@ -7602,8 +7637,6 @@ impl BenchUpApp {
                                     ) {
                                         self.fit_origin(&ctx);
                                     }
-                                    ui.separator();
-                                    self.drawing_lock_buttons(ui);
                                     ui.separator();
                                     self.snapping_menu(ui);
                                     self.paint_menu(ui);

@@ -1,5 +1,5 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
-use benchup_core::{Axis, Tool};
+use benchup_core::Tool;
 
 // Tool buttons, flyouts, and cursors share the same theme palette.
 const OUTLINE: Color32 = Color32::from_rgb(63, 70, 76);
@@ -134,7 +134,6 @@ enum IconKind {
     Line(String, Color32),
     Logo,
     Face(Color32, Color32),
-    Axis(Axis, bool, Color32, Color32),
 }
 
 #[derive(Clone, PartialEq)]
@@ -754,87 +753,6 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
 }
 pub fn logo(p: &egui::Painter, rect: Rect) {
     cached_icon(p, rect, IconKind::Logo, super::brand_mark::paint);
-}
-pub fn axis_lock(
-    p: &egui::Painter,
-    c: Pos2,
-    axis: Axis,
-    locked: bool,
-    color: Color32,
-    muted: Color32,
-) {
-    cached_icon(
-        p,
-        Rect::from_center_size(c, egui::Vec2::splat(32.)),
-        IconKind::Axis(axis, locked, color, muted),
-        |p, rect| {
-            let center = rect.center();
-            paint_axis_lock(p, center, axis, locked, color, muted);
-            scale_icon_shapes(p, center, 0.75);
-        },
-    );
-}
-
-fn paint_axis_lock(
-    p: &egui::Painter,
-    c: Pos2,
-    axis: Axis,
-    locked: bool,
-    color: Color32,
-    muted: Color32,
-) {
-    let origin = c + egui::vec2(-3., 4.);
-    for (candidate, offset) in [
-        (Axis::X, egui::vec2(10., 5.)),
-        (Axis::Y, egui::vec2(-10., 5.)),
-        (Axis::Z, egui::vec2(0., -15.)),
-    ] {
-        let highlighted = axis == candidate;
-        let stroke = Stroke::new(
-            if highlighted { 2.3 } else { 1.2 },
-            if highlighted {
-                color
-            } else {
-                muted.gamma_multiply(0.5)
-            },
-        );
-        let tip = origin + offset;
-        let direction = offset.normalized();
-        let side = egui::vec2(-direction.y, direction.x);
-        p.line_segment([origin, tip], stroke);
-        p.add(egui::Shape::line(
-            vec![
-                tip - direction * 4. + side * 2.5,
-                tip,
-                tip - direction * 4. - side * 2.5,
-            ],
-            stroke,
-        ));
-    }
-    if !locked {
-        return;
-    }
-    // Only the active axis shows a padlock.
-    let at = |x: f32, y: f32| c + egui::vec2(x, y);
-    let stroke = Stroke::new(1.5, color);
-    p.rect_stroke(
-        Rect::from_center_size(at(8., -1.), egui::vec2(8., 7.)),
-        1.5,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    p.add(egui::Shape::line(
-        vec![
-            at(6., -4.5),
-            at(6., -7.5),
-            at(7., -9.),
-            at(9., -9.),
-            at(10., -7.5),
-            at(10., -4.5),
-        ],
-        stroke,
-    ));
-    p.circle_filled(at(8., -1.), 0.8, color);
 }
 
 pub fn face_icon(p: &egui::Painter, c: Pos2, fill: Color32, outline: Color32) {
@@ -1847,7 +1765,7 @@ mod tool_mesh_tests {
             line_icon(&p, center, "undo", Color32::WHITE);
             logo(&p, Rect::from_center_size(center, egui::Vec2::splat(32.)));
             face_icon(&p, center, Color32::BLUE, Color32::WHITE);
-            axis_lock(&p, center, Axis::X, true, Color32::RED, Color32::GRAY);
+            sized_line_icon(&p, center, "lock", Color32::RED, 24.);
         }
         line_icon(&p, egui::pos2(30., 30.), "undo", Color32::RED);
         ctx.data_mut(|data| {
