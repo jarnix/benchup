@@ -7,12 +7,22 @@ use benchup_core::{Camera, DisplaySettings, Projection};
 /// Adapt the default environment without changing saved or custom project colors.
 pub fn for_theme(display: &DisplaySettings, dark: bool) -> DisplaySettings {
     const LEGACY_BACKGROUND: [u8; 3] = [240, 242, 234];
+    const PREVIOUS_BACKGROUND: [u8; 3] = [244; 3];
     let mut themed = display.clone();
     let defaults = DisplaySettings::default();
-    // Older projects and preferences serialized the previous default color.
+    // Older projects and preferences serialized the default color.
     let legacy_default = display.background == LEGACY_BACKGROUND;
-    if display.background == defaults.background || (!display.environment_horizon && legacy_default) {
-        themed.background = if dark { [32; 3] } else { defaults.background };
+    if display.background == defaults.background
+        || display.background == PREVIOUS_BACKGROUND
+        || (!display.environment_horizon && legacy_default)
+    {
+        themed.background = if dark {
+            [32; 3]
+        } else if display.environment_horizon {
+            display.background
+        } else {
+            defaults.background
+        };
     } else if dark && legacy_default {
         themed.background = [28, 34, 30];
     }
@@ -439,11 +449,11 @@ mod tests {
     }
 
     #[test]
-    fn plain_background_uses_neutral_defaults_and_preserves_custom_colors() {
+    fn plain_background_updates_saved_defaults_and_preserves_custom_colors() {
         let mut display = DisplaySettings::default();
-        for background in [display.background, [240, 242, 234]] {
+        for background in [display.background, [244; 3], [240, 242, 234]] {
             display.background = background;
-            assert_eq!(for_theme(&display, false).background, [244; 3]);
+            assert_eq!(for_theme(&display, false).background, [244, 243, 241]);
             assert_eq!(for_theme(&display, true).background, [32; 3]);
         }
         display.background = [97, 111, 105];
@@ -480,7 +490,7 @@ mod tests {
         let mut backdrop = output.shapes.iter().filter(|shape| shape.clip_rect == rect);
         assert!(matches!(
             backdrop.next().map(|shape| &shape.shape),
-            Some(egui::Shape::Rect(fill)) if fill.rect == rect && fill.fill == Color32::from_gray(244)
+            Some(egui::Shape::Rect(fill)) if fill.rect == rect && fill.fill == Color32::from_rgb(244, 243, 241)
         ));
         assert!(backdrop.next().is_none());
     }

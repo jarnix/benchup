@@ -157,7 +157,7 @@ impl Default for DisplaySettings {
             fog: false,
             fog_start: 10.,
             fog_end: 50.,
-            background: [244; 3],
+            background: [244, 243, 241],
             environment_horizon: false,
             sky: true,
             ground: true,
