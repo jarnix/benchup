@@ -99,6 +99,51 @@ fn viewport_settings_popup(
 }
 
 impl BenchUpApp {
+    pub(in crate::app) fn fit_view_menu(&mut self, ui: &mut egui::Ui) {
+        let response = viewport_settings_button(ui, tr!("view_controls.camera"), "fit", false);
+        egui::Popup::menu(&response)
+            .style(Self::menu_style)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                if ui
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.center_view_on_axis_origin_0_0_0"),
+                        Some("origin"),
+                    ))
+                    .clicked()
+                {
+                    self.fit_origin(ui.ctx());
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        !self.selected.is_empty(),
+                        Self::menu_item_button(
+                            ui,
+                            tr!("app.fit_selection_to_view"),
+                            Some("fit_selection"),
+                        ),
+                    )
+                    .clicked()
+                {
+                    self.fit_selection(ui.ctx());
+                    ui.close();
+                }
+                if ui
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.fit_model_to_view"),
+                        Some("fit"),
+                    ))
+                    .clicked()
+                {
+                    self.fit(ui.ctx());
+                    ui.close();
+                }
+            });
+    }
+
     pub(in crate::app) fn display_menu(&mut self, ui: &mut egui::Ui) {
         let response = viewport_settings_button(
             ui,

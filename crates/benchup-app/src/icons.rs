@@ -1562,13 +1562,8 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.line_segment([at(3., 7.5), at(0., 7.5)], s);
         }
         "origin" => {
-            for (x, y) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
-                let corner = c + egui::vec2(x * 8., y * 8.);
-                p.line_segment([corner, corner - egui::vec2(x * 4., 0.)], s);
-                p.line_segment([corner, corner - egui::vec2(0., y * 4.)], s);
-            }
             // Three axes meet at the world origin.
-            for tip in [egui::vec2(0., -5.), egui::vec2(-4., 3.), egui::vec2(4., 3.)] {
+            for tip in [egui::vec2(0., -7.), egui::vec2(-6., 4.), egui::vec2(6., 4.)] {
                 p.line_segment([c, c + tip], s);
             }
             p.circle_filled(c, 2., color);

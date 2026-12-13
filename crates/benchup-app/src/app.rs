@@ -7615,33 +7615,7 @@ impl BenchUpApp {
                                         ctx.request_repaint();
                                     }
                                     ui.separator();
-                                    if Self::icon_button(
-                                        ui,
-                                        "fit",
-                                        tr!("app.fit_model_to_view"),
-                                        true,
-                                        colors.muted,
-                                    ) {
-                                        self.fit(&ctx);
-                                    }
-                                    if Self::icon_button(
-                                        ui,
-                                        "fit_selection",
-                                        tr!("app.fit_selection_to_view"),
-                                        !self.selected.is_empty(),
-                                        colors.muted,
-                                    ) {
-                                        self.fit_selection(&ctx);
-                                    }
-                                    if Self::icon_button(
-                                        ui,
-                                        "origin",
-                                        tr!("app.center_view_on_axis_origin_0_0_0"),
-                                        true,
-                                        colors.muted,
-                                    ) {
-                                        self.fit_origin(&ctx);
-                                    }
+                                    self.fit_view_menu(ui);
                                     ui.separator();
                                     self.snapping_menu(ui);
                                     self.paint_menu(ui);
