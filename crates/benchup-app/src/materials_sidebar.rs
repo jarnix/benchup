@@ -330,7 +330,7 @@ impl BenchUpApp {
         }
     }
 
-    fn assign_design_material(
+    pub(super) fn assign_design_material(
         &mut self,
         objects: &[u64],
         material: Option<MaterialId>,
