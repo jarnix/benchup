@@ -74,9 +74,12 @@ impl BenchUpApp {
                 let before = self.doc.model.clone();
                 let selected = self.doc.model.paste_entities(&copy, DVec3::ZERO);
                 if !selected.is_empty() {
-                    self.set_tool(Tool::Select);
-                    self.selected = selected;
-                    self.finish_edit(tr!("context_menu.duplicate"), before, ctx);
+                    let previous_selection = std::mem::replace(&mut self.selected, selected);
+                    if self.commit_changed_edit(tr!("context_menu.duplicate"), before, ctx) {
+                        self.begin_moving_selection(ctx);
+                    } else {
+                        self.selected = previous_selection;
+                    }
                 }
             }
             CleanAligned if !locked && !self.selected.is_empty() => {

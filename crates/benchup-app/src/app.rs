@@ -1835,6 +1835,29 @@ impl BenchUpApp {
     }
 
     fn begin_modeling(&mut self, pos: Pos2, ctx: &egui::Context) {
+        self.begin_modeling_with_anchor(pos, ctx, None);
+    }
+
+    fn begin_moving_selection(&mut self, ctx: &egui::Context) {
+        self.set_tool(Tool::Move);
+        let Some(anchor) = self.doc.model.selection_center(&self.selected) else {
+            return;
+        };
+        let pos = self
+            .doc
+            .camera
+            .project(anchor, dv(self.viewport.size()))
+            .map_or(self.viewport.center(), |point| self.viewport.min + pv(point));
+        self.begin_modeling_with_anchor(pos, ctx, Some(anchor));
+        ctx.request_repaint();
+    }
+
+    fn begin_modeling_with_anchor(
+        &mut self,
+        pos: Pos2,
+        ctx: &egui::Context,
+        anchor: Option<DVec3>,
+    ) {
         self.last_move_copy = None;
         let size = dv(self.viewport.size());
         let pixel = dv(pos - self.viewport.min);
@@ -1929,11 +1952,13 @@ impl BenchUpApp {
                 self.say(ctx, tr!("app.unlock_the_selection_before_editing_it"));
                 return;
             }
-            let Some(snap) = grip.map(|grip| Snap { point: grip.point, kind: Inference::Endpoint })
-                .or_else(|| self.selection_anchor_snap(pos)) else {
+            let Some(anchor) = anchor
+                .or_else(|| grip.map(|grip| grip.point))
+                .or_else(|| self.selection_anchor_snap(pos).map(|snap| snap.point))
+            else {
                 return;
             };
-            (snap.point, DVec3::ZERO)
+            (anchor, DVec3::ZERO)
         };
         let center = grip.map(|grip| grip.origin).unwrap_or_else(|| self
             .doc
@@ -3808,6 +3833,8 @@ impl BenchUpApp {
         } else if self.tool == Tool::Move {
             if self.last_move_copy.is_some() {
                 tr!("app.copy_placed_type_3_to_divide_the_span")
+            } else if self.modeling.is_some() && !self.move_copy {
+                return tr!("app.click_to_confirm_esc_to_cancel", self.tool.label()).into();
             } else {
                 match (ctx.os() == egui::os::OperatingSystem::Mac, self.move_copy) {
                     (true, true) => tr!("app.copy_option_toggles_move_click_to_place_type"),

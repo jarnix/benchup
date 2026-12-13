@@ -5629,9 +5629,14 @@ fn properties_display_compact_part_dimensions() {
     assert_eq!(text_position(&output, "Hide"), hide);
 
     h.click(text_position(&output, "Duplicate"));
+    assert_eq!(h.app.tool, Tool::Move);
     let copy = *h.app.selected.first().unwrap();
     assert_ne!(copy, id);
     assert!(h.app.doc.model.objects.contains_key(&copy));
+    assert_eq!(
+        h.app.modeling.as_ref().unwrap().entities,
+        BTreeSet::from([copy]),
+    );
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let identical_parts = text_position(&output, "2 identical parts");
     assert!(identical_parts.y < text_position(&output, "SELECTION").y);

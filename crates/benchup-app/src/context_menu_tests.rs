@@ -335,25 +335,58 @@ fn creation_and_rename_fields_focus_and_select_the_name_on_every_open() {
 
 
 #[test]
-fn duplicate_preserves_original_and_clipboard_and_undoes_in_one_step() {
+fn duplicate_follows_the_pointer_and_undoes_placement_and_creation() {
     let mut h = Harness::new();
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
     let source = object(&mut h, "Beam", false, DVec3::ZERO);
     h.app.selected = BTreeSet::from([source]);
     let before = h.app.doc.model.clone();
     h.app.clipboard = Some(GeometryClipboard { model: Model::default(), anchor: DVec3::splat(7.) });
-    h.app.context_action(&h.ctx, context_menu::ContextAction::Duplicate);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let point = h.at(DVec3::X);
+    let menu = open_context_menu(&mut h, point);
+    h.click(menu_text_position(&menu, tr!("context_menu.duplicate")));
+    assert_eq!(h.app.tool, Tool::Move);
     assert_eq!(h.app.doc.model.objects.len(), 2);
     let duplicate = *h.app.selected.first().unwrap();
     assert_ne!(duplicate, source);
+    assert_eq!(h.app.selected, BTreeSet::from([duplicate]));
     assert_eq!(h.app.doc.model.objects[&source], before.objects[&source]);
     assert_eq!(h.app.doc.model.objects[&duplicate].name, "Beam");
     assert_eq!(h.app.clipboard.as_ref().unwrap().anchor, DVec3::splat(7.));
     assert_eq!(h.app.doc.history.undo_label(), Some("Duplicate"));
-    let after = h.app.doc.model.clone();
+    let duplicated = h.app.doc.model.clone();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let cursor = h.at(DVec3::new(0., 3., 0.));
+    h.frame(
+        vec![egui::Event::PointerMoved(cursor)],
+        egui::Modifiers::NONE,
+    );
+    let edit = h.app.modeling.as_ref().unwrap();
+    assert_eq!(edit.entities, BTreeSet::from([duplicate]));
+    let center = edit
+        .preview
+        .as_ref()
+        .unwrap()
+        .selection_center(&edit.entities)
+        .unwrap();
+    assert!(h.at(center).distance(cursor) < 0.1);
+    assert_eq!(h.app.doc.model, duplicated);
+
+    h.click(cursor);
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.history.undo_label(), Some("Move"));
+    assert_eq!(h.app.doc.model.objects[&source], before.objects[&source]);
+    let placed = h.app.doc.model.clone();
+    assert!(placed.selection_center(&h.app.selected).unwrap().distance(center) < 1e-6);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, duplicated);
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
     h.app.undo(&h.ctx, true);
-    assert_eq!(h.app.doc.model, after);
+    h.app.undo(&h.ctx, true);
+    assert_eq!(h.app.doc.model, placed);
 }
 
 #[test]
