@@ -25,6 +25,8 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
             let key = match key.as_str() {
                 "router_preview" => "router_preview",
                 "face_side_lengths" => "face_side_lengths",
+                "dimension_input_overlay" => "dimension_input_overlay",
+                "tool_tooltips" => "tool_tooltips",
                 "grain_direction" => "grain_direction",
                 "move_wireframe" => "move_wireframe",
                 "joinery_preview" => "joinery_preview",
@@ -208,7 +210,9 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             }
         }
         "group_emphasis" => assert!(app.doc.model.enter_object(first)),
-        "guides" => {
+        // A pending line shows both its inference guide and its floating
+        // dimension box.
+        "guides" | "dimension_input_overlay" => {
             app.set_tool(Tool::Line);
             app.line_start = Some(DVec3::new(-2., -2., 0.));
             app.snap = Some(Snap {
@@ -515,6 +519,10 @@ fn reset_display_restores_every_setting_and_preserves_geometry() {
         units: h.app.doc.display.units,
         ..Default::default()
     };
+    assert_ne!(
+        expected.tool_tooltips,
+        benchup_core::DisplaySettings::default().tool_tooltips
+    );
     h.click(menu_text_position(&output, "Reset display"));
     assert_eq!(h.app.doc.display, expected);
     assert_eq!(h.app.doc.model, model);
