@@ -199,7 +199,6 @@
   "app.click_to_finish_type_length_enter_esc_to": "单击完成 · 输入长度 + Enter · 按 Esc 停止",
   "app.click_to_place_the_copy_escape_to_cancel": "单击放置副本 · 按 Esc 取消",
   "app.click_to_set_the_radius_type_a_radius": "单击设置半径 · 输入半径（5cm）+ Enter · 按 Esc 取消",
-  "app.close_level_esc": "关闭层级 (Esc)",
   "app.component": "组件",
   "app.configure_edge_face_face_center_axis_and_grid": "配置边线、面、面中心、轴和网格捕捉",
   "app.copies": "副本数量",

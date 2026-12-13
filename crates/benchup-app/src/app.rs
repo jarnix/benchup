@@ -7385,27 +7385,25 @@ impl BenchUpApp {
         )
         .show(ui, |ui| ui.horizontal_centered(|ui| {
             if path.is_empty() {
-                ui.text_label(RichText::new(tr!("app.model")).size(13.).strong());
+                ui.add(
+                    egui::Label::new(RichText::new(tr!("app.model")).size(13.).strong())
+                        .selectable(false),
+                );
                 ui.text_label(RichText::new("/").color(colors.border));
                 ui.text_label(RichText::new(tr!("app.no_group_open")).size(12.).color(colors.muted));
             } else {
-                if ui.button(tr!("app.model")).clicked() {
+                ui.visuals_mut().hyperlink_color = colors.accent;
+                if ui.link(tr!("app.model")).clicked() {
                     destination = Some(None);
                 }
                 for id in &path {
                     ui.text_label(RichText::new("›").color(colors.muted));
-                    if ui.button(&self.doc.model.objects[id].name).clicked() {
+                    let name = &self.doc.model.objects[id].name;
+                    if Some(*id) == self.doc.model.edit_context {
+                        ui.add(egui::Label::new(RichText::new(name).strong()).selectable(false));
+                    } else if ui.link(name).clicked() {
                         destination = Some(Some(*id));
                     }
-                }
-                ui.add_space(10.);
-                if ui.button(tr!("app.close_level_esc")).clicked() {
-                    destination = Some(
-                        self.doc
-                            .model
-                            .edit_context
-                            .and_then(|id| self.doc.model.parent(id)),
-                    );
                 }
             }
         }));

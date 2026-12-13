@@ -199,7 +199,6 @@
   "app.click_to_finish_type_length_enter_esc_to": "Click to finish · Type length + Enter · Esc to stop",
   "app.click_to_place_the_copy_escape_to_cancel": "Click to place the copy · Escape to cancel",
   "app.click_to_set_the_radius_type_a_radius": "Click to set the radius · Type a radius (5cm) + Enter · Esc to cancel",
-  "app.close_level_esc": "Close level  (Esc)",
   "app.component": "Component",
   "app.configure_edge_face_face_center_axis_and_grid": "Configure edge, face, face center, axis, and grid snapping",
   "app.copies": "Copies",

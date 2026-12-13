@@ -183,7 +183,7 @@ fn outliner_context_menu_expands_and_collapses_selected_subtrees() {
             _ => false,
         }
     }
-    for label in ["Child · Locked", "Geometry (1)"] {
+    for label in ["Child · Locked", "Geometry"] {
         assert!(
             !output
                 .shapes
@@ -195,6 +195,47 @@ fn outliner_context_menu_expands_and_collapses_selected_subtrees() {
     assert_eq!(h.app.doc.history.undo_label(), None);
     assert!(!h.app.project.modified);
     assert!(h.app.dirty_since.is_none());
+}
+
+#[test]
+fn geometry_context_menu_selects_the_children_and_runs_shared_commands() {
+    let mut h = Harness::new();
+    h.ctx
+        .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.);
+    let part = object(&mut h, "Part", false, DVec3::ZERO);
+    let part_edge = *h.app.doc.model.objects[&part].entities.first().unwrap();
+    let loose = [DVec3::Y * 2., DVec3::Y * 4.]
+        .map(|start| h.app.doc.model.add_edge(start, start + DVec3::X).unwrap());
+    h.app.doc.model.edit_context = Some(part);
+    h.app.selected = BTreeSet::from([part_edge]);
+
+    let row = outliner_row(&mut h, "Geometry");
+    let menu = open_context_menu(&mut h, row);
+    assert_eq!(h.app.doc.model.edit_context, None);
+    assert_eq!(h.app.selected, BTreeSet::from(loose));
+    for command in ["Make Group…", "Copy", "Hide"] {
+        text_position(&menu, command);
+    }
+    h.click(text_position(&menu, "Expand Children"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    for id in loose {
+        text_position(&output, &format!("#{id}"));
+    }
+
+    let row = outliner_row(&mut h, "Geometry");
+    let menu = open_context_menu(&mut h, row);
+    h.click(text_position(&menu, "Collapse Children"));
+    assert_eq!(
+        crate::app::sidebar::remembered_section_open(&h.ctx, "outliner_geometry/None"),
+        Some(false)
+    );
+    assert!(h.app.doc.history.undo_label().is_none());
+
+    let row = outliner_row(&mut h, "Geometry");
+    let menu = open_context_menu(&mut h, row);
+    h.click(text_position(&menu, "Hide"));
+    assert_eq!(h.app.doc.model.hidden, BTreeSet::from(loose));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Hide"));
 }
 
 #[test]

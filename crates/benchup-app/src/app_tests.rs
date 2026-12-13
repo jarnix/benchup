@@ -4484,9 +4484,14 @@ fn double_click_enters_nested_objects_and_escape_and_breadcrumb_leave_levels() {
         assert_eq!(h.app.selected, BTreeSet::from([inner]));
         double_click_object(&mut h, DVec3::X);
         assert_eq!(h.app.doc.model.edit_path(), vec![outer, inner]);
+        let selection = h.app.doc.model.selectable_entities();
+        assert!(!selection.is_empty());
+        h.app.selected = selection.clone();
         let frame = h.frame(vec![], egui::Modifiers::NONE);
         text_position(&frame, "Outer");
-        text_position(&frame, "Inner");
+        h.click(text_position(&frame, "Inner"));
+        assert_eq!(h.app.selected, selection);
+        assert_eq!(h.app.doc.model.edit_context, Some(inner));
         h.key(Key::Escape);
         assert_eq!(h.app.doc.model.edit_context, Some(outer));
         let frame = h.frame(vec![], egui::Modifiers::NONE);

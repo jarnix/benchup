@@ -199,7 +199,6 @@
   "app.click_to_finish_type_length_enter_esc_to": "Cliquez pour terminer · Saisissez la longueur + Entrée · Échap pour arrêter",
   "app.click_to_place_the_copy_escape_to_cancel": "Cliquez pour placer la copie · Échap pour annuler",
   "app.click_to_set_the_radius_type_a_radius": "Cliquez pour définir le rayon · Saisissez un rayon (5cm) + Entrée · Échap pour annuler",
-  "app.close_level_esc": "Fermer le niveau  (Échap)",
   "app.component": "Composant",
   "app.configure_edge_face_face_center_axis_and_grid": "Configurer l'accrochage aux arêtes, faces, centres de face, axes et à la grille",
   "app.copies": "Copies",

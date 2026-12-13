@@ -199,7 +199,6 @@
   "app.click_to_finish_type_length_enter_esc_to": "Haz clic para finalizar · Escribe longitud + Enter · Esc para detener",
   "app.click_to_place_the_copy_escape_to_cancel": "Haz clic para situar la copia · Escape para cancelar",
   "app.click_to_set_the_radius_type_a_radius": "Haz clic para definir el radio · Escribe un radio (5cm) + Enter · Esc para cancelar",
-  "app.close_level_esc": "Cerrar nivel (Esc)",
   "app.component": "Componente",
   "app.configure_edge_face_face_center_axis_and_grid": "Configura el ajuste a aristas, caras, centros de cara, ejes y cuadrícula",
   "app.copies": "Copias",
