@@ -3610,7 +3610,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         }
         let (width, height) = if snapshot == "compact" {
             (900_u32, 600_u32)
-        } else if matches!(snapshot.as_str(), "shaping" | "workshop-plan") {
+        } else if matches!(snapshot, "shaping" | "workshop-plan") {
             (1870, 1025)
         } else {
             (1440_u32, 900_u32)
