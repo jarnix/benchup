@@ -1018,7 +1018,7 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
     let piece = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
     let edge = *h.app.doc.model.edges.keys().next().unwrap();
     h.app.doc.model.routes.insert(edge, Settings::default());
-    let label = format!("Chamfer · Edge #{edge} · Solid box");
+    let label = format!("Solid box · Edge #{edge}");
     h.app.shaping_filter = "unmatched".into();
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, tr!("shaping.no_matches"));

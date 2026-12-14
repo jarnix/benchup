@@ -110,13 +110,14 @@ fn size_field(ui: &mut egui::Ui, id: &str, label: &str, meters: &mut f64) {
 
 /// Match the joinery cards: responsive tiles, visible selection, tooltips and
 /// keyboard navigation. Selection still writes the persisted Settings field.
-fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, min_width: f32) -> ProfileInteraction {
+fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, shaping: bool) -> ProfileInteraction {
     let mut interaction = ProfileInteraction::default();
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
+    let min_width = if shaping { 76. } else { 145. };
     let columns = ((ui.available_width() + spacing) / (min_width + spacing))
         .floor()
-        .clamp(1., 3.) as usize;
+        .clamp(1., if shaping { 4. } else { 3. }) as usize;
     let width = ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).max(1.);
     let mut responses = Vec::new();
     ui.push_id("route_profile", |ui| {
@@ -131,10 +132,10 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, min_width: f32) ->
                     let mut response = ui
                         .push_id(profile as u8, |ui| {
                             ui.add_sized(
-                                [width, if profile == Profile::None { 48. } else { 111. }],
+                                [width, if profile == Profile::None { if shaping {32.} else {48.} } else if shaping {72.} else {111.}],
                                 egui::Button::new("")
                                     .selected(*current == profile)
-                                    .corner_radius(5),
+                                    .corner_radius(if shaping { 8 } else { 5 }),
                             )
                         })
                         .inner
@@ -176,7 +177,7 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, min_width: f32) ->
                                     response.rect.min + egui::vec2(12., 8.),
                                     egui::pos2(
                                         response.rect.right() - 12.,
-                                        response.rect.top() + 76.,
+                                        response.rect.top() + if shaping {42.} else {76.},
                                     ),
                                 ),
                                 profile,
@@ -192,7 +193,7 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, min_width: f32) ->
                             label.halign = egui::Align::Center;
                             let galley = ui.fonts_mut(|fonts| fonts.layout_job(label));
                             p.galley(
-                                egui::pos2(response.rect.center().x, response.rect.top() + 82.),
+                                egui::pos2(response.rect.center().x, response.rect.top() + if shaping {46.} else {82.}),
                                 galley,
                                 colors.ink,
                             );
@@ -695,7 +696,7 @@ impl BenchUpApp {
             profile_dimensions(ui, &mut settings, self.router_editor.surface);
         }
         ui.text_label(tr!("router.profile"));
-        let interaction = profile_selector(ui, &mut settings.profile, if shaping { 112. } else { 145. });
+        let interaction = profile_selector(ui, &mut settings.profile, shaping);
         if !shaping {
             profile_dimensions(ui, &mut settings, self.router_editor.surface);
         }

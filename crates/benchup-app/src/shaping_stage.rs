@@ -89,6 +89,7 @@ impl DockSection for ShapingSection {
 
 impl SectionContents<ShapingSection> for BenchUpApp {
     fn section_contents(&mut self, ui: &mut egui::Ui, section: ShapingSection, fill_pane: bool) {
+        workshop_controls::controls(ui);
         match section {
             ShapingSection::Routes => self.shaping_routes(ui),
             ShapingSection::Outliner => self.outliner_contents(ui, fill_pane),
@@ -98,28 +99,34 @@ impl SectionContents<ShapingSection> for BenchUpApp {
             ShapingSection::CrossSection => self.section_controls(ui),
             ShapingSection::Tools => {
                 ui.text_weak(tr!("shaping.cut_outline"));
-                ui.horizontal_wrapped(|ui| {
-                    for tool in [
-                        Tool::Router,
-                        Tool::Arc,
-                        Tool::Freehand,
-                        Tool::Circle,
-                        Tool::PushPull,
-                    ] {
-                        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-                            icons::ui_tool(ui.painter(), args.rect, tool);
-                        });
-                        if ui
-                            .add(egui::Button::selectable(
-                                self.tool == tool,
-                                (icon, tool.label()),
-                            ))
-                            .on_hover_text(tool.instructions())
-                            .clicked()
-                        {
-                            self.set_tool(tool);
+                workshop_controls::group(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for tool in [
+                            Tool::Router,
+                            Tool::Arc,
+                            Tool::Freehand,
+                            Tool::Circle,
+                            Tool::PushPull,
+                        ] {
+                            let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+                                icons::ui_tool(ui.painter(), args.rect, tool);
+                            });
+                            if ui
+                                .add(
+                                    egui::Button::selectable(
+                                        self.tool == tool,
+                                        (icon, tool.label()),
+                                    )
+                                    .min_size(egui::vec2(0., 32.))
+                                    .corner_radius(6),
+                                )
+                                .on_hover_text(tool.instructions())
+                                .clicked()
+                            {
+                                self.set_tool(tool);
+                            }
                         }
-                    }
+                    });
                 });
             }
         }
@@ -158,6 +165,7 @@ impl BenchUpApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.shaping_filter)
                 .hint_text(hint)
+                .margin(egui::Margin::symmetric(10, 7))
                 .desired_width(f32::INFINITY),
         )
         .accessible_name(hint);
@@ -165,29 +173,40 @@ impl BenchUpApp {
         let mut matched = false;
         let mut picked = None;
         for (&id, settings) in &model.routes {
-            let mut label = format!(
-                "{} · {}",
-                settings.profile.label(),
-                tr!("router.edge", id = id)
-            );
             let parent = entities.parent(id);
-            if let Some(piece) = parent.and_then(|parent| model.objects.get(&parent)) {
-                label.push_str(" · ");
-                label.push_str(&piece.name);
-            }
-            if !query.is_empty() && !label.to_lowercase().contains(&query) {
+            let edge = tr!("router.edge", id = id);
+            let detail = parent
+                .and_then(|parent| model.objects.get(&parent))
+                .map_or_else(|| edge.clone(), |piece| format!("{} · {edge}", piece.name));
+            let profile = settings.profile.label();
+            if !query.is_empty()
+                && !format!("{profile} {detail}")
+                    .to_lowercase()
+                    .contains(&query)
+            {
                 continue;
             }
             matched = true;
             let state = entities.get(id);
             let enabled = self.history_preview.is_none() && !state.hidden && !state.locked;
-            if ui
-                .add_enabled(
-                    enabled,
-                    egui::Button::selectable(self.selected.contains(&id), label),
-                )
-                .clicked()
-            {
+            let row = ui
+                .add_enabled_ui(enabled, |ui| {
+                    let row = workshop_controls::list_row(
+                        ui,
+                        "",
+                        profile,
+                        &detail,
+                        self.selected.contains(&id),
+                    );
+                    let icon = Rect::from_center_size(
+                        egui::pos2(row.rect.left() + 19., row.rect.center().y),
+                        Vec2::splat(15.),
+                    );
+                    icons::ui_tool(ui.painter(), icon, Tool::Router);
+                    row
+                })
+                .inner;
+            if row.clicked() {
                 picked = Some((parent, id));
             }
         }
