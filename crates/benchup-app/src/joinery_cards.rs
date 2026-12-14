@@ -19,10 +19,11 @@ fn description(kind: JointKind) -> &'static str {
     }
 }
 
-pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
+pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind, compact: bool) {
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
-    let columns = ((ui.available_width() + spacing) / (145. + spacing))
+    let (min_width, diagram_height, height) = if compact { (88., 45., 82.) } else { (145., 82., 121.) };
+    let columns = ((ui.available_width() + spacing) / (min_width + spacing))
         .floor()
         .clamp(1., 3.) as usize;
     let width = ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).max(1.);
@@ -35,7 +36,7 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
                     let mut response = ui
                         .push_id(kind as u8, |ui| {
                             ui.add_sized(
-                                [width, 121.],
+                                [width, height],
                                 egui::Button::new("")
                                     .selected(*current == kind)
                                     .corner_radius(5),
@@ -59,7 +60,7 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
                         let p = ui.painter().with_clip_rect(response.rect.shrink(3.));
                         let diagram = Rect::from_min_max(
                             response.rect.min + egui::vec2(7., 7.),
-                            egui::pos2(response.rect.right() - 7., response.rect.top() + 82.),
+                            egui::pos2(response.rect.right() - 7., response.rect.top() + diagram_height),
                         );
                         preview(
                             &p,
@@ -70,14 +71,12 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
                             ui.is_enabled(),
                         );
                         if *current == kind {
-                            // Selection has a textual/accessibility state as well as a fill.
-                            p.text(
-                                response.rect.right_top() + egui::vec2(-9., 7.),
-                                Align2::RIGHT_TOP,
-                                "✓",
-                                FontId::proportional(14.),
-                                colors.ink,
-                            );
+                            let mark = response.rect.right_top() + egui::vec2(-11., 11.);
+                            p.add(egui::Shape::line(
+                                [(-4., 0.), (-1., 3.), (4., -4.)]
+                                    .map(|(x, y)| mark + egui::vec2(x, y)).to_vec(),
+                                Stroke::new(1.6, colors.ink),
+                            ));
                         }
                         let mut label = egui::text::LayoutJob::simple(
                             kind.label().to_owned(),
@@ -88,7 +87,7 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
                         label.halign = egui::Align::Center;
                         let galley = ui.fonts_mut(|fonts| fonts.layout_job(label));
                         p.galley(
-                            egui::pos2(response.rect.center().x, response.rect.top() + 86.),
+                            egui::pos2(response.rect.center().x, response.rect.top() + diagram_height + 4.),
                             galley,
                             colors.ink,
                         );

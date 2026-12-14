@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 #[path = "joinery_cards.rs"]
 mod cards;
+#[path = "joinery_stage_editor.rs"]
+mod stage_editor;
 #[path = "joint_highlight.rs"]
 mod highlight;
 
@@ -26,11 +28,19 @@ impl Preferences {
 }
 #[derive(Default)]
 pub(super) struct Dialog {
+    saved_edit: Option<SavedEdit>,
     orientations: OrientationCache,
     diagnostics: EditorDiagnostics,
     pub members: Option<[u64; 2]>,
     preview: Option<Preview>,
 }
+struct SavedEdit {
+    id: u64,
+    original: Connection,
+    members: [u64; 2],
+    settings: JointSettings,
+}
+
 impl Dialog {
     /// The caller checks the active preview key before replacing viewport stock.
     pub(super) fn preview_model(&self) -> Option<&Model> {
@@ -149,6 +159,13 @@ struct CachedRegion {
     evaluated: benchup_core::joinery::BoardSnapshot,
     settings: JointSettings,
     region: highlight::Region,
+}
+
+fn stage_board_name(model: &Model, id: u64) -> String {
+    match model.objects.get(&id).map(|part| part.name.trim()) {
+        Some(name) if !name.is_empty() => tr!("joinery.named_board", name = name, id = id),
+        _ => tr!("outliner.entity_number", id = id),
+    }
 }
 
 /// Root is the assembled overview; inside an object, show only joints between
@@ -373,7 +390,6 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
     orientations: &mut OrientationCache, revision: u64, new_joint: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     let _profile = super::viewport_benchmark::scope("joinery_fields");
-    cards::selector(ui, &mut settings.kind);
     let supported = orientations.supported(model, revision, members, settings);
     let mut selected = (settings.depth_axis, settings.width_axis);
     if !supported.contains(&selected) {
@@ -581,6 +597,9 @@ impl BenchUpApp {
             };
             let [first, second] = connection.members;
             let part_name = |id| {
+                if self.main_section == MainSection::Joinery {
+                    return stage_board_name(&self.doc.model, id);
+                }
                 self.doc
                     .model
                     .objects
@@ -590,9 +609,10 @@ impl BenchUpApp {
                     .map(str::to_owned)
                     .unwrap_or_else(|| tr!("outliner.entity_number", id = id))
             };
+            let show_relative = self.main_section != MainSection::Joinery;
             let names = match (
-                self.selected.contains(&first),
-                self.selected.contains(&second),
+                show_relative && self.selected.contains(&first),
+                show_relative && self.selected.contains(&second),
             ) {
                 (true, false) => tr!("sidebar.joint_with_part", part = part_name(second)),
                 (false, true) => tr!("sidebar.joint_with_part", part = part_name(first)),
@@ -640,6 +660,8 @@ impl BenchUpApp {
                 .gap(10.)
                 .wrap()
                 .frame_when_inactive(false);
+            let button = button.selected(self.main_section == MainSection::Joinery
+                && self.joinery_dialog.members.is_some_and(|pair| pair == [first, second] || pair == [second, first]));
             let button = if editable {
                 button.right_text(egui::Atom::paint(Vec2::splat(12.), move |ui, args| {
                     let center = args.rect.center();
@@ -667,12 +689,33 @@ impl BenchUpApp {
         }
     }
 
+    pub(super) fn stage_joint_list(&mut self, ui: &mut egui::Ui) {
+        let model = &self.doc.model;
+        let ids: Vec<_> = model.connections.iter().filter(|(_, joint)| {
+            matches!(joint.operation, ConnectionOperation::Joinery(_))
+                && joint_in_view(model, joint)
+                && joint.members.iter().all(|id| !model.is_hidden(*id))
+        }).map(|(&id, _)| id).collect();
+        if ids.is_empty() {
+            ui.text_weak(tr!("sidebar.no_joints"));
+        } else {
+            self.selected_joint_contents(ui, &ids);
+        }
+    }
+
+    fn draft_settings(&self) -> &JointSettings {
+        self.joinery_dialog.saved_edit.as_ref().map_or(&self.joinery.settings, |edit| &edit.settings)
+    }
+
     fn joint_editor_active(&self) -> bool {
         self.joinery.open || (self.main_section == MainSection::Joinery && self.joinery_dialog.members.is_some())
     }
 
     pub(super) fn joinery_edit_members(&self) -> Option<[u64; 2]> {
         if !self.joint_editor_active() || self.history_preview.is_some() { return None; }
+        if let Some(edit) = &self.joinery_dialog.saved_edit {
+            return Some(edit.members);
+        }
         let mut members = self.joinery_dialog.members?;
         if self.joinery.reverse { members.swap(0, 1); }
         Some(members)
@@ -808,16 +851,13 @@ impl BenchUpApp {
         self.set_tool(Tool::Select);
     }
     fn refresh_joint_preview(&mut self) -> bool {
-        let Some(mut members) = self.joinery_dialog.members else {
-            return false;
-        };
-        if self.joinery.reverse {
-            members.swap(0, 1);
-        }
+        let Some(members) = self.joinery_edit_members() else { return false; };
+        let settings = self.draft_settings().clone();
+        let editing = self.joinery_dialog.saved_edit.as_ref().map(|edit| edit.id);
         if self.joinery_dialog.preview.as_ref().is_some_and(|p| {
             p.source == self.doc.model
                 && p.members == members
-                && p.settings == self.joinery.settings
+                && p.settings == settings
         }) {
             return false;
         }
@@ -827,28 +867,31 @@ impl BenchUpApp {
             .and_then(|preview| preview.result.ok().map(|(_, geometry)| geometry))
             .unwrap_or_default();
         let mut model = self.doc.model.clone();
-        let result = model
-            .add_connection(Connection {
-                members,
-                entry_face: None,
-                operation: ConnectionOperation::Joinery(self.joinery.settings.clone()),
-            })
-            .and_then(|id| {
-                geometry.update(&model);
-                let errors = geometry.source_errors(&model);
-                if errors.is_empty() {
-                    Ok((id, geometry))
-                } else {
-                    Err(errors.iter()
-                        .map(|(_, e)| e.as_str())
-                        .collect::<Vec<_>>()
-                        .join(tr!("joinery.diagnostic_separator")))
-                }
-            });
+        let connection = Connection {
+            members, entry_face: None, operation: ConnectionOperation::Joinery(settings.clone()),
+        };
+        let result = if let Some(id) = editing {
+            model.connections.insert(id, connection);
+            Ok(id)
+        } else {
+            model.add_connection(connection)
+        }.and_then(|id| {
+            geometry.update(&model);
+            let errors = geometry.source_errors(&model);
+            if !errors.is_empty() {
+                // A suspended joint elsewhere in the project must not block this repair.
+                let existing = self.doc.model.evaluate_joinery().errors;
+                let messages: Vec<_> = errors.iter()
+                    .filter(|issue| issue.0 == id || !existing.contains(issue))
+                    .map(|(_, message)| message.as_str()).collect();
+                if !messages.is_empty() { return Err(messages.join(tr!("joinery.diagnostic_separator"))); }
+            }
+            Ok((id, geometry))
+        });
         self.joinery_dialog.preview = Some(Preview {
             source: self.doc.model.clone(),
             members,
-            settings: self.joinery.settings.clone(),
+            settings,
             result,
         });
         true
@@ -857,14 +900,10 @@ impl BenchUpApp {
         let Some(preview) = self.joinery_dialog.preview.as_ref() else {
             return false;
         };
-        let mut members = preview.members;
-        if self.joinery.reverse {
-            members.swap(0, 1);
-        }
-        if self.joinery_dialog.members != Some(members)
+        if self.joinery_edit_members() != Some(preview.members)
             || !self.fastener_pair_eligible(ctx, preview.members)
             || preview.source != self.doc.model
-            || preview.settings != self.joinery.settings
+            || &preview.settings != self.draft_settings()
         {
             self.say(ctx,tr!("joinery.the_boards_or_permissions_changed_review_the_updated"));
             return false;
@@ -878,6 +917,16 @@ impl BenchUpApp {
             operation: ConnectionOperation::Joinery(preview.settings.clone()),
         };
         let before = self.doc.model.clone();
+        if let Some(edit) = &self.joinery_dialog.saved_edit {
+            if self.doc.model.connections.get(&edit.id) != Some(&edit.original) || edit.original == connection {
+                return false;
+            }
+            self.doc.model.connections.insert(edit.id, connection);
+            self.finish_edit(tr!("joinery.edit_dynamic_wood_joint"), before, ctx);
+            self.joinery_dialog.saved_edit = None;
+            self.joinery_dialog.preview = None;
+            return true;
+        }
         match self.doc.model.add_connection(connection) {
             Ok(_) => {
                 self.finish_edit(tr!("joinery.create_dynamic_wood_joint"), before, ctx);
@@ -927,6 +976,7 @@ impl BenchUpApp {
                     if let ConnectionOperation::Joinery(settings) = &mut changed.operation {
                         let trim_before = (settings.trim, settings.trim_axis, settings.keep_end);
                         let pin_before = settings.dovetail_pin_width;
+                        cards::selector(ui, &mut settings.kind, false);
                         fields(ui, settings, &self.doc.model, original.members,
                             &mut self.joinery_dialog.orientations, revision, false);
                         if pin_before != settings.dovetail_pin_width {
@@ -985,23 +1035,54 @@ impl BenchUpApp {
         let ctx = ui.ctx().clone();
         ui.text_weak(tr!("joinery.create_a_dynamic_relation_moving_either_board_updates"));
         let Some(members) = self.joinery_dialog.members else {
+            if self.main_section == MainSection::Joinery {
+                let first = self.selected.first().copied().filter(|id| self.selected.len() == 1
+                    && self.doc.model.objects.contains_key(id) && !self.doc.model.is_hidden(*id)
+                    && self.doc.model.entity_in_context(*id) == Some(*id)
+                    && !self.doc.model.selection_protected(&self.selected));
+                self.stage_board_pickers(ui, [first, None]);
+            }
             ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));
             return;
         };
-        self.joint_connections(ui, members);
+        if self.main_section == MainSection::Joinery {
+            let saved = self.doc.model.connections.iter().find(|(_, joint)| {
+                matches!(joint.operation, ConnectionOperation::Joinery(_))
+                    && (joint.members == members || joint.members == [members[1], members[0]])
+            }).map(|(&id, joint)| (id, joint.clone()));
+            let ordered = saved.as_ref().map_or_else(|| self.joinery_edit_members().unwrap_or(members),
+                |(_, joint)| self.joinery_dialog.saved_edit.as_ref().filter(|edit| edit.original == *joint)
+                    .map_or(joint.members, |edit| edit.members));
+            if self.stage_board_pickers(ui, ordered.map(Some)) { return; }
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.doc.display.x_ray, tr!("sidebar.x_ray"));
+                ui.checkbox(&mut self.doc.display.joinery_preview, tr!("joinery.preview_cuts"));
+            });
+            if let Some((id, joint)) = saved {
+                self.stage_saved_joint(ui, id, joint);
+                return;
+            }
+            if self.joinery_dialog.saved_edit.take().is_some() { self.joinery_dialog.preview = None; }
+        } else {
+            if self.joinery_dialog.saved_edit.take().is_some() { self.joinery_dialog.preview = None; }
+            self.joint_connections(ui, members);
+        }
         if !self.doc.model.has_joinery_between(members) {
             ui.separator();
             let eligible = self.fastener_pair_eligible(&ctx, members);
             if !eligible { warning(ui, self.fastener_pair_block_reason(&ctx, members)); }
+            let revision = self.document_revision(&ctx);
             ui.add_enabled_ui(eligible, |ui| {
                 ui.checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
                 let mut ordered = members;
                 if self.joinery.reverse { ordered.swap(0, 1); }
+                cards::selector(ui, &mut self.joinery.settings.kind, self.main_section == MainSection::Joinery);
                 fields(ui, &mut self.joinery.settings, &self.doc.model, ordered,
-                    &mut self.joinery_dialog.orientations, self.joinery_dialog.diagnostics.revision, true);
+                    &mut self.joinery_dialog.orientations, revision, true);
             });
             if eligible && self.refresh_joint_preview() { ctx.request_repaint(); }
-            if ui.add_enabled(eligible, Self::menu_item_button(
+            let valid = self.joinery_dialog.preview.as_ref().is_some_and(|p| p.result.is_ok());
+            if ui.add_enabled(eligible && valid, Self::menu_item_button(
                 ui, tr!("joinery.create_joinery"), Some("connections/wood_joinery"))
                 .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y))).clicked() {
                 self.apply_joint_preview(&ctx);
@@ -1034,10 +1115,9 @@ impl BenchUpApp {
     fn active_joint_preview(&self) -> Option<&Preview> {
         if !self.joint_editor_active() || !self.doc.display.joinery_preview || self.history_preview.is_some()
             || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()) { return None; }
-        let mut members = self.joinery_dialog.members?;
-        if self.joinery.reverse { members.swap(0, 1); }
+        let members = self.joinery_edit_members()?;
         let preview = self.joinery_dialog.preview.as_ref()?;
-        (preview.source == self.doc.model && preview.settings == self.joinery.settings
+        (preview.source == self.doc.model && &preview.settings == self.draft_settings()
             && preview.members == members && self.selected == BTreeSet::from(members)
             && preview.result.is_ok()).then_some(preview)
     }
@@ -1182,6 +1262,35 @@ mod tests {
         app.refresh_joint_preview();
         assert!(app.apply_joint_preview(&ctx));
         assert!(app.doc.model.has_joinery_between(members));
+    }
+
+    #[test]
+    fn saved_stage_edit_previews_without_writing_then_reuses_the_joint_id_and_undo_step() {
+        let (mut app, ctx, members) = fixture();
+        app.main_section = MainSection::Joinery;
+        app.connection_sidebar_selection(&ctx);
+        app.refresh_joint_preview();
+        assert!(app.apply_joint_preview(&ctx));
+        let original = app.doc.model.clone();
+        let id = *original.connections.keys().next().unwrap();
+        let render_editor = |app: &mut BenchUpApp| {
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+        };
+        render_editor(&mut app);
+        let edit = app.joinery_dialog.saved_edit.as_mut().unwrap();
+        edit.settings.clearance = 0.0007;
+        edit.members.swap(0, 1);
+        render_editor(&mut app);
+        assert_eq!(app.doc.model, original);
+        assert_eq!(app.joinery_edit_members(), Some([members[1], members[0]]));
+        let preview = triangles(app.joinery_dialog.preview_model().unwrap());
+        assert_eq!(rendered_triangles(&mut app, &ctx), preview);
+        assert!(app.apply_joint_preview(&ctx));
+        assert_eq!(app.doc.model.connections.len(), 1);
+        assert_eq!(app.doc.model.connections[&id].members, [members[1], members[0]]);
+        assert_eq!(rendered_triangles(&mut app, &ctx), preview);
+        assert!(app.doc.history.undo(&mut app.doc.model));
+        assert_eq!(app.doc.model, original);
     }
 
     #[test]

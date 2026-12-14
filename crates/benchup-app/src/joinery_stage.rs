@@ -6,11 +6,12 @@ use sidebar::{DockSection, InspectorSide, SectionContents};
 pub(super) enum JoinerySection {
     Outliner,
     Editor,
+    Joints,
 }
 
 impl DockSection for JoinerySection {
     type Visibility = ();
-    const SECTIONS: &'static [Self] = &[Self::Outliner, Self::Editor];
+    const SECTIONS: &'static [Self] = &[Self::Outliner, Self::Editor, Self::Joints];
     const ID_SALT: &'static str = "joinery_stage";
 
     fn index(self) -> usize {
@@ -20,6 +21,7 @@ impl DockSection for JoinerySection {
     fn key(self) -> &'static str {
         match self {
             Self::Outliner => "joinery_stage/outliner",
+            Self::Joints => "joinery_stage/joints",
             Self::Editor => "joinery_stage/editor",
         }
     }
@@ -27,6 +29,7 @@ impl DockSection for JoinerySection {
     fn title(self) -> &'static str {
         match self {
             Self::Outliner => tr!("sidebar.outliner"),
+            Self::Joints => tr!("sidebar.joints"),
             Self::Editor => tr!("joinery.wood_joinery"),
         }
     }
@@ -37,7 +40,7 @@ impl DockSection for JoinerySection {
 
     fn default_side(self) -> InspectorSide {
         match self {
-            Self::Outliner => InspectorSide::Left,
+            Self::Outliner | Self::Joints => InspectorSide::Left,
             Self::Editor => InspectorSide::Right,
         }
     }
@@ -58,6 +61,7 @@ impl SectionContents<JoinerySection> for BenchUpApp {
     fn section_contents(&mut self, ui: &mut egui::Ui, section: JoinerySection, fill_pane: bool) {
         match section {
             JoinerySection::Outliner => self.outliner_contents(ui, fill_pane),
+            JoinerySection::Joints => self.stage_joint_list(ui),
             JoinerySection::Editor => self.wood_joinery_contents(ui),
         }
     }
