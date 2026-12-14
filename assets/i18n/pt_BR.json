@@ -2638,5 +2638,16 @@
   "plan.assemble": "Montar as peças",
   "plan.done": "Etapa concluída",
   "plan.previous": "Etapa anterior",
-  "plan.missing_tools": "Etapas sem ferramentas: {count}"
+  "plan.missing_tools": "Etapas sem ferramentas: {count}",
+  "shaping.lower": "Inferior",
+  "shaping.cut_outline": "Para fazer um furo ou recorte, abra a peça, desenhe um contorno fechado na face e use Extrudar até a profundidade desejada.",
+  "shaping.no_routes": "Nenhuma aresta tem um perfil de fresagem ainda.",
+  "shaping.both": "Todos",
+  "shaping.section": "Seção da borda",
+  "shaping.more_profiles": "Mais perfis",
+  "shaping.search_routes": "Buscar por peça, aresta ou perfil…",
+  "shaping.upper": "Superior",
+  "shaping.no_matches": "Nenhuma fresagem corresponde à busca.",
+  "shaping.method": "Como fazer",
+  "shaping.edge_count": "{count} arestas"
 }

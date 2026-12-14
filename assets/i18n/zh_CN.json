@@ -2638,5 +2638,16 @@
   "plan.assemble": "组装零件",
   "plan.done": "此步骤已完成",
   "plan.previous": "上一步",
-  "plan.missing_tools": "缺少工具的步骤：{count}"
+  "plan.missing_tools": "缺少工具的步骤：{count}",
+  "shaping.lower": "下侧",
+  "shaping.cut_outline": "要钻孔或开槽，请打开零件，在表面绘制闭合轮廓，然后使用拉伸工具切至所需深度。",
+  "shaping.no_routes": "尚未对任何边应用铣削轮廓。",
+  "shaping.both": "全部",
+  "shaping.section": "边缘截面",
+  "shaping.more_profiles": "更多轮廓",
+  "shaping.search_routes": "按零件、边或轮廓搜索…",
+  "shaping.upper": "上侧",
+  "shaping.no_matches": "没有匹配的铣削记录。",
+  "shaping.method": "加工方法",
+  "shaping.edge_count": "{count} 条边"
 }

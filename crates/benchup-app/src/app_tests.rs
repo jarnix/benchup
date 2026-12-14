@@ -948,7 +948,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list" | "Drawings" | "Plan"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Shaping" | "Cut list" | "Drawings" | "Plan"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -973,6 +973,13 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 assert_eq!(h.app.viewport, Rect::NOTHING);
                 let content = h.frame(vec![], egui::Modifiers::NONE);
                 text_position(&content, tr!("plan.steps"));
+                continue;
+            }
+            if label == "Shaping" {
+                assert_eq!(h.app.main_section, MainSection::Shaping);
+                assert!(h.app.viewport.is_positive());
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("shaping.no_routes"));
                 continue;
             }
             if label == "Joinery" {
@@ -1035,6 +1042,34 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     assert_eq!(h.app.doc.drawings.sheets.len(),1);
     assert!(h.app.project.modified);
     assert_eq!(h.app.doc.model.edges.len(),1);
+}
+
+#[test]
+fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
+    use benchup_core::router::{Profile, Settings};
+    let mut h = Harness::new();
+    h.size = egui::vec2(1440., 1000.);
+    h.app.main_section = MainSection::Shaping;
+    let piece = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+    let edge = *h.app.doc.model.edges.keys().next().unwrap();
+    h.app.doc.model.routes.insert(edge, Settings::default());
+    let label = format!("Solid box · Edge #{edge}");
+    h.app.shaping_filter = "unmatched".into();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, tr!("shaping.no_matches"));
+    assert!(find_text_position(&output, &label).is_none());
+    h.app.shaping_filter = "SOLID BOX".into();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, &label));
+    assert_eq!(h.app.doc.model.edit_context, Some(piece));
+    assert_eq!(h.app.selected, BTreeSet::from([edge]));
+    assert!(h.app.doc.history.is_empty());
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("common.remove")));
+    assert!(!h.app.doc.model.routes.contains_key(&edge));
+    h.app.navigate_history(&h.ctx, 0);
+    assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Chamfer);
 }
 
 #[test]
@@ -2744,6 +2779,12 @@ fn gpu_renders_individual_display_options() {
     render_snapshots(gpu_test_state(), true, None);
 }
 
+#[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/shaping.png for visual inspection"]
+fn gpu_renders_shaping_workspace() {
+    render_snapshots(gpu_test_state(), false, Some("shaping"));
+}
+
 fn gpu_test_state() -> eframe::egui_wgpu::RenderState {
     use eframe::{egui_wgpu, wgpu};
     use std::sync::Arc;
@@ -3117,6 +3158,36 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         let snapshot = snapshot.as_str();
         if audit {
             app = feature_audit::render_workspace(snapshot);
+        }
+        if snapshot == "shaping" {
+            use benchup_core::router::{Profile, Settings};
+            app = BenchUpApp::with_document(Document::default(), None, true);
+            app.main_section = MainSection::Shaping;
+            app.inspector = true;
+            let piece = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(1.2, 0.5, 0.12));
+            let edge = app.doc.model.edges.values().find(|e| {
+                let (a, b) = app.doc.model.points(e);
+                a.z > 0.1 && b.z > 0.1 && (a.x - b.x).abs() > 1.
+            }).unwrap().id;
+            app.doc.model.routes.insert(edge, Settings { profile: Profile::Roundover, width: 0.025, ..Default::default() });
+            app.navigate_context(Some(piece), &ctx);
+            app.inspect_router_edge(edge, &ctx);
+            app.doc.camera.target = DVec3::new(0.6, 0.25, 0.06);
+            app.doc.camera.distance = 2.6;
+            if let Some(path) = std::env::var_os("BENCHUP_SHAPING_QA_PROJECT") {
+                let doc = crate::project_files::decode(&std::fs::read(path).unwrap()).unwrap();
+                app = BenchUpApp::with_document(doc, None, true);
+                app.main_section = MainSection::Shaping;
+                let edge = *app
+                    .doc
+                    .model
+                    .routes
+                    .keys()
+                    .next()
+                    .expect("QA project needs a routed edge");
+                app.navigate_context(app.doc.model.parent(edge), &ctx);
+                app.inspect_router_edge(edge, &ctx);
+            }
         }
         if matches!(snapshot, "axis-in-front" | "axis-behind") {
             app = BenchUpApp::with_document(Document::default(), None, true);
@@ -3539,7 +3610,9 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         }
         let (width, height) = if snapshot == "compact" {
             (900_u32, 600_u32)
-        } else if snapshot=="workshop-plan" {(1870,1025)} else {
+        } else if matches!(snapshot.as_str(), "shaping" | "workshop-plan") {
+            (1870, 1025)
+        } else {
             (1440_u32, 900_u32)
         };
         let device = &state.device;
@@ -3647,6 +3720,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 vec![]
             };
             let cpu_start = std::time::Instant::now();
+            // Keep the font atlas and icon texture uploads for the GPU readback.
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(

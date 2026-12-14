@@ -981,6 +981,9 @@ impl BenchUpApp {
         };
         self.fasteners.open = false;
         self.close_router();
+        if self.main_section == MainSection::Shaping {
+            self.main_section = MainSection::Joinery;
+        }
         if self.main_section != MainSection::Joinery {
             self.joinery.open = true;
         }

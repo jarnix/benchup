@@ -2638,5 +2638,16 @@
   "plan.assemble": "Assembler les pièces",
   "plan.done": "Étape terminée",
   "plan.previous": "Étape précédente",
-  "plan.missing_tools": "Étapes sans tous les outils : {count}"
+  "plan.missing_tools": "Étapes sans tous les outils : {count}",
+  "shaping.lower": "Bas",
+  "shaping.cut_outline": "Pour percer ou évider une pièce, ouvrez-la, tracez un contour fermé sur une face, puis utilisez Extruder jusqu’à la profondeur voulue.",
+  "shaping.no_routes": "Aucune arête n’a encore de profil de fraisage.",
+  "shaping.both": "Tous",
+  "shaping.section": "Coupe du chant",
+  "shaping.more_profiles": "Autres profils",
+  "shaping.search_routes": "Rechercher par pièce, arête ou profil…",
+  "shaping.upper": "Haut",
+  "shaping.no_matches": "Aucun fraisage ne correspond à la recherche.",
+  "shaping.method": "Méthode de fabrication",
+  "shaping.edge_count": "{count} arêtes"
 }

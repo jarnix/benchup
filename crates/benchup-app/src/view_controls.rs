@@ -943,7 +943,6 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn sections_menu(&mut self, ui: &mut egui::Ui) {
-        let before = self.doc.display.clone();
         let button = egui::Button::new((Self::menu_item_icon(ui, Some("sections")), tr!("view_controls.sections")))
             .gap(ui.spacing().icon_spacing)
             .right_text(egui::menu::SubMenuButton::arrow_atom(None));
@@ -951,58 +950,62 @@ impl BenchUpApp {
             .ui(ui, |ui| {
                 Self::menu_style(ui.style_mut());
                 ui.set_width(208.);
-                let d = &mut self.doc.display;
-                Self::menu_checkbox(ui, &mut d.section_cuts, tr!("view_controls.section_cuts"));
-                Self::menu_checkbox(ui, &mut d.section_fill, tr!("view_controls.section_fill"));
-                ui.separator();
-                let padding = ui.spacing().button_padding.x as i8;
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(padding, 0))
-                    .show(ui, |ui| {
-                        use crate::inspector_table::{Column, InspectorTable};
-                        let mut table = InspectorTable::new(
-                            ui.available_width(),
-                            [Column::fixed(112.), Column::flex(1.)],
-                        );
-                        for (axis, label) in [tr!("view_controls.x_vertical"), tr!("view_controls.y_vertical"), tr!("view_controls.z_horizontal")]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            table.row(ui, ("section_axis", axis), |column, cell| {
-                                if column == 0 {
-                                    let response = cell
-                                        .checkbox(&mut d.section_axes[axis], label)
-                                        .on_hover_text(
-                                            tr!("view_controls.keeps_geometry_on_the_negative_side_of_this"),
-                                        );
-                                    let released = response.menu_press_target() == Some(MenuPress::Released);
-                                    if released && !response.changed() {
-                                        d.section_axes[axis] = !d.section_axes[axis];
-                                    }
-                                    if released || response.changed() {
-                                        d.section_planes =
-                                            d.section_axes.iter().any(|&enabled| enabled);
-                                    }
-                                } else {
-                                    let offset = if axis == 2 {
-                                        &mut d.section_height
-                                    } else {
-                                        &mut d.section_offsets[axis]
-                                    };
-                                    cell.add(
-                                        egui::DragValue::new(offset)
-                                            .speed(0.05)
-                                            .range(-1e8..=1e8)
-                                            .suffix(" m"),
-                                    );
-                                }
-                            });
-                        }
-                    });
+                self.section_controls(ui);
             })
             .0
             .on_hover_text(tr!("view_controls.configure_section_planes_cuts_fill_and_axis_positions"));
         response.menu_press_target();
+    }
+
+    pub(in crate::app) fn section_controls(&mut self, ui: &mut egui::Ui) {
+        let before = self.doc.display.clone();
+        let d = &mut self.doc.display;
+        Self::menu_checkbox(ui, &mut d.section_cuts, tr!("view_controls.section_cuts"));
+        Self::menu_checkbox(ui, &mut d.section_fill, tr!("view_controls.section_fill"));
+        ui.separator();
+        let padding = ui.spacing().button_padding.x as i8;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(padding, 0))
+            .show(ui, |ui| {
+                let mut table = InspectorTable::new(
+                    ui.available_width(),
+                    [Column::fixed(112.), Column::flex(1.)],
+                );
+                for (axis, label) in [tr!("view_controls.x_vertical"), tr!("view_controls.y_vertical"), tr!("view_controls.z_horizontal")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    table.row(ui, ("section_axis", axis), |column, cell| {
+                        if column == 0 {
+                            let response = cell
+                                .checkbox(&mut d.section_axes[axis], label)
+                                .on_hover_text(
+                                    tr!("view_controls.keeps_geometry_on_the_negative_side_of_this"),
+                                );
+                            let released = response.menu_press_target() == Some(MenuPress::Released);
+                            if released && !response.changed() {
+                                d.section_axes[axis] = !d.section_axes[axis];
+                            }
+                            if released || response.changed() {
+                                d.section_planes =
+                                    d.section_axes.iter().any(|&enabled| enabled);
+                            }
+                        } else {
+                            let offset = if axis == 2 {
+                                &mut d.section_height
+                            } else {
+                                &mut d.section_offsets[axis]
+                            };
+                            cell.add(
+                                egui::DragValue::new(offset)
+                                    .speed(0.05)
+                                    .range(-1e8..=1e8)
+                                    .suffix(" m"),
+                            );
+                        }
+                    });
+                }
+            });
         if self.doc.display != before {
             self.changed(ui.ctx());
         }

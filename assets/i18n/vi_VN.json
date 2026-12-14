@@ -2619,5 +2619,16 @@
   "plan.assemble": "Lắp ráp chi tiết",
   "plan.done": "Đã hoàn thành bước",
   "plan.previous": "Bước trước",
-  "plan.missing_tools": "Số bước thiếu dụng cụ: {count}"
+  "plan.missing_tools": "Số bước thiếu dụng cụ: {count}",
+  "shaping.lower": "Dưới",
+  "shaping.cut_outline": "Để tạo lỗ hoặc phần khoét, hãy mở chi tiết, vẽ một đường bao kín trên mặt rồi dùng Đùn đến độ sâu mong muốn.",
+  "shaping.no_routes": "Chưa có cạnh nào có biên dạng phay.",
+  "shaping.both": "Tất cả",
+  "shaping.section": "Mặt cắt cạnh",
+  "shaping.more_profiles": "Biên dạng khác",
+  "shaping.search_routes": "Tìm theo chi tiết, cạnh hoặc biên dạng…",
+  "shaping.upper": "Trên",
+  "shaping.no_matches": "Không tìm thấy đường phay phù hợp.",
+  "shaping.method": "Phương pháp gia công",
+  "shaping.edge_count": "{count} cạnh"
 }

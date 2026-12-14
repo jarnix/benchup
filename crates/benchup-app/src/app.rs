@@ -131,6 +131,8 @@ mod sketch_tool;
 mod joinery;
 #[path = "joinery_stage.rs"]
 mod joinery_stage;
+#[path = "shaping_stage.rs"]
+mod shaping_stage;
 #[path = "router.rs"]
 mod router;
 #[path = "wood_glue.rs"]
@@ -230,11 +232,11 @@ impl MainSection {
     }
 
     fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::Joinery | Self::CutList | Self::Drawings | Self::Plan)
+        matches!(self, Self::Design | Self::Joinery | Self::Shaping | Self::CutList | Self::Drawings | Self::Plan)
     }
 
     fn has_modeling_tools(self) -> bool {
-        matches!(self, Self::Design | Self::Joinery)
+        matches!(self, Self::Design | Self::Joinery | Self::Shaping)
     }
 
     fn icon(self) -> Option<&'static str> {
@@ -512,6 +514,7 @@ pub struct BenchUpApp {
     selection_toolbar: selection_toolbar::SelectionToolbar,
     outliner_anchor: Option<u64>,
     outliner_filter: String,
+    shaping_filter: String,
     parts_by_material: bool,
     outliner_cache: sidebar::OutlinerCache,
     focus_outliner_search: bool,
@@ -601,6 +604,7 @@ pub struct BenchUpApp {
     plan_options: plan_stage::Preferences,
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
     joinery_sidebar: sidebar::SidebarLayout<joinery_stage::JoinerySection>,
+    shaping_sidebar: sidebar::SidebarLayout<shaping_stage::ShapingSection>,
     component_filter: String,
     new_tag_name: String,
     tag_rename: Option<(u64, String)>,
@@ -752,6 +756,7 @@ impl BenchUpApp {
             selection_toolbar: Default::default(),
             outliner_anchor: None,
             outliner_filter: String::new(),
+            shaping_filter: String::new(),
             parts_by_material: false,
             outliner_cache: Default::default(),
             focus_outliner_search: false,
@@ -835,6 +840,7 @@ impl BenchUpApp {
             plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
+            shaping_sidebar: Default::default(),
             component_filter: String::new(),
             new_tag_name: String::new(),
             tag_rename: None,
@@ -3690,6 +3696,8 @@ impl BenchUpApp {
                 if response.clicked() {
                     if button == MainSection::Joinery && self.main_section != button {
                         self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
+                    } else if button == MainSection::Shaping && self.main_section != button {
+                        self.set_tool(Tool::Select);
                         self.inspector = true;
                     }
                     self.main_section = button;
@@ -8032,10 +8040,12 @@ impl eframe::App for BenchUpApp {
         }
         match self.main_section {
             _ if self.project.start_open => self.project_start(ui),
-            MainSection::Design | MainSection::Joinery => {
+            MainSection::Design | MainSection::Joinery | MainSection::Shaping => {
                 self.prepare_image_adjustment(&ctx);
                 if self.main_section == MainSection::Joinery {
                     self.joinery_stage_sidebars(ui);
+                } else if self.main_section == MainSection::Shaping {
+                    self.shaping_stage_sidebars(ui);
                 } else {
                     self.inspector_panel(ui);
                 }

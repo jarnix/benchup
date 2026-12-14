@@ -2619,5 +2619,16 @@
   "plan.assemble": "Ensamblar las piezas",
   "plan.done": "Paso completado",
   "plan.previous": "Paso anterior",
-  "plan.missing_tools": "Pasos sin herramientas: {count}"
+  "plan.missing_tools": "Pasos sin herramientas: {count}",
+  "shaping.lower": "Inferior",
+  "shaping.cut_outline": "Para hacer un orificio o un recorte, abre la pieza, dibuja un contorno cerrado en la cara y usa Extruir hasta la profundidad deseada.",
+  "shaping.no_routes": "Ninguna arista tiene aún un perfil de fresado.",
+  "shaping.both": "Todos",
+  "shaping.section": "Sección del canto",
+  "shaping.more_profiles": "Más perfiles",
+  "shaping.search_routes": "Buscar por pieza, arista o perfil…",
+  "shaping.upper": "Superior",
+  "shaping.no_matches": "Ningún fresado coincide con la búsqueda.",
+  "shaping.method": "Cómo hacerlo",
+  "shaping.edge_count": "{count} aristas"
 }

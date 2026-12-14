@@ -2624,5 +2624,16 @@
   "plan.assemble": "Assemblare i pezzi",
   "plan.done": "Fase completata",
   "plan.previous": "Fase precedente",
-  "plan.missing_tools": "Fasi senza attrezzi: {count}"
+  "plan.missing_tools": "Fasi senza attrezzi: {count}",
+  "shaping.lower": "Inferiore",
+  "shaping.cut_outline": "Per un foro o un ritaglio, apri il pezzo, disegna un contorno chiuso sulla faccia e usa Estrudi fino alla profondità desiderata.",
+  "shaping.no_routes": "Nessuno spigolo ha ancora un profilo di fresatura.",
+  "shaping.both": "Tutti",
+  "shaping.section": "Sezione del bordo",
+  "shaping.more_profiles": "Altri profili",
+  "shaping.search_routes": "Cerca per pezzo, spigolo o profilo…",
+  "shaping.upper": "Superiore",
+  "shaping.no_matches": "Nessuna fresatura corrisponde alla ricerca.",
+  "shaping.method": "Metodo di lavorazione",
+  "shaping.edge_count": "{count} spigoli"
 }
