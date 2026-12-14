@@ -357,17 +357,17 @@ fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
     let lead = find_text(&output, tr!("cutting_view.lead")).expect("cut table lead");
     for label in [
         tr!("cutting_view.parts"),
-        tr!("cutting_view.stock_to_buy"),
-        tr!("cutting_view.summary"),
-        tr!("cutting_view.layout_options"),
+        &tr!("cutting_view.stock_to_buy").to_uppercase(),
+        &tr!("cutting_view.summary").to_uppercase(),
+        &tr!("cutting_view.layout_options").to_uppercase(),
         tr!("projects.generate_pdf"),
         tr!("projects.workshop_labels"),
     ] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
     }
     // Parts on the left, the table in the centre and the totals on the right.
-    let part = texts(&output, "Leg").into_iter().map(|pos| pos.x).fold(f32::MAX, f32::min);
-    let stock = find_text(&output, tr!("cutting_view.stock_to_buy")).unwrap();
+    let part = texts(&output, "Frame").into_iter().map(|pos| pos.x).fold(f32::MAX, f32::min);
+    let stock = find_text(&output, &tr!("cutting_view.stock_to_buy").to_uppercase()).unwrap();
     assert!(part < lead.x && lead.x < stock.x, "{part} {lead:?} {stock:?}");
     assert!(find_text(&output, &tr!("cutting_view.sheet_count", count = 1)).is_some());
     // Labels in the right panel get most of its width instead of wrapping letter by letter.
@@ -390,7 +390,7 @@ fn clicking_parts_in_the_stage_selects_them_and_keeps_the_scope() {
     let shelf = find_text(&output, "Shelf").expect("shelf in the parts list");
     stage.click(shelf, egui::Modifiers::NONE);
     assert_eq!(stage.app.selected, BTreeSet::from([bench.shelf]));
-    // The list still covers what was selected when the stage opened.
+    // The report still covers what was selected when the stage opened.
     assert_eq!(stage.app.cut_scope(), &BTreeSet::from([bench.top, bench.shelf]));
     let output = stage.frame(vec![]);
     assert!(find_text(&output, "Top").is_some());
@@ -413,7 +413,7 @@ fn collapsed_stage_sections_are_remembered_without_a_model_edit() {
     let output = stage.frame(vec![]);
     let pieces = tr!("cutting_view.pieces");
     assert!(find_text(&output, pieces).is_some());
-    stage.click(find_text(&output, tr!("cutting_view.summary")).unwrap(), egui::Modifiers::NONE);
+    stage.click(find_text(&output, &tr!("cutting_view.summary").to_uppercase()).unwrap(), egui::Modifiers::NONE);
     let output = stage.frame(vec![]);
     assert!(find_text(&output, pieces).is_none(), "Summary collapses");
 
@@ -427,7 +427,7 @@ fn collapsed_stage_sections_are_remembered_without_a_model_edit() {
     restored.restore_inspector_preferences(&ctx, Some(&storage));
     let mut stage = Stage::with_context(ctx, restored);
     let output = stage.frame(vec![]);
-    assert!(find_text(&output, tr!("cutting_view.summary")).is_some());
+    assert!(find_text(&output, &tr!("cutting_view.summary").to_uppercase()).is_some());
     assert!(find_text(&output, pieces).is_none(), "Summary stays collapsed");
 }
 
@@ -461,17 +461,17 @@ fn a_selection_out_of_view_scrolls_into_the_parts_list_and_the_table() {
     let shown = texts(&output, "Board 9");
     assert!(
         shown.iter().any(|pos| pos.x < left_width && visible(pos)),
-        "the parts list shows the selected board: {shown:?}"
+        "the parts tree shows the selected board: {shown:?}"
     );
     assert!(
         shown.iter().any(|pos| pos.x > left_width && visible(pos)),
         "the cut table shows the selected board: {shown:?}"
     );
-    // Without a selection, both lists start at the top.
+    // Without a selection, the cut table starts at the top.
     let (app, _) = many_boards(60);
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
-    assert!(texts(&output, "Board 9").iter().all(|pos| !visible(pos)));
+    assert!(texts(&output, "Board 9").iter().all(|pos| pos.x < left_width || !visible(pos)));
 }
 
 /// The right edges of the texts reading `label` between `min_x` and `max_x`.
@@ -510,7 +510,7 @@ fn the_cut_table_has_one_right_aligned_column_per_dimension() {
     ];
     let mut previous = min_x;
     for (header, value) in columns {
-        let header_edge = *right_edges(&output, header, min_x, max_x)
+        let header_edge = *right_edges(&output, &header.to_uppercase(), min_x, max_x)
             .first()
             .unwrap_or_else(|| panic!("missing the {header} column"));
         let values = right_edges(&output, &value, min_x, max_x);
@@ -527,7 +527,8 @@ fn the_cut_table_has_one_right_aligned_column_per_dimension() {
 fn header(stage: &Stage, output: &egui::FullOutput, section: CutListSection, left: bool) -> Pos2 {
     let [left_width, right_width] =
         side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
-    texts(output, section.title())
+    let title = if section.compact() { section.title().to_uppercase() } else { section.title().to_owned() };
+    texts(output, &title)
         .into_iter()
         .find(|pos| if left { pos.x < left_width } else { pos.x > 1440. - right_width })
         .unwrap_or_else(|| panic!("{section:?} is not in the {} sidebar", if left { "left" } else { "right" }))
@@ -611,52 +612,43 @@ fn areas_use_square_metres_and_the_summary_names_the_total_of_several_materials(
     assert!(find_text(&output, &tr!("cutting_view.area_m2", area = 0.608)).is_some());
 }
 
-/// Every text galley reading `label`, with where it was painted.
-fn galleys(output: &egui::FullOutput, label: &str) -> Vec<(Pos2, std::sync::Arc<egui::Galley>)> {
-    fn visit(shape: &egui::Shape, label: &str, found: &mut Vec<(Pos2, std::sync::Arc<egui::Galley>)>) {
-        match shape {
-            egui::Shape::Text(text) if text.galley.job.text == label => found.push((text.pos, text.galley.clone())),
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, label, found)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    for shape in &output.shapes {
-        visit(&shape.shape, label, &mut found);
-    }
-    found
+#[test]
+fn cut_list_and_design_share_parts_grouping_filter_and_selection() {
+    let (mut app, bench) = app_with_bench();
+    app.outliner_filter = "hel".into();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    stage.click(find_text(&output, tr!("sidebar.materials")).unwrap(), egui::Modifiers::NONE);
+    assert!(stage.app.parts_by_material);
+    let output = stage.frame(vec![]);
+    let shelf = find_text(&output, "Shelf").unwrap();
+    assert!(shelf.x < stage.app.left_inspector_width);
+    stage.click(shelf, egui::Modifiers::NONE);
+    stage.app.main_section = MainSection::Design;
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "Shelf").is_some());
+    assert_eq!(stage.app.selected, BTreeSet::from([bench.shelf]));
+    assert_eq!(stage.app.outliner_filter, "hel");
+    assert!(!stage.app.project.modified);
+    let storage = stage.saved_preferences();
+    let (mut restored, _) = app_with_bench();
+    restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+    assert!(restored.parts_by_material);
+    assert_eq!(restored.outliner_filter, "hel");
 }
 
 #[test]
-fn part_names_get_the_free_width_and_sizes_line_up_in_millimetres() {
-    let mut app = BenchUpApp::with_document(Document::default(), None, true);
-    add_board(&mut app.doc.model, DVec3::new(0.5913, 0.363, 0.015), DVec3::ZERO, "Costado izquierdo");
-    add_board(&mut app.doc.model, DVec3::new(0.7, 0.4, 0.015), DVec3::new(0., 1., 0.), "Puerta izquierda");
+fn duplicating_from_cut_list_parts_starts_the_move_in_design() {
+    let (mut app, bench) = app_with_bench();
+    app.selected.insert(bench.shelf);
     let mut stage = Stage::new(app);
-    let output = stage.frame(vec![]);
-    let [left_width, _] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
-    let in_parts = |label: &str| {
-        galleys(&output, label)
-            .into_iter()
-            .find(|(pos, _)| pos.x < left_width)
-            .unwrap_or_else(|| panic!("{label} is not in the parts list"))
-    };
-    let sizes = [
-        tr!("cutting_view.dimensions_mm", "591.3", 363, 15),
-        tr!("cutting_view.dimensions_mm", 700, 400, 15),
-    ];
-    let mut names = Vec::new();
-    for (name, size) in ["Costado izquierdo", "Puerta izquierda"].into_iter().zip(&sizes) {
-        let (name_pos, name_galley) = in_parts(name);
-        let (size_pos, size_galley) = in_parts(size);
-        assert!(!name_galley.elided, "{name} is cut short at the default width");
-        assert!(!size_galley.elided, "{size} is cut short");
-        assert!(name_pos.x + name_galley.rect.max.x < size_pos.x, "{name} overlaps its size");
-        names.push((name_pos.x, size_pos.x + size_galley.rect.max.x));
-    }
-    // Names start at one x and the sizes end at one x, whatever their length.
-    assert!((names[0].0 - names[1].0).abs() < 0.5, "{names:?}");
-    assert!((names[0].1 - names[1].1).abs() < 0.5, "{names:?}");
+    let before = stage.app.doc.model.objects.len();
+    stage.app.context_action(&stage.ctx, ContextAction::Duplicate);
+    stage.frame(vec![]);
+    assert_eq!(stage.app.main_section, MainSection::Design);
+    assert_eq!(stage.app.doc.model.objects.len(), before + 1);
+    assert_eq!(stage.app.tool, Tool::Move);
+    assert!(stage.app.modeling.is_some());
 }
 
 #[test]
@@ -672,13 +664,9 @@ fn sizes_read_length_width_thickness_in_millimetres_like_the_cut_table() {
     let column = |header: String| {
         right_edges(&output, &header, min_x, max_x).first().copied().unwrap_or_else(|| panic!("missing {header}"))
     };
-    let columns = [tr!("app.length"), tr!("app.width"), tr!("stock_settings.thickness")].map(|h| column(h.to_owned()));
+    let columns = [tr!("app.length"), tr!("app.width"), tr!("stock_settings.thickness")].map(|h| column(h.to_uppercase()));
     assert!(columns[0] < columns[1] && columns[1] < columns[2], "{columns:?}");
 
-    // The parts list writes each piece in that order, and the stock follows it,
-    // in millimetres, both under the material heading and in Stock to buy.
-    let piece = tr!("cutting_view.dimensions_mm", "591.3", 363, 15);
-    assert!(texts(&output, &piece).iter().any(|pos| pos.x < left), "{piece} in the parts list");
     let stock = tr!("cutting_view.dimensions_mm", 2440, 1220, 20);
     let heading = tr!("cutting_view.material_heading", "Oak", stock.as_str());
     assert!(texts(&output, &heading).iter().any(|pos| pos.x > min_x && pos.x < max_x), "{heading} in the centre");
