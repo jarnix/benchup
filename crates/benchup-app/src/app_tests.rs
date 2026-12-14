@@ -5716,6 +5716,10 @@ fn properties_display_part_dimensions_at_the_configured_precision() {
     assert!(identical_parts.y < text_position(&output, "SELECTION").y);
     h.click(hide);
     assert!(h.app.doc.model.hidden.contains(&copy));
+    assert!(h.app.selected.is_empty());
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, "Nothing selected");
+    assert!(find_text_position(&output, "Unhide").is_none());
 }
 
 #[test]
@@ -7087,7 +7091,7 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!((popup_height(&output, "Add tag") - single_tag).abs() <= 2.);
 
-    let delete = accessible_control_position(&mut h, tr!("tag_menu.delete", "Sample"));
+    let delete = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Sample"));
     h.click(delete);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(h.app.doc.model.tags.is_empty());

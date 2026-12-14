@@ -1808,7 +1808,7 @@ mod tests {
             let mut app = BenchUpApp::with_document(doc, None, true);
             app.inspector_layout = InspectorLayout::right_only(&app.inspector_order);
             app.inspector_layout.dock = Some(DockLayout::stack(&[InspectorSection::Outliner]));
-            let pane_key = InspectorSide::Right.scroll_key();
+            let pane_key = InspectorSection::scroll_key(InspectorSide::Right);
             remember_scroll(&ctx, pane_key, egui::vec2(0., 100.));
             remember_scroll(&ctx, "outliner_tree", egui::vec2(0., 100.));
 

@@ -148,6 +148,7 @@ impl BenchUpApp {
                 if matches!(action, Hide) {
                     self.doc.model.hidden.extend(&self.selected);
                     self.selected.clear();
+                    self.hover = None;
                 } else {
                     self.doc.model.locked.extend(&self.selected);
                 }

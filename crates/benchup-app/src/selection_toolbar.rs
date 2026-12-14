@@ -383,16 +383,7 @@ impl BenchUpApp {
 
     pub(super) fn apply_selection_toolbar_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Command(command) => {
-                let hidden_selection =
-                    matches!(command, ContextAction::Hide).then(|| self.selected.clone());
-                self.context_action(ctx, command);
-                // Keep the selection addressable so the same control can show it again.
-                if let Some(selection) = hidden_selection {
-                    self.selected = selection;
-                    self.hover = None;
-                }
-            }
+            Action::Command(command) => self.context_action(ctx, command),
             Action::AssignMaterial(material) => {
                 let model = &self.doc.model;
                 if self.selected_part_edit_allowed(ctx)
@@ -926,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_toolbar_keeps_hidden_selection_available_for_show() {
+    fn selection_toolbar_hide_clears_selection() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let edge = app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
@@ -934,13 +925,10 @@ mod tests {
 
         app.apply_selection_toolbar_action(&ctx, Action::Command(ContextAction::Hide));
         assert!(app.doc.model.is_hidden(edge));
-        assert_eq!(app.selected, BTreeSet::from([edge]));
-        assert!(
-            Summary::new(&app.doc.model, &app.selected, 0)
-                .unwrap()
-                .hidden
-        );
+        assert!(app.selected.is_empty());
 
+        // Hidden entities can be selected again in the Parts tree.
+        app.selected.insert(edge);
         app.apply_selection_toolbar_action(&ctx, Action::Command(ContextAction::Unhide));
         assert!(!app.doc.model.is_hidden(edge));
         assert_eq!(app.selected, BTreeSet::from([edge]));
