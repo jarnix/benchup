@@ -1,4 +1,6 @@
 {
+  "drawings.previous": "Folha anterior",
+  "drawings.next": "Próxima folha",
   "drawings.from_cut_list": "Adicionar folhas da lista de corte",
   "drawings.assembly": "Montagem",
   "drawings.set": "Conjunto de desenhos",

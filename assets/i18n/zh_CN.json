@@ -1,4 +1,6 @@
 {
+  "drawings.previous": "上一张图纸",
+  "drawings.next": "下一张图纸",
   "drawings.from_cut_list": "从下料清单添加图纸",
   "drawings.assembly": "装配图",
   "drawings.set": "图纸集",

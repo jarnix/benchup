@@ -185,6 +185,7 @@ struct Sections<'a> {
 }
 impl SectionContents<Section> for Sections<'_> {
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
+        workshop_controls::controls(ui);
         let model = &self.doc.model;
         let set = &mut self.doc.drawings;
         match section {
@@ -193,11 +194,24 @@ impl SectionContents<Section> for Sections<'_> {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut sheet.included, "")
                             .on_hover_text(tr!("drawings.include"));
-                        ui.selectable_value(
-                            &mut self.prefs.current,
-                            i,
-                            format!("{:02}   {}", i + 1, title(sheet, model)),
-                        );
+                        let layout = VIEWS
+                            .iter()
+                            .zip(sheet.views)
+                            .filter(|(_, active)| *active)
+                            .map(|(view, _)| screenshots::view_labels()[*view])
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        if workshop_controls::list_row(
+                            ui,
+                            &format!("{:02}", i + 1),
+                            title(sheet, model),
+                            &layout,
+                            self.prefs.current == i,
+                        )
+                        .clicked()
+                        {
+                            self.prefs.current = i;
+                        }
                     });
                 }
                 ui.menu_button(tr!("drawings.add"), |ui| {
@@ -296,23 +310,47 @@ impl SectionContents<Section> for Sections<'_> {
             }
             Section::Views => {
                 if let Some(sheet) = set.sheets.get_mut(self.prefs.current) {
-                    for (on, view) in sheet.views.iter_mut().zip(VIEWS) {
-                        ui.checkbox(on, screenshots::view_labels()[view]);
+                    use crate::inspector_table::{Column, InspectorTable};
+                    let mut table =
+                        InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
+                    for row in 0..2 {
+                        table.row(ui, ("projection", row), |col, ui| {
+                            let index = row * 2 + col;
+                            ui.checkbox(
+                                &mut sheet.views[index],
+                                screenshots::view_labels()[VIEWS[index]],
+                            );
+                        });
                     }
                     ui.separator();
-                    egui::ComboBox::from_label(tr!("tools.scale"))
-                        .selected_text(
-                            sheet.scale.map_or_else(
-                                || tr!("drawings.fit").to_owned(),
-                                |n| format!("1:{n}"),
-                            ),
-                        )
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut sheet.scale, None, tr!("drawings.fit"));
-                            for n in [1, 2, 5, 10, 20, 50, 100] {
-                                ui.selectable_value(&mut sheet.scale, Some(n), format!("1:{n}"));
-                            }
-                        });
+                    crate::inspector_table::inspector_field(
+                        ui,
+                        "drawings/scale",
+                        tr!("tools.scale"),
+                        |ui| {
+                            crate::theme::select_box("drawings/scale")
+                                .width(ui.available_width())
+                                .selected_text(sheet.scale.map_or_else(
+                                    || tr!("drawings.fit").to_owned(),
+                                    |n| format!("1:{n}"),
+                                ))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut sheet.scale,
+                                        None,
+                                        tr!("drawings.fit"),
+                                    );
+                                    for n in [1, 2, 5, 10, 20, 50, 100] {
+                                        ui.selectable_value(
+                                            &mut sheet.scale,
+                                            Some(n),
+                                            format!("1:{n}"),
+                                        );
+                                    }
+                                })
+                                .response
+                        },
+                    );
                     if !sheet.exploded {
                         ui.checkbox(&mut sheet.dimensions, tr!("sidebar.dimensions"));
                     }
@@ -320,41 +358,69 @@ impl SectionContents<Section> for Sections<'_> {
                 }
             }
             Section::Set => {
-                egui::ComboBox::from_label(tr!("screenshot_dialog.paper_size"))
-                    .selected_text(self.prefs.paper.label())
-                    .show_ui(ui, |ui| {
-                        for paper in Paper::ALL {
-                            ui.selectable_value(&mut self.prefs.paper, paper, paper.label());
-                        }
-                    });
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(
-                        &mut self.prefs.landscape,
-                        true,
-                        tr!("screenshot_dialog.landscape"),
-                    );
-                    ui.selectable_value(
-                        &mut self.prefs.landscape,
-                        false,
-                        tr!("screenshot_dialog.portrait"),
-                    );
-                });
-                egui::ComboBox::from_label(tr!("drawings.units"))
-                    .selected_text(
-                        self.prefs
-                            .units
-                            .map_or(tr!("drawings.project_units"), |u| u.label()),
-                    )
-                    .show_ui(ui, |ui| {
+                crate::inspector_table::inspector_field(
+                    ui,
+                    "drawings/paper",
+                    tr!("screenshot_dialog.paper_size"),
+                    |ui| {
+                        crate::theme::select_box("drawings/paper")
+                            .width(ui.available_width())
+                            .selected_text(self.prefs.paper.label())
+                            .show_ui(ui, |ui| {
+                                for paper in Paper::ALL {
+                                    ui.selectable_value(
+                                        &mut self.prefs.paper,
+                                        paper,
+                                        paper.label(),
+                                    );
+                                }
+                            })
+                            .response
+                    },
+                );
+                workshop_controls::group(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(
-                            &mut self.prefs.units,
-                            None,
-                            tr!("drawings.project_units"),
+                            &mut self.prefs.landscape,
+                            true,
+                            tr!("screenshot_dialog.landscape"),
                         );
-                        for unit in benchup_core::LengthUnit::ALL {
-                            ui.selectable_value(&mut self.prefs.units, Some(*unit), unit.label());
-                        }
+                        ui.selectable_value(
+                            &mut self.prefs.landscape,
+                            false,
+                            tr!("screenshot_dialog.portrait"),
+                        );
                     });
+                });
+                crate::inspector_table::inspector_field(
+                    ui,
+                    "drawings/units",
+                    tr!("drawings.units"),
+                    |ui| {
+                        crate::theme::select_box("drawings/units")
+                            .width(ui.available_width())
+                            .selected_text(
+                                self.prefs
+                                    .units
+                                    .map_or(tr!("drawings.project_units"), |u| u.label()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.prefs.units,
+                                    None,
+                                    tr!("drawings.project_units"),
+                                );
+                                for unit in benchup_core::LengthUnit::ALL {
+                                    ui.selectable_value(
+                                        &mut self.prefs.units,
+                                        Some(*unit),
+                                        unit.label(),
+                                    );
+                                }
+                            })
+                            .response
+                    },
+                );
                 if matches!(
                     self.prefs.units,
                     Some(benchup_core::LengthUnit::Inches | benchup_core::LengthUnit::Feet)
@@ -370,8 +436,13 @@ impl SectionContents<Section> for Sections<'_> {
                     (tr!("drawings.client"), &mut set.client),
                     (tr!("drawings.revision"), &mut set.revision),
                 ] {
-                    ui.label(label);
-                    ui.add(egui::TextEdit::singleline(field).desired_width(f32::INFINITY));
+                    ui.label(RichText::new(label).size(12.).weak());
+                    ui.add(
+                        egui::TextEdit::singleline(field)
+                            .margin(egui::Margin::symmetric(9, 6))
+                            .desired_width(f32::INFINITY),
+                    )
+                    .accessible_name(label);
                 }
                 let mut included = set.sheets.iter().filter(|s| s.included).peekable();
                 let valid = included.peek().is_some()
@@ -634,29 +705,63 @@ impl BenchUpApp {
         }
         let colors = Palette::for_ui(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(12))
+            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(0))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.heading(title(sheet, &self.doc.model));
-                    let zoom = &mut self.drawings.preferences.zoom;
-                    egui::ComboBox::from_label(tr!("drawings.zoom"))
-                        .selected_text(format!("{} %", *zoom))
-                        .show_ui(ui, |ui| {
-                            for value in [100, 150, 200, 300] {
-                                let label = if value == 100 {
-                                    tr!("drawings.fit").to_string()
-                                } else {
-                                    format!("{value} %")
-                                };
-                                ui.selectable_value(zoom, value, label);
+                workshop_controls::controls(ui);
+                let index = self.drawings.preferences.current;
+                let count = self.doc.drawings.sheets.len();
+                egui::Frame::new()
+                    .fill(Palette::sidebar_fill(ui))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(index > 0, egui::Button::new("‹"))
+                                .accessible_name(tr!("drawings.previous"))
+                                .on_hover_text(tr!("drawings.previous"))
+                                .clicked()
+                            {
+                                self.drawings.preferences.current = index - 1;
                             }
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}/{}   {}",
+                                    index + 1,
+                                    count,
+                                    title(sheet, &self.doc.model)
+                                ))
+                                .size(14.)
+                                .strong(),
+                            );
+                            if ui
+                                .add_enabled(index + 1 < count, egui::Button::new("›"))
+                                .accessible_name(tr!("drawings.next"))
+                                .on_hover_text(tr!("drawings.next"))
+                                .clicked()
+                            {
+                                self.drawings.preferences.current = index + 1;
+                            }
+                            ui.separator();
+                            let zoom = &mut self.drawings.preferences.zoom;
+                            egui::ComboBox::from_label(tr!("drawings.zoom"))
+                                .selected_text(format!("{} %", *zoom))
+                                .show_ui(ui, |ui| {
+                                    for value in [100, 150, 200, 300] {
+                                        let label = if value == 100 {
+                                            tr!("drawings.fit").to_string()
+                                        } else {
+                                            format!("{value} %")
+                                        };
+                                        ui.selectable_value(zoom, value, label);
+                                    }
+                                });
                         });
-                });
+                    });
                 if let Some(error) = &self.drawings.error {
                     ui.label(error);
                 }
                 let sheets = &self.doc.drawings.sheets;
-                let index = self.drawings.preferences.current;
                 let footer = if sheet.included {
                     caption(
                         sheet,

@@ -1,4 +1,6 @@
 {
+  "drawings.previous": "Previous sheet",
+  "drawings.next": "Next sheet",
   "drawings.from_cut_list": "Add sheets from cut list",
   "drawings.assembly": "Assembly",
   "drawings.set": "Drawing set",

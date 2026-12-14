@@ -1,4 +1,6 @@
 {
+  "drawings.previous": "Feuille précédente",
+  "drawings.next": "Feuille suivante",
   "drawings.from_cut_list": "Ajouter les feuilles de la liste de débit",
   "drawings.assembly": "Assemblage",
   "drawings.set": "Dossier de plans",

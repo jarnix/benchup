@@ -1,4 +1,6 @@
 {
+  "drawings.previous": "Hoja anterior",
+  "drawings.next": "Hoja siguiente",
   "drawings.from_cut_list": "Agregar hojas de la lista de corte",
   "drawings.assembly": "Ensamble",
   "drawings.set": "Juego de planos",
