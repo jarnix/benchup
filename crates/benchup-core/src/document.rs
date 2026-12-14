@@ -64,8 +64,22 @@ pub struct Face {
     pub holes: Vec<Vec<u64>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStep {
+    #[default]
+    Stock,
+    Cut,
+    Rout,
+    Join,
+    Assemble,
+    Finish,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
+    pub plan_progress: BTreeMap<PlanStep, bool>,
     #[serde(default, deserialize_with = "deserialize_map_or_empty_sequence")]
     pub guides: BTreeMap<u64, crate::ConstructionGuide>,
     #[serde(default)]

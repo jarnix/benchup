@@ -948,7 +948,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list" | "Plan"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -963,6 +963,13 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             );
             let previous = h.app.main_section;
             h.click(center);
+            if label == "Plan" {
+                assert_eq!(h.app.main_section, MainSection::Plan);
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("plan.steps"));
+                continue;
+            }
             if label == "Joinery" {
                 assert_eq!(h.app.main_section, MainSection::Joinery);
                 assert!(h.app.viewport.is_positive());
@@ -2700,13 +2707,13 @@ fn window_focus_loss_cancels_gesture_without_erasing_geometry() {
 #[test]
 #[ignore = "Requires a GPU adapter; writes target/qa/*.png for visual inspection"]
 fn gpu_renders_empty_and_modeled_workspace() {
-    render_snapshots(gpu_test_state(), false);
+    render_snapshots(gpu_test_state(), false, None);
 }
 
 #[test]
 #[ignore = "Requires a GPU adapter; renders and compares every display setting independently"]
 fn gpu_renders_individual_display_options() {
-    render_snapshots(gpu_test_state(), true);
+    render_snapshots(gpu_test_state(), true, None);
 }
 
 fn gpu_test_state() -> eframe::egui_wgpu::RenderState {
@@ -3020,7 +3027,13 @@ fn eraser_does_not_delete_an_edge_hidden_behind_a_filled_face() {
     assert_eq!(h.app.doc.model, before);
 }
 
-fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
+#[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/workshop-plan.png"]
+fn plan_stage_gpu_preview() {
+    render_snapshots(gpu_test_state(), false, Some("workshop-plan"));
+}
+
+fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Option<&str>) {
     use eframe::wgpu;
     let ctx = egui::Context::default();
     apply(&ctx);
@@ -3031,7 +3044,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
     let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/qa");
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut time = 0.;
-    let snapshots: Vec<String> = if audit {
+    let snapshots: Vec<String> = if let Some(only) = only { vec![only.to_owned()] } else if audit {
         feature_audit::render_cases()
             .into_iter()
             .map(|c| c.name)
@@ -3484,6 +3497,12 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
             app.doc.display.x_ray = snapshot == "display-xray";
             app.doc.display.back_edges = snapshot == "display-xray";
         }
+        if snapshot == "workshop-plan" {
+            let doc = serde_json::from_str(include_str!("../../../assets/examples/Example.bup")).unwrap();
+            app = BenchUpApp::with_document(doc, None, true);
+            app.main_section = MainSection::Plan;
+            app.plan_options = serde_json::from_value(serde_json::json!({"step":"cut"})).unwrap();
+        }
         if snapshot == "compact" {
             app.set_tool(Tool::Select);
             app.inspector = false;
@@ -3598,7 +3617,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
                 vec![]
             };
             let cpu_start = std::time::Instant::now();
-            let mut output = ctx.run_test_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         Pos2::ZERO,
@@ -9326,4 +9345,37 @@ fn project_start_cards_and_units_work_at_two_window_widths() {
         assert_eq!(h.app.doc.name,"Hall bench");
         assert_eq!(h.app.doc.model.objects.len(),12);
     }
+}
+
+#[test]
+fn plan_stage_cut_method_progress_and_undo_follow_the_open_document() {
+    use benchup_core::document::PlanStep;
+    let mut h = Harness::new();
+    h.size = egui::vec2(1440., 900.);
+    h.app.main_section = MainSection::Plan;
+    let id = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(0.5, 0.2, 0.02));
+    h.app.doc.model.objects.get_mut(&id).unwrap().stock_material = Some(benchup_core::StockMaterial {
+        name: "Oak".into(), dimensions: [200, 12200, 24400],
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let frame = loop {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if find_text_position(&frame, "2.  Cut and label parts").is_some() { break frame; }
+        assert!(std::time::Instant::now() < deadline, "Cut list never became ready");
+        std::thread::yield_now();
+    };
+    h.click(text_position(&frame, "2.  Cut and label parts"));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, "Track saw"));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&frame, tr!("plan.guided_help"));
+    h.click(text_position(&frame, tr!("plan.done")));
+    assert_eq!(h.app.doc.model.plan_progress.get(&PlanStep::Cut), Some(&true));
+    assert!(h.app.project.modified);
+    let mut saved: Document = serde_json::from_str(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
+    assert!(saved.history.undo(&mut saved.model));
+    assert!(saved.model.plan_progress.is_empty());
+    assert!(saved.history.redo(&mut saved.model));
+    assert_eq!(saved.model.plan_progress, h.app.doc.model.plan_progress);
+    assert!(Document::default().model.plan_progress.is_empty());
 }

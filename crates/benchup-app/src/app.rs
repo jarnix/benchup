@@ -73,6 +73,8 @@ mod arc_tool;
 mod context_menu;
 #[path = "currency.rs"]
 mod currency;
+#[path = "plan_stage.rs"]
+mod plan_stage;
 #[path = "cut_list_stage.rs"]
 mod cut_list_stage;
 #[path = "cutting_view.rs"]
@@ -224,7 +226,7 @@ impl MainSection {
     }
 
     fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::Joinery | Self::CutList)
+        matches!(self, Self::Design | Self::Joinery | Self::CutList | Self::Plan)
     }
 
     fn has_modeling_tools(self) -> bool {
@@ -589,6 +591,8 @@ pub struct BenchUpApp {
     inspector_order: [sidebar::InspectorSection; sidebar::InspectorSection::COUNT],
     inspector_layout: sidebar::InspectorLayout,
     /// The Cut list stage's sidebars, docked like Design's but laid out separately.
+    plan_sidebar: sidebar::SidebarLayout<plan_stage::Section>,
+    plan_options: plan_stage::Preferences,
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
     joinery_sidebar: sidebar::SidebarLayout<joinery_stage::JoinerySection>,
     component_filter: String,
@@ -818,6 +822,8 @@ impl BenchUpApp {
             estimate_cache: Default::default(),
             inspector_order: sidebar::InspectorSection::ALL,
             inspector_layout: sidebar::InspectorLayout::default(),
+            plan_sidebar: Default::default(),
+            plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             component_filter: String::new(),
@@ -2776,6 +2782,18 @@ impl BenchUpApp {
                     _ => self.save_project(ctx, false),
                 }
                 return;
+            }
+        }
+        if !self.project.start_open && self.main_section == MainSection::Plan && !ctx.egui_wants_keyboard_input() {
+            for (modifiers, key, redo) in [
+                (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z, true),
+                (egui::Modifiers::COMMAND, Key::Y, true),
+                (egui::Modifiers::COMMAND, Key::Z, false),
+            ] {
+                if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
+                    self.undo(ctx, redo);
+                    return;
+                }
             }
         }
         if self.project.start_open || !self.main_section.has_modeling_tools() {
@@ -7979,6 +7997,7 @@ impl eframe::App for BenchUpApp {
                 self.connection_sidebar_selection(&ctx);
             }
             MainSection::CutList => self.cut_list_stage(ui),
+            MainSection::Plan => self.plan_stage(ui),
             section => {
                 self.viewport = Rect::NOTHING;
                 let colors = Palette::for_ui(ui);

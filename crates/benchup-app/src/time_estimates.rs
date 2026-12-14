@@ -96,6 +96,10 @@ impl Default for RouterRates {
 }
 
 impl RouterRates {
+    pub(super) fn work_minutes(&self, profiles: usize, meters: f64) -> f64 {
+        self.setup_minutes * profiles as f64 + meters * self.minutes_per_meter
+    }
+
     pub(super) fn sanitize(&mut self) {
         let defaults = Self::default();
         if !self.setup_minutes.is_finite() || self.setup_minutes < 0. {
@@ -115,7 +119,7 @@ struct RouterRow {
 
 impl RouterRow {
     fn work_minutes(&self, rates: &RouterRates) -> f64 {
-        rates.setup_minutes + self.meters * rates.minutes_per_meter
+        rates.work_minutes(1, self.meters)
     }
 }
 
@@ -236,6 +240,18 @@ impl EstimateCache {
             self.area = Some((wood, area));
         }
         self.area.as_ref().unwrap().1.values().sum()
+    }
+
+    pub(super) fn plan_finishing(&mut self, model: &Model, catalog: &stock_settings::Settings, settings: &Settings) -> Vec<String> {
+        if !settings.any_enabled() && !model.objects.values().any(|o| o.surface_treatment.any_enabled()) {
+            return Vec::new();
+        }
+        self.area(model, &BTreeSet::new(), catalog);
+        object_tasks(model, &self.area.as_ref().unwrap().1, settings).into_iter().map(|(task, duration, count)| {
+            format!("{} · {} {} · {} {}", tr!("time_estimates.objects", count = count, title = task.label()),
+                tr!("time_estimates.hands_on_work"), format_minutes(duration.work),
+                tr!("time_estimates.drying_waiting"), format_minutes(duration.wait))
+        }).collect()
     }
 
     fn glue_area(&mut self, model: &Model, selected: &BTreeSet<u64>) -> f64 {
@@ -569,7 +585,7 @@ fn glue_area_value(area: f64) -> String {
     tr!("wood_glue.area_m2", value = value)
 }
 
-fn format_minutes(minutes: f64) -> String {
+pub(super) fn format_minutes(minutes: f64) -> String {
     // Keep fractional-minute work visible without inflating the total of zero steps.
     if !minutes.is_finite() || minutes >= u64::MAX as f64 {
         return tr!("time_estimates.exceeds_estimate_range").into();

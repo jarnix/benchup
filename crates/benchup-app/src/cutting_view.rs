@@ -64,6 +64,10 @@ impl Cache {
         self.current.as_ref().map(|(_, result)| result)
     }
 
+    pub(super) fn current_for(&self, revision: u64, scope: &BTreeSet<u64>, settings: LayoutSettings) -> Option<&CutResult> {
+        self.current.as_ref().filter(|(key, _)| key.0 == revision && key.1 == *scope && key.2 == settings).map(|(_, view)| view)
+    }
+
     fn start(&mut self, ctx: &egui::Context, model: &Arc<Model>, key: Key) {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -447,7 +451,7 @@ fn size_text(row: &CutRow) -> String {
 /// Thickness, width and length in tenths of a millimetre, written as length ×
 /// width × thickness in millimetres, such as "591.3 × 363 × 15 mm". Pieces and
 /// stock share this order and unit so they read like the cut table's columns.
-fn dimensions_mm(dimensions: [u64; 3]) -> String {
+pub(super) fn dimensions_mm(dimensions: [u64; 3]) -> String {
     let [t, w, l] = dimensions.map(|tenths| {
         if tenths.is_multiple_of(10) {
             (tenths / 10).to_string()

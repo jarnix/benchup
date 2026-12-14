@@ -773,17 +773,7 @@ pub fn export_screenshots(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_pdf_contents(name: &str, report: Option<CutReport>, contents: &[u8]) -> Result<Outcome, String> {
-    let (title, file_name) = match report {
-        Some(report) => {
-            let (title, suffix) = match report {
-                CutReport::CuttingPlan => (tr!("project_files.export_woodworking_cutting_plan"), tr!("project_files.cutting_plan")),
-                CutReport::WorkshopLabels => (tr!("project_files.export_workshop_labels"), tr!("project_files.workshop_labels")),
-            };
-            (title, tr!("project_files.report_name", name = name, suffix = suffix))
-        }
-        None => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
-    };
+pub(crate) fn save_pdf_contents(title: &str, file_name: &str, contents: &[u8]) -> Result<Outcome, String> {
     let Some(path) = rfd::FileDialog::new().set_title(title)
         .add_filter(tr!("project_files.pdf_document"), &["pdf"])
         .set_file_name(exchange_name(&file_name, "pdf")).save_file()
