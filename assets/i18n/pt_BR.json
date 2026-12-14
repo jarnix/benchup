@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Carta",
+  "drawings.tabloid": "Tabloide",
+  "drawings.this_sheet": "Esta folha",
+  "drawings.title_block": "Carimbo",
+  "drawings.parts_schedule": "Lista de materiais",
   "drawings.previous": "Folha anterior",
   "drawings.next": "Próxima folha",
   "drawings.from_cut_list": "Adicionar folhas da lista de corte",

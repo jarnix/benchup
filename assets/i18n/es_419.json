@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Carta",
+  "drawings.tabloid": "Tabloide",
+  "drawings.this_sheet": "Esta hoja",
+  "drawings.title_block": "Cuadro de datos",
+  "drawings.parts_schedule": "Lista de materiales",
   "drawings.previous": "Hoja anterior",
   "drawings.next": "Hoja siguiente",
   "drawings.from_cut_list": "Agregar hojas de la lista de corte",

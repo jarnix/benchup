@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Lettre",
+  "drawings.tabloid": "Tabloïd",
+  "drawings.this_sheet": "Cette feuille",
+  "drawings.title_block": "Cartouche",
+  "drawings.parts_schedule": "Nomenclature",
   "drawings.previous": "Feuille précédente",
   "drawings.next": "Feuille suivante",
   "drawings.from_cut_list": "Ajouter les feuilles de la liste de débit",

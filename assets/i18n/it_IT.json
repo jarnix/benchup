@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Lettera",
+  "drawings.tabloid": "Tabloid",
+  "drawings.this_sheet": "Questo foglio",
+  "drawings.title_block": "Cartiglio",
+  "drawings.parts_schedule": "Distinta dei materiali",
   "drawings.previous": "Foglio precedente",
   "drawings.next": "Foglio successivo",
   "drawings.from_cut_list": "Aggiungi tavole dalla distinta di taglio",

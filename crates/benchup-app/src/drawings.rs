@@ -6,8 +6,10 @@ use crate::{
     screenshots::{self, Format, Paper, Settings},
 };
 use benchup_core::{DrawingSet, DrawingSheet};
+use eframe::wgpu;
 use screenshot_dialog::Capture;
 use sidebar::{DockSection, InspectorSide, SectionContents};
+use std::collections::BTreeMap;
 
 const VIEWS: [usize; 4] = [1, 2, 5, 7];
 
@@ -41,10 +43,11 @@ pub(super) enum Section {
     Sheets,
     Views,
     Set,
+    TitleBlock,
 }
 impl DockSection for Section {
     type Visibility = ();
-    const SECTIONS: &'static [Self] = &[Self::Sheets, Self::Views, Self::Set];
+    const SECTIONS: &'static [Self] = &[Self::Sheets, Self::Views, Self::Set, Self::TitleBlock];
     const ID_SALT: &'static str = "drawings";
     fn index(self) -> usize {
         self as usize
@@ -54,12 +57,14 @@ impl DockSection for Section {
             Self::Sheets => "drawings_sheets",
             Self::Views => "drawings_views",
             Self::Set => "drawings_set",
+            Self::TitleBlock => "drawings_title_block",
         }
     }
     fn title(self) -> &'static str {
         match self {
             Self::Sheets => tr!("cutting_view.sheets"),
-            Self::Views => tr!("screenshot_dialog.views"),
+            Self::Views => tr!("drawings.this_sheet"),
+            Self::TitleBlock => tr!("drawings.title_block"),
             Self::Set => tr!("drawings.set"),
         }
     }
@@ -93,8 +98,109 @@ struct PreviewKey {
 }
 
 #[derive(Default)]
+struct SheetThumbnails {
+    stamp: Option<(
+        u64,
+        benchup_core::DisplaySettings,
+        Settings,
+        benchup_core::UnitSettings,
+        Vec<DrawingSheet>,
+        benchup_core::i18n::Language,
+    )>,
+    pages: BTreeMap<usize, Option<egui::TextureHandle>>,
+    pending: Option<(usize, Capture)>,
+}
+
+impl SheetThumbnails {
+    fn update(
+        &mut self,
+        ctx: &egui::Context,
+        scene: &Scene,
+        sheets: &[DrawingSheet],
+        prefs: &Preferences,
+        units: benchup_core::UnitSettings,
+        revision: u64,
+        visible: &[usize],
+        gpu: Option<&(wgpu::Device, wgpu::Queue)>,
+    ) {
+        let base = settings(&DrawingSheet::default(), prefs);
+        let language = benchup_core::i18n::current_language();
+        if !self.stamp.as_ref().is_some_and(|(r, d, s, u, p, l)| {
+            *r == revision
+                && d == &scene.display
+                && s == &base
+                && *u == units
+                && p == sheets
+                && *l == language
+        }) {
+            self.pages.clear();
+            self.pending = None;
+            self.stamp = Some((
+                revision,
+                scene.display.clone(),
+                base,
+                units,
+                sheets.to_vec(),
+                language,
+            ));
+        }
+        let Some((device, queue)) = gpu else { return };
+        self.pages.retain(|i, _| visible.contains(i));
+        if let Some((index, capture)) = &mut self.pending {
+            match capture.poll_sheet(ctx) {
+                Ok(None) => {
+                    ctx.request_repaint_after(Duration::from_millis(16));
+                    return;
+                }
+                result => {
+                    let texture = result.ok().flatten().map(|im| {
+                        ctx.load_texture(
+                            "sheet-thumbnail",
+                            egui::ColorImage::from_rgba_unmultiplied(
+                                [im.width() as usize, im.height() as usize],
+                                im.as_raw(),
+                            ),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    self.pages.insert(*index, texture);
+                    self.pending = None;
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if let Some(&i) = visible.iter().find(|i| !self.pages.contains_key(i)) {
+            let Some(sheet) = sheets.get(i) else { return };
+            if !sheet.views.contains(&true) {
+                self.pages.insert(i, None);
+                ctx.request_repaint();
+                return;
+            }
+            let job = source(scene, sheet, units).and_then(|doc| {
+                Capture::thumbnail(
+                    device,
+                    queue,
+                    ctx,
+                    doc,
+                    &settings(sheet, prefs),
+                    sheet.scale,
+                )
+            });
+            match job {
+                Ok(capture) => self.pending = Some((i, capture)),
+                Err(_) => {
+                    self.pages.insert(i, None);
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct State {
     pub preferences: Preferences,
+    thumbnails: SheetThumbnails,
     geometry: Option<(u64, std::sync::Arc<Model>)>,
     key: Option<PreviewKey>,
     preview: Option<egui::TextureHandle>,
@@ -109,6 +215,7 @@ impl State {
             .map(|job| (job.pages.len() + 1, job.sheets.len()))
     }
     pub(super) fn reset_document(&mut self) {
+        self.thumbnails = Default::default();
         self.geometry = None;
         self.clear_preview();
     }
@@ -120,7 +227,10 @@ impl State {
     }
 }
 
-fn title<'a>(sheet: &DrawingSheet, model: &'a Model) -> &'a str {
+fn title<'a>(sheet: &'a DrawingSheet, model: &'a Model) -> &'a str {
+    if !sheet.title.trim().is_empty() {
+        return sheet.title.trim();
+    }
     if sheet.exploded {
         return tr!("drawings.exploded");
     }
@@ -177,6 +287,8 @@ fn caption(
 }
 
 struct Sections<'a> {
+    visible: Vec<usize>,
+    thumbnails: &'a SheetThumbnails,
     doc: &'a mut Document,
     prefs: &'a mut Preferences,
     export: bool,
@@ -184,6 +296,10 @@ struct Sections<'a> {
     error: Option<String>,
 }
 impl SectionContents<Section> for Sections<'_> {
+    fn section_count(&self, section: Section) -> Option<usize> {
+        (section == Section::Sheets || section == Section::Set)
+            .then_some(self.doc.drawings.sheets.len())
+    }
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
         workshop_controls::controls(ui);
         let model = &self.doc.model;
@@ -191,28 +307,104 @@ impl SectionContents<Section> for Sections<'_> {
         match section {
             Section::Sheets => {
                 for (i, sheet) in set.sheets.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut sheet.included, "")
-                            .on_hover_text(tr!("drawings.include"));
-                        let layout = VIEWS
-                            .iter()
-                            .zip(sheet.views)
-                            .filter(|(_, active)| *active)
-                            .map(|(view, _)| screenshots::view_labels()[*view])
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                        if workshop_controls::list_row(
-                            ui,
-                            &format!("{:02}", i + 1),
-                            title(sheet, model),
-                            &layout,
-                            self.prefs.current == i,
-                        )
-                        .clicked()
-                        {
-                            self.prefs.current = i;
-                        }
-                    });
+                    let selected = i == self.prefs.current;
+                    let colors = Palette::for_ui(ui);
+                    egui::Frame::new()
+                        .fill(if selected {
+                            colors.selected
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .corner_radius(10)
+                        .inner_margin(6)
+                        .show(ui, |ui| {
+                            let width = ui.available_width();
+                            let paper = settings(sheet, self.prefs).paper_mm();
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(width, width * (paper[1] / paper[0]) as f32),
+                                Sense::click(),
+                            );
+                            if ui.is_rect_visible(r) {
+                                self.visible.push(i);
+                                ui.painter().rect_filled(r, 3, Color32::WHITE);
+                                if let Some(Some(tex)) = self.thumbnails.pages.get(&i) {
+                                    ui.painter().image(
+                                        tex.id(),
+                                        r.shrink(4.),
+                                        Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                ui.painter().rect_stroke(
+                                    r,
+                                    3,
+                                    Stroke::new(
+                                        1.,
+                                        if selected {
+                                            colors.accent
+                                        } else {
+                                            colors.border
+                                        },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if resp.accessible_name(title(sheet, model)).clicked() {
+                                self.prefs.current = i;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new((i + 1).to_string()).weak());
+                                if ui.selectable_label(selected, title(sheet, model)).clicked() {
+                                    self.prefs.current = i;
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let (rect, mut toggle) = ui.allocate_exact_size(
+                                            egui::vec2(28., 16.),
+                                            egui::Sense::click(),
+                                        );
+                                        if toggle.clicked() {
+                                            sheet.included = !sheet.included;
+                                            toggle.mark_changed();
+                                        }
+                                        toggle.widget_info(|| {
+                                            egui::WidgetInfo::selected(
+                                                egui::Role::CheckBox,
+                                                ui.is_enabled(),
+                                                sheet.included,
+                                                tr!("drawings.include"),
+                                            )
+                                        });
+                                        let color = if sheet.included {
+                                            colors.accent
+                                        } else {
+                                            colors.muted
+                                        };
+                                        ui.painter().rect_filled(rect, 8, color);
+                                        let x = if sheet.included {
+                                            rect.right() - 8.
+                                        } else {
+                                            rect.left() + 8.
+                                        };
+                                        ui.painter().circle_filled(
+                                            egui::pos2(x, rect.center().y),
+                                            6.,
+                                            Color32::WHITE,
+                                        );
+                                        if toggle.has_focus() {
+                                            ui.painter().rect_stroke(
+                                                rect.expand(2.),
+                                                9,
+                                                Stroke::new(1., colors.ink),
+                                                egui::StrokeKind::Outside,
+                                            );
+                                        }
+                                        toggle.on_hover_text(tr!("drawings.include"));
+                                    },
+                                );
+                            });
+                        });
                 }
                 ui.menu_button(tr!("drawings.add"), |ui| {
                     if ui
@@ -310,6 +502,22 @@ impl SectionContents<Section> for Sections<'_> {
             }
             Section::Views => {
                 if let Some(sheet) = set.sheets.get_mut(self.prefs.current) {
+                    let hint = if sheet.exploded {
+                        tr!("drawings.exploded")
+                    } else {
+                        sheet
+                            .object
+                            .and_then(|id| model.objects.get(&id))
+                            .map_or(tr!("drawings.assembly"), |o| o.name.as_str())
+                    };
+                    ui.add(
+                        egui::TextEdit::singleline(&mut sheet.title)
+                            .hint_text(hint)
+                            .desired_width(f32::INFINITY)
+                            .margin(egui::Margin::symmetric(10, 6)),
+                    )
+                    .accessible_name(tr!("drawings.this_sheet"));
+                    ui.label(RichText::new(tr!("screenshot_dialog.views")).weak());
                     use crate::inspector_table::{Column, InspectorTable};
                     let mut table =
                         InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
@@ -323,34 +531,35 @@ impl SectionContents<Section> for Sections<'_> {
                         });
                     }
                     ui.separator();
-                    crate::inspector_table::inspector_field(
-                        ui,
-                        "drawings/scale",
-                        tr!("tools.scale"),
-                        |ui| {
-                            crate::theme::select_box("drawings/scale")
-                                .width(ui.available_width())
-                                .selected_text(sheet.scale.map_or_else(
-                                    || tr!("drawings.fit").to_owned(),
-                                    |n| format!("1:{n}"),
-                                ))
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut sheet.scale,
-                                        None,
-                                        tr!("drawings.fit"),
-                                    );
-                                    for n in [1, 2, 5, 10, 20, 50, 100] {
-                                        ui.selectable_value(
+                    ui.label(RichText::new(tr!("tools.scale")).small().weak());
+                    workshop_controls::group(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(&mut sheet.scale, None, tr!("drawings.fit"));
+                            for n in [2, 5, 10] {
+                                ui.selectable_value(&mut sheet.scale, Some(n), format!("1:{n}"));
+                            }
+                            let label = match sheet.scale {
+                                Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
+                                _ => "…".to_owned(),
+                            };
+                            ui.menu_button(label, |ui| {
+                                for n in [1, 20, 50, 100] {
+                                    if ui
+                                        .selectable_value(
                                             &mut sheet.scale,
                                             Some(n),
                                             format!("1:{n}"),
-                                        );
+                                        )
+                                        .clicked()
+                                    {
+                                        ui.close();
                                     }
-                                })
-                                .response
-                        },
-                    );
+                                }
+                            })
+                            .response
+                            .accessible_name(tr!("tools.scale"));
+                        });
+                    });
                     if !sheet.exploded {
                         ui.checkbox(&mut sheet.dimensions, tr!("sidebar.dimensions"));
                     }
@@ -358,26 +567,39 @@ impl SectionContents<Section> for Sections<'_> {
                 }
             }
             Section::Set => {
-                crate::inspector_table::inspector_field(
-                    ui,
-                    "drawings/paper",
-                    tr!("screenshot_dialog.paper_size"),
-                    |ui| {
-                        crate::theme::select_box("drawings/paper")
-                            .width(ui.available_width())
-                            .selected_text(self.prefs.paper.label())
-                            .show_ui(ui, |ui| {
-                                for paper in Paper::ALL {
-                                    ui.selectable_value(
-                                        &mut self.prefs.paper,
-                                        paper,
-                                        paper.label(),
-                                    );
-                                }
-                            })
-                            .response
-                    },
+                ui.label(
+                    RichText::new(tr!("screenshot_dialog.paper_size"))
+                        .small()
+                        .weak(),
                 );
+                workshop_controls::group(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (p, name) in [
+                            (Paper::A4, "A4"),
+                            (Paper::A3, "A3"),
+                            (Paper::Letter, tr!("drawings.letter")),
+                            (Paper::Tabloid, tr!("drawings.tabloid")),
+                        ] {
+                            ui.selectable_value(&mut self.prefs.paper, p, name);
+                        }
+                        let label = match self.prefs.paper {
+                            Paper::A5 | Paper::Legal => self.prefs.paper.label(),
+                            _ => "…",
+                        };
+                        ui.menu_button(label, |ui| {
+                            for p in [Paper::A5, Paper::Legal] {
+                                if ui
+                                    .selectable_value(&mut self.prefs.paper, p, p.label())
+                                    .clicked()
+                                {
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .accessible_name(tr!("screenshot_dialog.paper_size"));
+                    });
+                });
                 workshop_controls::group(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(
@@ -431,18 +653,26 @@ impl SectionContents<Section> for Sections<'_> {
                         }
                     });
                 }
+            }
+            Section::TitleBlock => {
                 for (label, field) in [
                     (tr!("drawings.designer"), &mut set.designer),
                     (tr!("drawings.client"), &mut set.client),
                     (tr!("drawings.revision"), &mut set.revision),
                 ] {
-                    ui.label(RichText::new(label).size(12.).weak());
-                    ui.add(
-                        egui::TextEdit::singleline(field)
-                            .margin(egui::Margin::symmetric(9, 6))
-                            .desired_width(f32::INFINITY),
-                    )
-                    .accessible_name(label);
+                    crate::inspector_table::inspector_field(
+                        ui,
+                        ("title_block", label),
+                        label,
+                        |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(field)
+                                    .margin(egui::Margin::symmetric(9, 6))
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .accessible_name(label)
+                        },
+                    );
                 }
                 let mut included = set.sheets.iter().filter(|s| s.included).peekable();
                 let valid = included.peek().is_some()
@@ -504,6 +734,7 @@ fn source(
     display.back_edges = sheet.back_edges;
     display.dimensions = sheet.dimensions && !sheet.exploded;
     display.edges = true;
+    display.grain_direction = false;
     display.x_ray = false;
     display.hidden_geometry = false;
     display.hidden_objects = false;
@@ -515,6 +746,100 @@ fn source(
         display,
         ..Default::default()
     })
+}
+
+/// Group leaf parts by their printed description, dimensions and material.
+pub(super) fn sheet_parts(
+    model: &Model,
+    units: benchup_core::UnitSettings,
+) -> Vec<(String, String, String, usize)> {
+    let mut rows = BTreeMap::new();
+    for (&id, object) in &model.objects {
+        if model.is_hidden(id) || !object.entities.iter().any(|e| model.faces.contains_key(e)) {
+            continue;
+        }
+        let dimensions = model
+            .joinery_frame(id)
+            .ok()
+            .and_then(|frame| frame.bounds(model, id))
+            .map(|(lo, hi)| {
+                let mut dims = (hi - lo).to_array();
+                dims.sort_by(|a, b| b.total_cmp(a));
+                dims.map(|v| units.format_length(v)).join(" × ")
+            })
+            .unwrap_or_default();
+        let material = model
+            .object_stock_material(object)
+            .map_or_else(String::new, |m| m.name.clone());
+        *rows
+            .entry((object.name.clone(), dimensions, material))
+            .or_insert(0) += 1;
+    }
+    rows.into_iter()
+        .map(|((part, dim, material), qty)| (part, dim, material, qty))
+        .collect()
+}
+
+pub(super) fn paint_parts(ui: &egui::Ui, rect: Rect, parts: &[(String, String, String, usize)]) {
+    let ink = Color32::from_rgb(41, 46, 48);
+    let left = rect.left() + 16.;
+    let right = rect.right() - 16.;
+    let width = right - left;
+    let mut y = rect.top() + rect.height() * 0.64;
+    let p = ui.painter();
+    p.text(
+        egui::pos2(left, y),
+        Align2::LEFT_TOP,
+        tr!("drawings.parts_schedule").to_uppercase(),
+        FontId::proportional(13.),
+        ink,
+    );
+    y += 23.;
+    let xs = [
+        left,
+        left + width * 0.31,
+        left + width * 0.41,
+        left + width * 0.77,
+        right,
+    ];
+    let row = |y: f32, values: [&str; 4]| {
+        p.hline(left..=right, y, Stroke::new(0.7, Color32::GRAY));
+        for (i, value) in values.iter().enumerate() {
+            let cell =
+                Rect::from_min_max(egui::pos2(xs[i], y), egui::pos2(xs[i + 1] - 3., y + 19.));
+            p.with_clip_rect(cell.intersect(p.clip_rect())).text(
+                cell.left_center(),
+                Align2::LEFT_CENTER,
+                *value,
+                FontId::proportional(11.),
+                ink,
+            );
+        }
+    };
+    row(
+        y,
+        [
+            tr!("cutting_view.parts"),
+            tr!("cutting_plan.qty"),
+            tr!("sidebar.dimensions"),
+            tr!("sidebar.materials"),
+        ],
+    );
+    y += 19.;
+    let limit = (((rect.bottom() - y - 24.) / 19.).floor() as usize).min(parts.len());
+    for (name, dimensions, material, count) in &parts[..limit] {
+        row(y, [name, &count.to_string(), dimensions, material]);
+        y += 19.;
+    }
+    if limit < parts.len() {
+        p.text(
+            egui::pos2(left, y + 3.),
+            Align2::LEFT_TOP,
+            format!("+{}", parts.len() - limit),
+            FontId::proportional(11.),
+            ink,
+        );
+    }
 }
 
 /// Two paper-space dimension strings per orthographic capture. Project only
@@ -599,6 +924,8 @@ impl BenchUpApp {
         let before = self.doc.drawings.clone();
         let mut widths = [self.left_inspector_width, self.inspector_width];
         let mut sections = Sections {
+            visible: Vec::new(),
+            thumbnails: &self.drawings.thumbnails,
             doc: &mut self.doc,
             prefs: &mut self.drawings.preferences,
             export: false,
@@ -607,6 +934,7 @@ impl BenchUpApp {
         };
         self.drawings_sidebar
             .show_stage_sidebars(ui, &mut widths, 340., &mut sections);
+        let visible = sections.visible;
         let export = sections.export;
         if let Some(error) = sections.error {
             self.project.error = Some(error);
@@ -648,6 +976,16 @@ impl BenchUpApp {
             model: self.drawings.geometry.as_ref().unwrap().1.clone(),
             display: self.doc.display.clone(),
         };
+        self.drawings.thumbnails.update(
+            &ctx,
+            &scene,
+            &self.doc.drawings.sheets,
+            &self.drawings.preferences,
+            drawing_units(&self.doc, &self.drawings.preferences),
+            revision,
+            &visible,
+            self.screenshot_gpu.as_ref(),
+        );
         if export {
             self.start_drawing_export(&ctx, scene.clone());
         }
@@ -704,8 +1042,13 @@ impl BenchUpApp {
             }
         }
         let colors = Palette::for_ui(ui);
+        let desk = if ui.visuals().dark_mode {
+            colors.canvas
+        } else {
+            Color32::from_rgb(232, 229, 224)
+        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(0))
+            .frame(egui::Frame::new().fill(desk).inner_margin(0))
             .show(ui, |ui| {
                 workshop_controls::controls(ui);
                 let index = self.drawings.preferences.current;
@@ -742,20 +1085,29 @@ impl BenchUpApp {
                             {
                                 self.drawings.preferences.current = index + 1;
                             }
-                            ui.separator();
-                            let zoom = &mut self.drawings.preferences.zoom;
-                            egui::ComboBox::from_label(tr!("drawings.zoom"))
-                                .selected_text(format!("{} %", *zoom))
-                                .show_ui(ui, |ui| {
-                                    for value in [100, 150, 200, 300] {
-                                        let label = if value == 100 {
-                                            tr!("drawings.fit").to_string()
-                                        } else {
-                                            format!("{value} %")
-                                        };
-                                        ui.selectable_value(zoom, value, label);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let zoom = &mut self.drawings.preferences.zoom;
+                                    if ui
+                                        .add_enabled(*zoom < 300, egui::Button::new("+"))
+                                        .clicked()
+                                    {
+                                        *zoom = zoom.saturating_add(25).min(300);
                                     }
-                                });
+                                    ui.label(format!("{} %", *zoom));
+                                    if ui.add_enabled(*zoom > 50, egui::Button::new("−")).clicked()
+                                    {
+                                        *zoom = zoom.saturating_sub(25).max(50);
+                                    }
+                                    if ui
+                                        .selectable_label(*zoom == 100, tr!("drawings.fit"))
+                                        .clicked()
+                                    {
+                                        *zoom = 100;
+                                    }
+                                },
+                            );
                         });
                     });
                 if let Some(error) = &self.drawings.error {
@@ -774,7 +1126,7 @@ impl BenchUpApp {
                     tr!("drawings.excluded").into()
                 };
                 let size = ui.available_size()
-                    * (f32::from(self.drawings.preferences.zoom.clamp(100, 300)) / 100.);
+                    * (f32::from(self.drawings.preferences.zoom.clamp(50, 300)) / 100.);
                 let scroll = sidebar::restored_scroll_area(
                     ui,
                     "drawings/preview",
@@ -939,6 +1291,7 @@ mod tests {
             .unwrap();
         doc.model.add_edge(DVec3::Y, DVec3::Y * 2.).unwrap();
         let sheet = DrawingSheet {
+            title: "Stile detail".into(),
             object: Some(part),
             views: [false, true, false, false],
             scale: Some(10),
@@ -1062,7 +1415,13 @@ mod tests {
             let page = capture.poll_sheet(&ctx).unwrap().unwrap();
             assert!(page.pixels().filter(|p| p[3] > 0).count() > 1000);
             pages.push(page);
-            captions.push(caption(sheet, &scene.model, &doc.drawings, i + 1, 2));
+            captions.push(caption(
+                sheet,
+                &scene.model,
+                &doc.drawings,
+                i + 1,
+                doc.drawings.sheets.len(),
+            ));
         }
         let settings = settings(&doc.drawings.sheets[0], &prefs);
         let pdf = screenshots::pdf_pages(
@@ -1073,8 +1432,8 @@ mod tests {
             &captions,
         );
         let raw = String::from_utf8_lossy(&pdf);
-        assert_eq!(raw.matches("/Type /Page ").count(), 2);
-        assert_eq!(raw.matches("/Logo Do").count(), 2);
+        assert_eq!(raw.matches("/Type /Page ").count(), pages.len());
+        assert_eq!(raw.matches("/Logo Do").count(), pages.len());
         if let Some(dir) = std::env::var_os("BENCHUP_PDF_QA_DIR") {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(std::path::Path::new(&dir).join("drawings.pdf"), pdf).unwrap();

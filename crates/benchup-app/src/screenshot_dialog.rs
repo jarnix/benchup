@@ -556,6 +556,7 @@ pub(crate) struct Capture {
     device: wgpu::Device,
     settings: Settings,
     page_size: [u32; 2],
+    sheet_offsets: Vec<[u32;2]>,
     views: Vec<Readback>,
     started: f64,
 }
@@ -576,27 +577,31 @@ impl Capture {
         export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None)
+        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, 900.)
     }
 
     pub(super) fn drawing(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
         settings: &Settings, export: bool, denominator: Option<u16>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator)
+        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator, 900.)
+    }
+
+    pub(super) fn thumbnail(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document, settings: &Settings, denominator: Option<u16>) -> Result<Self,String> {
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,320.)
     }
 
     fn build(
         device: &wgpu::Device, queue: &wgpu::Queue, parent: &egui::Context,
         doc: std::borrow::Cow<'_, Document>, settings: &Settings, export: bool,
-        retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>,
+        retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview_extent: f64,
     ) -> Result<Self, String> {
         if export {
             settings.validate()?;
         }
         let mut page_size = settings.pixels();
         if !export {
-            let scale = 900. / page_size[0].max(page_size[1]) as f64;
+            let scale = preview_extent / page_size[0].max(page_size[1]) as f64;
             page_size = page_size.map(|v| (v as f64 * scale).round().max(1.) as u32);
         }
         let [cols, rows] = settings.grid();
@@ -648,6 +653,11 @@ impl Capture {
             let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
             screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
         });
+        // Four-view drawings reserve the right-hand column for the axonometric view
+        // and the visible parts schedule. Render each camera at its final print size.
+        let shop_sheet=drawing && settings.landscape && settings.selected()==[1,2,5,7];
+        let parts=if shop_sheet { drawings::sheet_parts(&doc.model,units) } else {Vec::new()};
+        let mut sheet_offsets=Vec::new();
         let mut app = retained.is_none().then(|| {
             let source = match doc {
                 std::borrow::Cow::Borrowed(doc) => capture_document(doc, dark),
@@ -660,11 +670,35 @@ impl Capture {
         });
         let mut views = Vec::new();
         for view in settings.selected() {
+            let size = if shop_sheet {
+                let [w, h] = page_size;
+                let column = w * 55 / 100;
+                let split = column * 65 / 100;
+                let middle = h / 2;
+                let (offset, size) = match view {
+                    1 => ([0, 0], [split, middle]),
+                    2 => ([0, middle], [split, h - middle]),
+                    5 => ([split, middle], [column - split, h - middle]),
+                    _ => ([column, 0], [w - column, h]),
+                };
+                sheet_offsets.push(offset);
+                size
+            } else {size};
             let logical = egui::vec2(size[0] as f32, size[1] as f32) / scale;
             let rect = Rect::from_min_size(Pos2::ZERO, logical);
             // Leave a title and a margin around every view, including sheets.
             let measured = bounds.filter(|_| view != 7);
-            let scene = if measured.is_some() {
+            let scene = if shop_sheet && view==7 {
+                Rect::from_min_max(rect.min+egui::vec2(16.,36.),egui::pos2(rect.right()-16.,rect.top()+rect.height()*0.60))
+            } else if shop_sheet {
+                let horizontal = (logical.x * 0.12).min(85.);
+                let (top, bottom) = if view == 1 {
+                    (rect.top() + rect.height() * 0.35, rect.bottom() - 36.)
+                } else {
+                    (rect.top() + 34., rect.bottom() - rect.height() * 0.30)
+                };
+                Rect::from_min_max(egui::pos2(rect.left() + 18., top), egui::pos2(rect.right() - horizontal, bottom))
+            } else if measured.is_some() {
                 Rect::from_min_max(rect.min + egui::vec2(20., 40.), rect.max - egui::vec2((logical.x*0.23).min(130.), 52.))
             } else {
                 Rect::from_min_max(rect.min + egui::vec2(16.,36.), rect.max - Vec2::splat(16.))
@@ -693,6 +727,7 @@ impl Capture {
                         app.doc.camera = camera.clone();
                         app.paint_scene_with_background(ui, scene, false, false, None);
                     }
+                    if shop_sheet && view==7 {drawings::paint_parts(ui,rect,&parts);}
                     if let Some(bounds) = measured {
                         drawings::paint_extents(ui,scene,&camera,bounds,units);
                     }
@@ -810,12 +845,18 @@ impl Capture {
             device: device.clone(),
             settings: settings.clone(),
             page_size,
+            sheet_offsets,
             views,
             started: parent.input(|i| i.time),
         })
     }
     pub(super) fn poll_sheet(&mut self, ctx: &egui::Context) -> Result<Option<RgbaImage>, String> {
-        Ok(self.poll(ctx)?.map(|views| screenshots::compose(&self.settings, &views, self.page_size).remove(0)))
+        Ok(self.poll(ctx)?.map(|views| {
+            if self.sheet_offsets.is_empty(){return screenshots::compose(&self.settings,&views,self.page_size).remove(0);}
+            let mut page=RgbaImage::new(self.page_size[0],self.page_size[1]);
+            for (image,[x,y]) in views.iter().zip(&self.sheet_offsets){ image::imageops::replace(&mut page,image,i64::from(*x),i64::from(*y)); }
+            page
+        }))
     }
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) -> Result<Option<Vec<RgbaImage>>, String> {

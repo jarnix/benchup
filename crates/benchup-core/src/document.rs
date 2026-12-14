@@ -632,6 +632,7 @@ pub struct SharedProject {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DrawingSheet {
+    pub title: String,
     pub exploded: bool,
     pub object: Option<u64>,
     pub included: bool,
@@ -645,6 +646,7 @@ pub struct DrawingSheet {
 impl Default for DrawingSheet {
     fn default() -> Self {
         Self {
+            title: String::new(),
             exploded: false,
             object: None,
             included: true,

@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Letter",
+  "drawings.tabloid": "Tabloid",
+  "drawings.this_sheet": "This sheet",
+  "drawings.title_block": "Title block",
+  "drawings.parts_schedule": "Bill of materials",
   "drawings.previous": "Previous sheet",
   "drawings.next": "Next sheet",
   "drawings.from_cut_list": "Add sheets from cut list",

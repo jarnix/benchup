@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "Letter",
+  "drawings.tabloid": "Tabloid",
+  "drawings.this_sheet": "Trang này",
+  "drawings.title_block": "Khung tên",
+  "drawings.parts_schedule": "Danh mục vật liệu",
   "drawings.previous": "Trang trước",
   "drawings.next": "Trang sau",
   "drawings.from_cut_list": "Thêm bản vẽ từ danh sách cắt",

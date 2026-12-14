@@ -1,4 +1,9 @@
 {
+  "drawings.letter": "信纸",
+  "drawings.tabloid": "小报",
+  "drawings.this_sheet": "当前图纸",
+  "drawings.title_block": "标题栏",
+  "drawings.parts_schedule": "材料清单",
   "drawings.previous": "上一张图纸",
   "drawings.next": "下一张图纸",
   "drawings.from_cut_list": "从下料清单添加图纸",
