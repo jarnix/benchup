@@ -1466,6 +1466,9 @@ impl BenchUpApp {
             self.second_lock = preferences.tools.second_axis_lock
                 .filter(|axis| self.lock.is_some_and(|first| first != *axis));
         }
+        if self.main_section == MainSection::Joinery {
+            self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
+        }
         if let Some(camera) = &preferences.camera {
             camera.restore(&mut self.doc.camera);
         }
@@ -1877,9 +1880,14 @@ mod preference_tests {
         assert_eq!(defaults.joinery.settings.keep_end, benchup_core::joinery::KeepEnd::Lower);
         let display:DisplaySettings=serde_json::from_str("{}").unwrap();
         assert!(display.joinery_preview);
+        assert!(!display.joinery_exploded);
         let ctx=egui::Context::default();
         let mut storage=SavedPreferences::default();
         let mut app=BenchUpApp::with_document(Document::default(),None,true);
+        assert!(defaults.joinery.search.is_empty());
+        app.joinery.search = "apron".into();
+        app.joinery.apply_matching = true;
+        app.joinery.orbit = true;
         app.joinery.settings.kind=benchup_core::joinery::JointKind::Domino;
         app.joinery.settings.pocket_width=0.05;
         app.joinery.settings.pocket_thickness=0.008;
@@ -1901,11 +1909,19 @@ mod preference_tests {
         app.joinery.open=true;
         app.joinery.reverse=true;
         app.doc.display.joinery_preview=false;
+        app.doc.display.joinery_exploded=true;
+        app.joinery.settings.pegged=true;
+        app.joinery.settings.haunched=true;
+        app.joinery.settings.mitred=true;
+        app.joinery.settings.tenon_length=Some(0.03);
+        app.joinery.settings.shoulder_balance=0.3;
+        app.joinery.settings.mortise_extra_depth=0.002;
         app.persist_inspector_changes(&ctx,Some(&mut storage),false);
         let mut restored=BenchUpApp::with_document(Document::default(),None,true);
         restored.restore_inspector_preferences(&egui::Context::default(),Some(&storage));
         assert_eq!(restored.joinery,app.joinery);
         assert!(!restored.doc.display.joinery_preview);
+        assert!(restored.doc.display.joinery_exploded);
         assert!(restored.joinery_dialog.members.is_none());
         assert!(!restored.project.modified);
     }
@@ -1916,7 +1932,7 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        for kind in [JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             app.joinery.settings.kind = kind;
             app.joinery.settings.pocket_width = 0.04;
             app.joinery.settings.pocket_thickness = 0.006;
@@ -5050,7 +5066,7 @@ mod preference_tests {
         app.router_rates = time_estimates::RouterRates { setup_minutes: 3.5, minutes_per_meter: 2.25 };
         app.joinery_rates.set_minutes(JointKind::Dovetail, 31.5);
         app.joinery_rates.set_minutes(JointKind::Rabbet, 0.);
-        for kind in [JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             app.joinery_rates.set_minutes(kind, 6.5);
         }
         for (step, product) in [
@@ -5099,7 +5115,7 @@ mod preference_tests {
         assert_eq!(restored.joinery_rates.minutes(JointKind::Dovetail), 31.5);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Rabbet), 0.);
         assert_eq!(restored.joinery_rates.minutes(JointKind::HalfLap), 8.);
-        for kind in [JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             assert_eq!(restored.joinery_rates.minutes(kind), 6.5);
         }
         assert_eq!(
@@ -5129,7 +5145,7 @@ mod preference_tests {
         assert_eq!(old.router_rates, time_estimates::RouterRates::default());
         assert_eq!(
             JointKind::ALL.map(|kind| old.joinery_rates.minutes(kind)),
-            [15., 8., 8., 5., 25., 15., 5., 5., 5., 8.],
+            [15., 8., 8., 5., 25., 15., 5., 5., 5., 8., 5., 5.],
         );
     }
 
@@ -6446,7 +6462,8 @@ fn inspector_section_sized<R>(
             _ => InspectorHeaderAction::None,
         },
         count,
-        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
+        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"
+            | "joinery_stage/more_joint_types" | "joinery_stage/clearance_and_trim" | "joinery_stage/board_pickers"),
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)

@@ -80,6 +80,9 @@ pub(in super::super) trait SectionContents<S: DockSection> {
     /// `fill_pane` is set when the section is alone in its area and fills it.
     fn section_contents(&mut self, ui: &mut egui::Ui, section: S, fill_pane: bool);
 
+    /// A selected entity can supply the section heading without a second title row.
+    fn context_title(&self, _section: S) -> Option<String> { None }
+
     fn section_count(&self, _section: S) -> Option<usize> {
         None
     }
@@ -1139,9 +1142,16 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
         compact: section.compact(),
         flush: section.flush_body(),
     };
+    let context_title = host.context_title(section);
+    if context_title.is_some() {
+        let title = egui::TextStyle::Name(crate::theme::SIDEBAR_TITLE_FONT.into());
+        let mut font = crate::theme::sidebar_title_font(panel_ui.style());
+        font.size = 18.;
+        panel_ui.style_mut().text_styles.insert(title, font);
+    }
     let panel = inspector_section_styled(
         &mut panel_ui,
-        section.title(),
+        context_title.as_deref().unwrap_or_else(||section.title()),
         section.key(),
         style,
         fill_height,
@@ -2398,11 +2408,11 @@ mod tests {
 
         #[test]
         fn joinery_layout_saves_without_a_model_edit() {
-            use crate::app::joinery_stage::JoinerySection::{Editor, Outliner};
+            use crate::app::joinery_stage::JoinerySection::{Contacts, Editor, Joints, Outliner};
             let ctx = egui::Context::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.restore_inspector_preferences(&ctx, None);
-            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner]]);
+            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints, Contacts]]);
             assert_eq!(app.joinery_sidebar.areas(InspectorSide::Right), [vec![Editor]]);
             let design = app.inspector_layout.saved();
             let cut_list = app.cut_list_sidebar.saved();
@@ -2416,7 +2426,7 @@ mod tests {
             assert!(storage.flushes > flushes);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor]]);
+            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor, Joints, Contacts]]);
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
         }

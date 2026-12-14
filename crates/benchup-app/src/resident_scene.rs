@@ -167,7 +167,7 @@ struct Pipelines {
 
 fn geometry_key(key: &SceneKey) -> SceneKey {
     let mut key = SceneKey {
-        joinery_members: key.joinery_members,
+        stage_joint: key.stage_joint, joinery_members: key.joinery_members,
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
@@ -1597,7 +1597,7 @@ mod tests {
     }
     fn key() -> SceneKey {
         SceneKey {
-            joinery_members: None,
+            stage_joint: false, joinery_members: None,
             joint_preview: None,
             model_revision: 1,
             edit_context: None,

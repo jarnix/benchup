@@ -382,7 +382,7 @@ impl BenchUpApp {
         let width = (viewport.width() - compass_column * 2. - 24.)
             .min(760.)
             .max(160.);
-        let (fill, ink, border) = if ui.visuals().dark_mode {
+        let (fill, ink, border) = if ui.visuals().dark_mode || self.main_section == MainSection::Joinery {
             (
                 Color32::from_rgb(59, 63, 65),
                 Color32::from_rgb(245, 245, 245),

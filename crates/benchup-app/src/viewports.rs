@@ -225,11 +225,15 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
-        let view_bar = self.quick_view_bar(ui, rect);
-        self.sync_material_tools();
-        let rail = self.tool_rail(ui, rect);
-        let surface_bar = self.surface_view_bar(ui, rect, view_bar);
-        let view_bar = surface_bar.map_or(view_bar, |bar| view_bar.union(bar));
+        let (view_bar, rail) = if self.main_section == MainSection::Joinery {
+            self.stage_view_controls(ui, rect)
+        } else {
+            let views = self.quick_view_bar(ui, rect);
+            self.sync_material_tools();
+            let rail = self.tool_rail(ui, rect);
+            let surface = self.surface_view_bar(ui, rect, views);
+            (surface.map_or(views, |bar| views.union(bar)), rail)
+        };
         let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
         if self.view_transition.is_some() && response.enabled() {
@@ -297,6 +301,7 @@ impl BenchUpApp {
                 ACCENT,
             );
         }
+        if self.main_section == MainSection::Joinery { self.stage_joint_labels(ui, rect); }
         if !touch_navigation && !transitioning {
             self.fastener_face_handles(ui, rect);
             self.joint_marker_handles(ui, rect);
@@ -314,7 +319,8 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
-        let selection_action = (self.gpu_ready && !touch_navigation)
+        let selection_action = (self.gpu_ready && !touch_navigation
+            && !(self.main_section == MainSection::Joinery && self.joinery_edit_members().is_some()))
             .then(|| self.show_selection_toolbar(ui, rect, top_overlays, bottom_overlays))
             .flatten();
         if let Some(camera) = destination {
