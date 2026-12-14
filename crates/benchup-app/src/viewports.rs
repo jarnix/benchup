@@ -228,6 +228,9 @@ impl BenchUpApp {
         let view_bar = self.quick_view_bar(ui, rect);
         self.sync_material_tools();
         let rail = self.tool_rail(ui, rect);
+        if self.main_section == MainSection::Shaping {
+            self.shaping_section_card(ui, rect, view_bar);
+        }
         let surface_bar = self.surface_view_bar(ui, rect, view_bar);
         let view_bar = surface_bar.map_or(view_bar, |bar| view_bar.union(bar));
         let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
@@ -314,9 +317,15 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
-        let selection_action = (self.gpu_ready && !touch_navigation)
-            .then(|| self.show_selection_toolbar(ui, rect, top_overlays, bottom_overlays))
-            .flatten();
+        let selection_action = (self.gpu_ready
+            && !touch_navigation
+            && !(self.main_section == MainSection::Shaping
+                && self
+                    .selected
+                    .iter()
+                    .any(|id| self.doc.model.routes.contains_key(id))))
+        .then(|| self.show_selection_toolbar(ui, rect, top_overlays, bottom_overlays))
+        .flatten();
         if let Some(camera) = destination {
             self.doc.camera = camera;
         }

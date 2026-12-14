@@ -1,4 +1,11 @@
 {
+  "shaping.edge_count": "{count} arestas",
+  "shaping.method": "Como fazer",
+  "shaping.more_profiles": "Mais perfis",
+  "shaping.upper": "Superior",
+  "shaping.lower": "Inferior",
+  "shaping.both": "Todos",
+  "shaping.section": "Seção da borda",
   "sketch.tool": "Esboço",
   "sketch.instructions": "Selecione uma peça de madeira e clique em dois cantos opostos. Em seguida, escolha o lado em que deseja aplicar a espessura.",
   "sketch.thickness_status": "Mova o ponteiro para escolher a direção da espessura e clique para criar a tábua.",

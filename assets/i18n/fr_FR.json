@@ -1,4 +1,11 @@
 {
+  "shaping.edge_count": "{count} arêtes",
+  "shaping.method": "Méthode de fabrication",
+  "shaping.more_profiles": "Autres profils",
+  "shaping.upper": "Haut",
+  "shaping.lower": "Bas",
+  "shaping.both": "Tous",
+  "shaping.section": "Coupe du chant",
   "sketch.tool": "Esquisse",
   "sketch.instructions": "Choisissez une pièce de bois et cliquez sur deux coins opposés. Choisissez ensuite le côté où appliquer l’épaisseur.",
   "sketch.thickness_status": "Déplacez le pointeur pour choisir le sens de l’épaisseur, puis cliquez pour créer la planche.",

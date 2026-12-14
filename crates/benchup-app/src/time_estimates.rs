@@ -569,7 +569,7 @@ fn glue_area_value(area: f64) -> String {
     tr!("wood_glue.area_m2", value = value)
 }
 
-fn format_minutes(minutes: f64) -> String {
+pub(super) fn format_minutes(minutes: f64) -> String {
     // Keep fractional-minute work visible without inflating the total of zero steps.
     if !minutes.is_finite() || minutes >= u64::MAX as f64 {
         return tr!("time_estimates.exceeds_estimate_range").into();

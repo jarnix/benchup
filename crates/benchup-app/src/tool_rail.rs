@@ -129,7 +129,14 @@ impl BenchUpApp {
     }
 
     pub(super) fn tool_rail_rect(&self, viewport: Rect) -> Option<Rect> {
-        Self::rail_rect(viewport, self.tool_rail_width())
+        Self::rail_rect(
+            viewport,
+            if self.main_section == MainSection::Shaping {
+                Self::rail_width(7, 0)
+            } else {
+                self.tool_rail_width()
+            },
+        )
     }
 
     fn rail_rect(viewport: Rect, content_width: f32) -> Option<Rect> {
@@ -151,6 +158,9 @@ impl BenchUpApp {
 
     pub(super) fn tool_rail(&mut self, ui: &mut egui::Ui, viewport: Rect) -> Option<Rect> {
         let rect = self.tool_rail_rect(viewport)?;
+        if self.main_section == MainSection::Shaping {
+            return Some(self.shaping_rail(ui, rect));
+        }
         let overflow = rect.width() < self.tool_rail_width();
         let enabled = ui.is_enabled() && self.gesture.is_none() && self.section_drag.is_none();
         let area = egui::Area::new(egui::Id::unique("floating_tool_rail"))
@@ -276,6 +286,99 @@ impl BenchUpApp {
                 frame.rect
             });
         Some(area.inner)
+    }
+
+    fn shaping_rail(&mut self, parent: &egui::Ui, rect: Rect) -> Rect {
+        use benchup_core::router::Profile;
+        egui::Area::new(egui::Id::unique("shaping_tools"))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .default_size(rect.size())
+            .show(parent.ctx(), |ui| {
+                let colors = RailColors::for_ui(ui);
+                ui.add_enabled_ui(
+                    parent.is_enabled() && self.gesture.is_none() && self.section_drag.is_none(),
+                    |ui| {
+                        rail_frame(ui, &colors).show(ui, |ui| {
+                            ui.set_width(rect.width() - FRAME_INSET * 2.);
+                            ui.spacing_mut().item_spacing = egui::vec2(ITEM_GAP, 0.);
+                            let mut buttons = |ui: &mut egui::Ui| {
+                                ui.horizontal(|ui| {
+                                    for (tool, profile) in [
+                                        (Tool::Select, None),
+                                        (Tool::Router, Some(Profile::Roundover)),
+                                        (Tool::Router, Some(Profile::Chamfer)),
+                                        (Tool::Router, None),
+                                        (Tool::Arc, None),
+                                        (Tool::Circle, None),
+                                        (Tool::Freehand, None),
+                                    ] {
+                                        let label =
+                                            profile.map_or_else(|| tool.label(), |p| p.label());
+                                        let (r, response) =
+                                            ui.allocate_exact_size(BUTTON_SIZE, Sense::click());
+                                        let current = self.router.settings.profile;
+                                        let active = self.tool == tool
+                                            && (tool != Tool::Router
+                                                || profile.map_or(!self.router.brush, |p| {
+                                                    p == current && self.router.brush
+                                                }));
+                                        response.widget_info(|| {
+                                            egui::WidgetInfo::selected(
+                                                egui::Role::RadioButton,
+                                                ui.is_enabled(),
+                                                active,
+                                                label,
+                                            )
+                                        });
+                                        if active || response.hovered() || response.has_focus() {
+                                            ui.painter().rect_filled(
+                                                r,
+                                                8,
+                                                if active {
+                                                    colors.selected
+                                                } else {
+                                                    colors.hovered
+                                                },
+                                            );
+                                        }
+                                        let ink = if active { colors.accent } else { colors.muted };
+                                        paint_rail_button(ui, r, label, "", ink, |p, icon| {
+                                            if let Some(profile) = profile {
+                                                router::profile_icon(p, icon, profile, ink, true);
+                                            } else {
+                                                icons::ui_tool(p, icon, tool);
+                                            }
+                                        });
+                                        if response.on_hover_text(tool.instructions()).clicked() {
+                                            self.set_tool(tool);
+                                            self.router.brush = profile.is_some();
+                                            if let Some(profile) = profile {
+                                                self.shaping_profile_choice(profile, ui.ctx());
+                                            }
+                                        }
+                                    }
+                                });
+                            };
+                            if rect.width() < Self::rail_width(7, 0) {
+                                let key = "shaping/rail";
+                                let sc = sidebar::restored_scroll_area(
+                                    ui,
+                                    key,
+                                    egui::ScrollArea::horizontal().id_salt(key),
+                                )
+                                .show(ui, buttons);
+                                sidebar::remember_scroll(ui.ctx(), key, sc.state.clamped_offset());
+                            } else {
+                                buttons(ui);
+                            }
+                        });
+                    },
+                );
+            })
+            .response
+            .rect
     }
 
     pub(super) fn material_tool_rail(

@@ -1,4 +1,11 @@
 {
+  "shaping.edge_count": "{count} 条边",
+  "shaping.method": "加工方法",
+  "shaping.more_profiles": "更多轮廓",
+  "shaping.upper": "上侧",
+  "shaping.lower": "下侧",
+  "shaping.both": "全部",
+  "shaping.section": "边缘截面",
   "sketch.tool": "草图",
   "sketch.instructions": "选择木料并单击两个对角点，然后选择加厚的一侧。",
   "sketch.thickness_status": "移动指针选择厚度方向，然后单击以创建木板。",

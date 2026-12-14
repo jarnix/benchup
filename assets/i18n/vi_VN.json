@@ -1,4 +1,11 @@
 {
+  "shaping.edge_count": "{count} cạnh",
+  "shaping.method": "Phương pháp gia công",
+  "shaping.more_profiles": "Biên dạng khác",
+  "shaping.upper": "Trên",
+  "shaping.lower": "Dưới",
+  "shaping.both": "Tất cả",
+  "shaping.section": "Mặt cắt cạnh",
   "sketch.tool": "Phác thảo",
   "sketch.instructions": "Chọn phôi gỗ và nhấp vào hai góc đối diện. Sau đó chọn phía để thêm độ dày.",
   "sketch.thickness_status": "Di chuyển con trỏ để chọn hướng độ dày, rồi nhấp để tạo tấm gỗ.",

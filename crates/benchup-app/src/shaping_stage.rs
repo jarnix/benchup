@@ -46,7 +46,7 @@ impl DockSection for ShapingSection {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Routes => tr!("router.saved"),
+            Self::Routes => tr!("app.main_section.shaping"),
             Self::Outliner => tr!("sidebar.outliner"),
             Self::Tools => tr!("app.tools"),
             Self::Editor => tr!("router.router"),
@@ -57,7 +57,7 @@ impl DockSection for ShapingSection {
     }
 
     fn default_open(self) -> bool {
-        !matches!(self, Self::Estimate | Self::History | Self::CrossSection)
+        matches!(self, Self::Editor | Self::Routes | Self::Estimate)
     }
 
     fn default_side(self) -> InspectorSide {
@@ -123,6 +123,7 @@ impl SectionContents<ShapingSection> for BenchUpApp {
                                 .on_hover_text(tool.instructions())
                                 .clicked()
                             {
+                                self.router.brush = false;
                                 self.set_tool(tool);
                             }
                         }
@@ -172,13 +173,37 @@ impl BenchUpApp {
         let query = self.shaping_filter.trim().to_lowercase();
         let mut matched = false;
         let mut picked = None;
+        let mut groups = std::collections::BTreeMap::new();
         for (&id, settings) in &model.routes {
+            let state = entities.get(id);
+            let key = (
+                entities.parent(id),
+                entities.parent(id).is_none().then_some(id),
+                settings.profile as u8,
+                settings.width.to_bits(),
+                settings.depth.to_bits(),
+                settings.offset.to_bits(),
+                settings.angle_degrees.to_bits(),
+                settings.reverse,
+                state.hidden,
+                state.locked,
+            );
+            groups.entry(key).or_insert_with(BTreeSet::new).insert(id);
+        }
+        for edges in groups.into_values() {
+            let id = *edges.first().unwrap();
+            let settings = &model.routes[&id];
             let parent = entities.parent(id);
-            let edge = tr!("router.edge", id = id);
+            let edge = if edges.len() == 1 {
+                tr!("router.edge", id = id)
+            } else {
+                tr!("shaping.edge_count", count = edges.len())
+            };
             let detail = parent
                 .and_then(|parent| model.objects.get(&parent))
                 .map_or_else(|| edge.clone(), |piece| format!("{} · {edge}", piece.name));
-            let profile = settings.profile.label();
+            let size = crate::cutting_plan::metric_length((settings.width * 10000.).round() as u64);
+            let profile = format!("{} · {size}", settings.profile.label());
             if !query.is_empty()
                 && !format!("{profile} {detail}")
                     .to_lowercase()
@@ -194,9 +219,9 @@ impl BenchUpApp {
                     let row = workshop_controls::list_row(
                         ui,
                         "",
-                        profile,
+                        &profile,
                         &detail,
-                        self.selected.contains(&id),
+                        !self.selected.is_disjoint(&edges),
                     );
                     let icon = Rect::from_center_size(
                         egui::pos2(row.rect.left() + 19., row.rect.center().y),
@@ -207,15 +232,15 @@ impl BenchUpApp {
                 })
                 .inner;
             if row.clicked() {
-                picked = Some((parent, id));
+                picked = Some((parent, edges));
             }
         }
         if !matched {
             ui.text_weak(tr!("shaping.no_matches"));
         }
-        if let Some((parent, id)) = picked {
+        if let Some((parent, edges)) = picked {
             self.navigate_context(parent, ui.ctx());
-            self.inspect_router_edge(id, ui.ctx());
+            self.inspect_router_edges(edges, ui.ctx());
         }
     }
 

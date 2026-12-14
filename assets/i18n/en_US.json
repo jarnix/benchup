@@ -1,4 +1,11 @@
 {
+  "shaping.edge_count": "{count} edges",
+  "shaping.method": "How you’ll make it",
+  "shaping.more_profiles": "More profiles",
+  "shaping.upper": "Upper",
+  "shaping.lower": "Lower",
+  "shaping.both": "All",
+  "shaping.section": "Edge cross section",
   "sketch.tool": "Sketch",
   "sketch.instructions": "Choose wood stock and click two opposite corners. Then choose a side for the thickness.",
   "sketch.thickness_status": "Move the pointer to choose the thickness direction, then click to create the board.",

@@ -967,7 +967,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 assert_eq!(h.app.main_section, MainSection::Shaping);
                 assert!(h.app.viewport.is_positive());
                 let content = h.frame(vec![], egui::Modifiers::NONE);
-                text_position(&content, tr!("router.saved"));
+                text_position(&content, tr!("shaping.no_routes"));
                 continue;
             }
             if label == "Joinery" {
@@ -1031,7 +1031,7 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
     assert_eq!(h.app.selected, BTreeSet::from([edge]));
     assert!(h.app.doc.history.is_empty());
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("router.none")));
+    h.click(text_position(&output, tr!("common.remove")));
     assert!(!h.app.doc.model.routes.contains_key(&edge));
     h.app.navigate_history(&h.ctx, 0);
     assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Chamfer);
@@ -3128,6 +3128,20 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, snapshots: Vec<String
             app.inspect_router_edge(edge, &ctx);
             app.doc.camera.target = DVec3::new(0.6, 0.25, 0.06);
             app.doc.camera.distance = 2.6;
+            if let Some(path) = std::env::var_os("BENCHUP_SHAPING_QA_PROJECT") {
+                let doc = crate::project_files::decode(&std::fs::read(path).unwrap()).unwrap();
+                app = BenchUpApp::with_document(doc, None, true);
+                app.main_section = MainSection::Shaping;
+                let edge = *app
+                    .doc
+                    .model
+                    .routes
+                    .keys()
+                    .next()
+                    .expect("QA project needs a routed edge");
+                app.navigate_context(app.doc.model.parent(edge), &ctx);
+                app.inspect_router_edge(edge, &ctx);
+            }
         }
         if matches!(snapshot, "axis-in-front" | "axis-behind") {
             app = BenchUpApp::with_document(Document::default(), None, true);
@@ -3542,6 +3556,8 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, snapshots: Vec<String
         }
         let (width, height) = if snapshot == "compact" {
             (900_u32, 600_u32)
+        } else if snapshot == "shaping" {
+            (1870, 1025)
         } else {
             (1440_u32, 900_u32)
         };

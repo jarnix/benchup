@@ -1748,6 +1748,7 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document { model, ..Default::default() }, None, true);
         app.selected.insert(edge);
         app.set_tool(Tool::Router);
+        app.router.brush=true;
         app.router.settings = benchup_core::router::Settings {
             profile: benchup_core::router::Profile::Chamfer,
             width: 0.008,
@@ -1808,6 +1809,7 @@ mod preference_tests {
                 |ui| app.router_contents(ui),
             );
         }
+        assert!(app.router.brush);
         assert_eq!(
             app.router.settings.profile,
             benchup_core::router::Profile::None
