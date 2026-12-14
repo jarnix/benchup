@@ -321,20 +321,65 @@ impl Panels<'_> {
             }
         }
     }
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(Palette::sidebar_fill(ui))
+            .inner_margin(egui::Margin::symmetric(18, 8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    workshop_controls::group(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (tools_view, label, icon) in [
+                                (false, tr!("plan.steps"), "cut_list"),
+                                (true, tr!("app.tools"), "settings"),
+                            ] {
+                                let glyph = egui::Atom::paint(Vec2::splat(15.), move |ui, args| {
+                                    icons::sized_line_icon(
+                                        ui.painter(),
+                                        args.rect.center(),
+                                        icon,
+                                        Palette::for_ui(ui).muted,
+                                        15.,
+                                    );
+                                });
+                                if ui
+                                    .add(egui::Button::selectable(
+                                        self.app.plan_options.tools_view == tools_view,
+                                        (glyph, label),
+                                    ))
+                                    .clicked()
+                                {
+                                    self.app.plan_options.tools_view = tools_view;
+                                }
+                            }
+                        });
+                    });
+                    if !self.app.plan_options.tools_view
+                        && self
+                            .steps
+                            .get(self.active)
+                            .is_some_and(|s| s.kind == PlanStep::Cut)
+                    {
+                        workshop_controls::group(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.app.plan_options.guided_cut,
+                                    false,
+                                    tr!("plan.hand_saw"),
+                                );
+                                ui.selectable_value(
+                                    &mut self.app.plan_options.guided_cut,
+                                    true,
+                                    tr!("plan.track_saw"),
+                                );
+                            });
+                        });
+                    }
+                });
+            });
+    }
     fn content(&mut self, ui: &mut egui::Ui, message: Option<&str>) {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.app.plan_options.tools_view,
-                false,
-                tr!("plan.steps"),
-            );
-            ui.selectable_value(
-                &mut self.app.plan_options.tools_view,
-                true,
-                tr!("app.tools"),
-            );
-        });
-        ui.separator();
         if let Some(message) = message {
             ui.text_weak(message);
         }
@@ -389,20 +434,6 @@ impl Panels<'_> {
         });
         let step = &self.steps[self.active];
         ui.heading(step.title());
-        if step.kind == PlanStep::Cut {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(
-                    &mut self.app.plan_options.guided_cut,
-                    false,
-                    tr!("plan.hand_saw"),
-                );
-                ui.selectable_value(
-                    &mut self.app.plan_options.guided_cut,
-                    true,
-                    tr!("plan.track_saw"),
-                );
-            });
-        }
         ui.text_label(step.instruction(self.app.plan_options.guided_cut));
         let mut done = self.done(step);
         if ui.checkbox(&mut done, tr!("plan.done")).changed() {
@@ -445,29 +476,51 @@ impl Panels<'_> {
 }
 
 impl SectionContents<Section> for Panels<'_> {
+    fn section_count(&self, section: Section) -> Option<usize> {
+        (section == Section::Steps).then_some(self.steps.len())
+    }
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
+        workshop_controls::controls(ui);
         match section {
             Section::Steps => {
                 let completed = self.steps.iter().filter(|s| self.done(s)).count();
                 if !self.steps.is_empty() {
+                    ui.label(
+                        RichText::new(tr!(
+                            "plan.progress",
+                            done = completed,
+                            total = self.steps.len()
+                        ))
+                        .weak()
+                        .size(12.),
+                    );
                     ui.add(
-                        egui::ProgressBar::new(completed as f32 / self.steps.len() as f32).text(
-                            tr!("plan.progress", done = completed, total = self.steps.len()),
-                        ),
+                        egui::ProgressBar::new(completed as f32 / self.steps.len() as f32)
+                            .desired_width(ui.available_width())
+                            .desired_height(5.)
+                            .corner_radius(3),
                     );
                 }
                 for (i, step) in self.steps.iter().enumerate() {
-                    let prefix = if self.done(step) {
-                        "✓".into()
+                    let badge = if self.done(step) {
+                        "✓".to_string()
                     } else {
-                        format!("{}.", i + 1)
+                        (i + 1).to_string()
                     };
-                    if ui
-                        .selectable_label(
-                            self.active == i && !self.app.plan_options.tools_view,
-                            format!("{prefix}  {}", step.title()),
-                        )
-                        .clicked()
+                    let tools = step
+                        .tools(self.app.plan_options.guided_cut)
+                        .iter()
+                        .map(|tool| tool.title())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    if workshop_controls::list_row(
+                        ui,
+                        &badge,
+                        step.title(),
+                        &tools,
+                        self.active == i && !self.app.plan_options.tools_view,
+                    )
+                    .clicked()
                     {
                         self.select(i);
                     }
@@ -598,15 +651,32 @@ impl BenchUpApp {
         layout.show_stage_sidebars(ui, &mut widths, 360., &mut panels);
         let colors = Palette::for_ui(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(18.))
+            .frame(egui::Frame::new().fill(colors.canvas).inner_margin(0))
             .show(ui, |ui| {
+                workshop_controls::controls(ui);
+                panels.toolbar(ui);
                 let key = "plan/content";
                 let area = sidebar::restored_scroll_area(
                     ui,
                     key,
                     egui::ScrollArea::vertical().id_salt(key),
                 );
-                let out = area.show(ui, |ui| panels.content(ui, message.as_deref()));
+                let out = area.show(ui, |ui| {
+                    let padding = ((ui.available_width() - 960.) * 0.5).max(16.);
+                    ui.horizontal_top(|ui| {
+                        ui.add_space((padding - ui.spacing().item_spacing.x).max(0.));
+                        let width = (ui.available_width() - padding).max(1.);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 0.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(width);
+                                ui.add_space(16.);
+                                panels.content(ui, message.as_deref());
+                            },
+                        );
+                    });
+                });
                 sidebar::remember_scroll(ui.ctx(), key, out.state.clamped_offset());
             });
         if panels.print {

@@ -9360,11 +9360,11 @@ fn plan_stage_cut_method_progress_and_undo_follow_the_open_document() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let frame = loop {
         let frame = h.frame(vec![], egui::Modifiers::NONE);
-        if find_text_position(&frame, "2.  Cut and label parts").is_some() { break frame; }
+        if find_text_position(&frame, tr!("plan.cut")).is_some() { break frame; }
         assert!(std::time::Instant::now() < deadline, "Cut list never became ready");
         std::thread::yield_now();
     };
-    h.click(text_position(&frame, "2.  Cut and label parts"));
+    h.click(text_position(&frame, tr!("plan.cut")));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&frame, "Track saw"));
     let frame = h.frame(vec![], egui::Modifiers::NONE);

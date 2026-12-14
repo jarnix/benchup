@@ -165,6 +165,8 @@ mod shortcut_input;
 mod shortcuts;
 #[path = "sidebar.rs"]
 mod sidebar;
+#[path = "workshop_controls.rs"]
+mod workshop_controls;
 pub(crate) use sidebar::{modal_size, remember_modal_size};
 #[path = "selection_measurements.rs"]
 mod selection_measurements;
