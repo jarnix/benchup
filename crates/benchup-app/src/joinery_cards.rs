@@ -13,6 +13,8 @@ fn description(kind: JointKind) -> &'static str {
         JointKind::Dovetail => tr!("joinery_cards.a_flared_tail_fits_into_a_matching_tapered"),
         JointKind::Finger => tr!("joinery_cards.alternating_straight_fingers_interlock_across_the_joint"),
         JointKind::Biscuit => tr!("joinery_cards.biscuit"),
+        JointKind::PocketScrew => tr!("joinery.pocket_screws"),
+        JointKind::Dowel => tr!("joinery.dowels"),
         JointKind::Domino => tr!("joinery_cards.domino"),
         JointKind::Groove => tr!("joinery_cards.groove"),
         JointKind::LooseTongue => tr!("joinery_cards.loose_tongue"),
@@ -20,12 +22,13 @@ fn description(kind: JointKind) -> &'static str {
 }
 
 pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind, compact: bool) {
+    if compact { return super::palette::selector(ui, current); }
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
-    let (min_width, diagram_height, height) = if compact { (65., 31., 70.) } else { (145., 82., 121.) };
+    let (min_width, diagram_height, height) = (145., 82., 121.);
     let columns = ((ui.available_width() + spacing) / (min_width + spacing))
         .floor()
-        .clamp(1., if compact { 4. } else { 3. }) as usize;
+        .clamp(1., 3.) as usize;
     let width = ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).max(1.);
     let mut responses = Vec::new();
     // Retain the previous control's key; selection remains in JointSettings.
@@ -236,7 +239,7 @@ fn build_preview(rect: Rect, kind: JointKind, outline: Color32, enabled: bool) -
                 second,
             );
         }
-        JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => {
+        JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => {
             let continuous = matches!(kind, JointKind::Groove | JointKind::LooseTongue);
             let (low, high) = if continuous { (0., 1.) } else { (0.25, 0.75) };
             for (x0, x1, color, cut) in [
@@ -305,7 +308,7 @@ fn paint_solids(
         JointKind::HalfLap => (0.16, 0.40, 0.85),
         JointKind::MortiseTenon => (0.16, 0.28, 0.98),
         JointKind::TongueGroove | JointKind::Groove | JointKind::LooseTongue => (0.16, 0.24, 1.02),
-        JointKind::Biscuit | JointKind::Domino => (0.16, 0.28, 0.98),
+        JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino => (0.16, 0.28, 0.98),
     };
     // Derive the camera direction from the projection so face visibility and
     // depth ordering stay consistent for every joint's viewing angle.

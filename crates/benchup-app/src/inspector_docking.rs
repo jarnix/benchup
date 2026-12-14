@@ -2398,11 +2398,11 @@ mod tests {
 
         #[test]
         fn joinery_layout_saves_without_a_model_edit() {
-            use crate::app::joinery_stage::JoinerySection::{Editor, Joints, Outliner};
+            use crate::app::joinery_stage::JoinerySection::{Contacts, Editor, Joints, Outliner};
             let ctx = egui::Context::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.restore_inspector_preferences(&ctx, None);
-            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints]]);
+            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints, Contacts]]);
             assert_eq!(app.joinery_sidebar.areas(InspectorSide::Right), [vec![Editor]]);
             let design = app.inspector_layout.saved();
             let cut_list = app.cut_list_sidebar.saved();
@@ -2416,7 +2416,7 @@ mod tests {
             assert!(storage.flushes > flushes);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor, Joints]]);
+            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor, Joints, Contacts]]);
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
         }

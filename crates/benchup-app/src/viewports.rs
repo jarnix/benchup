@@ -301,6 +301,7 @@ impl BenchUpApp {
                 ACCENT,
             );
         }
+        if self.main_section == MainSection::Joinery { self.stage_joint_labels(ui, rect); }
         if !touch_navigation && !transitioning {
             self.fastener_face_handles(ui, rect);
             self.joint_marker_handles(ui, rect);

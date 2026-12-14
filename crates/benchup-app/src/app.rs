@@ -2903,6 +2903,13 @@ impl BenchUpApp {
         // Track text ownership here, but defer navigation and tap actions until
         // the viewport replays the corresponding pointer/key event sequence.
         let mut orbit_key_down = self.orbit_key_down;
+        if self.main_section == MainSection::Joinery && self.joinery_edit_members().is_some()
+            && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key {
+                key: Key::E, pressed: true, repeat: false, modifiers, ..
+            } if !modifiers.any()))) {
+            self.toggle_joinery_explosion();
+            return;
+        }
         self.sidebar_shortcut(ctx);
         let events = ctx.input(|i| i.events.clone());
         let copy_event = events.iter().any(|e| matches!(e, egui::Event::Copy));
@@ -3780,12 +3787,13 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let foreground = colors.ink;
         let ctx = ui.ctx().clone();
+        let workshop = self.main_section == MainSection::Joinery && !self.project.start_open;
         egui::Panel::top("top_bar")
-            .exact_size(64.)
+            .exact_size(if workshop {54.} else {64.})
             .frame(
                 egui::Frame::new()
-                    .fill(if dark { colors.canvas } else { Color32::from_gray(235) })
-                    .inner_margin(egui::Margin::symmetric(18, 12)),
+                    .fill(if dark { colors.canvas } else if workshop {Color32::WHITE} else { Color32::from_gray(235) })
+                    .inner_margin(egui::Margin::symmetric(18, if workshop {7} else {12})),
             )
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -6339,8 +6347,13 @@ impl BenchUpApp {
                     &self.joinery_geometry.result.as_ref().unwrap().model
                 }
             });
+        let detail = (self.main_section == MainSection::Joinery && self.tool == Tool::Orbit && committed)
+            .then(|| self.joinery_edit_members()).flatten().and_then(|members|
+                joinery::detail_view(ui.ctx(), model, &self.doc.model, members,
+                    self.joinery_depth_axis(), self.doc.display.joinery_exploded, machining_revision.or(source_revision)?, joint_preview.clone()));
+        let model = detail.as_deref().unwrap_or(model);
         let model_revision =
-            if let Some(revision) = source_revision.filter(|_| joint_preview.is_none()) {
+            if detail.is_some() { self.render_model.update(model) } else if let Some(revision) = source_revision.filter(|_| joint_preview.is_none()) {
                 self.render_model
                     .update_from_source(self.document_model.shared(), revision)
             } else if let Some(revision) = machining_revision.filter(|_| joint_preview.is_none()) {
@@ -6373,7 +6386,7 @@ impl BenchUpApp {
             self.hover
         };
         let cache_revision = source_revision
-            .filter(|_| joint_preview.is_none())
+            .filter(|_| joint_preview.is_none() && detail.is_none())
             .unwrap_or(model_revision);
         self.entity_cache.update_for_revision(model, cache_revision);
         let entities = &self.entity_cache;
@@ -6397,7 +6410,7 @@ impl BenchUpApp {
                 themed_display.face_style = benchup_core::FaceStyle::Shaded;
             }
             themed_display.x_ray &= stage_joint;
-            if stage_joint { themed_display.grid = false; themed_display.axes = false; }
+            if stage_joint { themed_display.grid = false; themed_display.axes = false; themed_display.ground_shadow = false; themed_display.grain_direction = false; }
             themed_display.shadows = false;
             themed_display.section_fill = false;
         }
@@ -6526,13 +6539,25 @@ impl BenchUpApp {
             .as_ref()
             .is_some_and(|key| self.scene_cache.repaint(key, &p, rect)))
         {
-            let emphasized_entities = if let Some(parts) = &joinery_parts {
+            let mut emphasized_entities: BTreeSet<u64> = if let Some(parts) = &joinery_parts {
                 parts.iter().flat_map(|part| part.iter().copied()).collect()
             } else if emphasize_group {
                 model.expand_entities(&model.edit_context.into_iter().collect())
             } else {
                 BTreeSet::new()
             };
+            if stage_joint && !self.doc.display.joinery_exploded && let Some(members) = self.joinery_edit_members() {
+                let cache_id = egui::Id::unique("joinery_adjoining_boards");
+                let stamp = (machining_revision.or(source_revision), members);
+                type Cached = ((Option<u64>,[u64;2]),BTreeSet<u64>);
+                let boards = ui.ctx().data(|d| d.get_temp::<Cached>(cache_id)).filter(|c| c.0 == stamp).map(|c|c.1)
+                    .unwrap_or_else(|| {
+                        let boards = joinery::adjoining_boards(&self.doc.model,members);
+                        ui.ctx().data_mut(|d| d.insert_temp(cache_id,(stamp,boards.clone())));
+                        boards
+                    });
+                emphasized_entities.extend(model.expand_entities(&boards));
+            }
             let selected_entities = if self.history_preview.is_some() {
                 BTreeSet::new()
             } else if let Some(edit) = self
@@ -6819,6 +6844,7 @@ impl BenchUpApp {
                     let entity = entities.get(e.id);
                     let selected = selected_entities.contains(&e.id);
                     let emphasized = emphasized_entities.contains(&e.id);
+                    if stage_joint && !emphasized { continue; }
                     let root = entity.context;
                     let outliner_hover = entities.in_set(e.id,&rendered_hover);
                     let hover = outliner_hover || hover.is_some() &&
@@ -6838,7 +6864,7 @@ impl BenchUpApp {
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
                     } else if stage_joint && emphasized {
-                        colors.ink
+                        Color32::from_rgb(109, 89, 65)
                     } else if let Some(color) = joinery_color(e.id) {
                         color
                     } else if selected {
@@ -6856,7 +6882,7 @@ impl BenchUpApp {
                     let (a, b) = model.points(e);
                     // Emphasis changes the surrounding geometry, preserving interaction feedback.
                     let active = selected || hover || pending;
-                    let width = if emphasize_group && !emphasized {
+                    let width = if stage_joint { 1.1 } else if emphasize_group && !emphasized {
                         1.
                     } else if active {
                         3.
@@ -6928,7 +6954,7 @@ impl BenchUpApp {
             if let Some((axis, start, end)) = move_axis_guide {
                 mesh.overlay_line(start, end, 1.5, self.axis_color(axis), false);
             }
-            self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode);
+            if detail.is_some() { self.detail_tenon_edges(&mut mesh); } else { self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode); }
             let annotations = {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = viewport_benchmark::scope("annotations");
@@ -7737,6 +7763,10 @@ impl BenchUpApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(r, g, b)))
             .show(ui, |ui| {
+                if self.main_section == MainSection::Joinery {
+                    self.viewport_workspace(ui);
+                    return;
+                }
                 egui::Panel::top("view_options")
                     .exact_size(47.)
                     .frame(
