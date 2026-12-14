@@ -71,6 +71,8 @@ pub(super) struct InspectorPreferences {
     drawings: drawings::Preferences,
     drawings_sidebar: SidebarDocking<drawings::Section>,
     /// The Cut list stage's own sidebar layout, separate from Design's.
+    plan_sidebar: SidebarDocking<plan_stage::Section>,
+    plan_options: plan_stage::Preferences,
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
     joinery_sidebar: SidebarDocking<joinery_stage::JoinerySection>,
     component_filter: String,
@@ -168,6 +170,8 @@ impl Default for InspectorPreferences {
             left_docking: None,
             drawings: Default::default(),
             drawings_sidebar: Default::default(),
+            plan_sidebar: Default::default(),
+            plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             component_filter: String::new(),
@@ -284,7 +288,7 @@ mod guide_preference_tests {
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         assert_eq!(app.main_section, MainSection::Design);
-        for section in [MainSection::Joinery, MainSection::CutList, MainSection::Design] {
+        for section in [MainSection::Joinery, MainSection::CutList, MainSection::Plan, MainSection::Design] {
             app.main_section = section;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -297,6 +301,24 @@ mod guide_preference_tests {
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.main_section, section);
         }
+    }
+
+    #[test]
+    fn plan_stage_preferences_persist_without_a_model_edit() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.plan_options, plan_stage::Preferences::default());
+        app.plan_options = serde_json::from_value(serde_json::json!({
+            "step": "cut", "tools_view": true, "guided_cut": true, "ideal_tools": false, "available": ["measure", "track_saw"]
+        })).unwrap();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut reopened = BenchUpApp::with_document(Document::default(), None, true);
+        reopened.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(reopened.plan_options, app.plan_options);
     }
 
     #[test]
@@ -1304,6 +1326,8 @@ impl BenchUpApp {
         self.inspector_order = self.inspector_layout.order();
         self.drawings.preferences = preferences.drawings.clone();
         self.drawings_sidebar = SidebarLayout::restore_stage(&preferences.drawings_sidebar);
+        self.plan_sidebar = SidebarLayout::restore_stage(&preferences.plan_sidebar);
+        self.plan_options = preferences.plan_options.clone();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
         self.joinery_sidebar = SidebarLayout::restore_stage(&preferences.joinery_sidebar);
         for position in preferences.scroll_positions.values_mut() {
@@ -1558,6 +1582,8 @@ impl BenchUpApp {
             left_docking: layout.left_dock.clone(),
             drawings: self.drawings.preferences.clone(),
             drawings_sidebar: self.drawings_sidebar.saved(),
+            plan_sidebar: self.plan_sidebar.saved(),
+            plan_options: self.plan_options.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
             joinery_sidebar: self.joinery_sidebar.saved(),
             component_filter: self.component_filter.clone(),

@@ -772,21 +772,6 @@ pub fn export_screenshots(
     receiver
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_pdf_contents(name: &str, report: Option<CutReport>, contents: &[u8]) -> Result<Outcome, String> {
-    let (title, file_name) = match report {
-        Some(report) => {
-            let (title, suffix) = match report {
-                CutReport::CuttingPlan => (tr!("project_files.export_woodworking_cutting_plan"), tr!("project_files.cutting_plan")),
-                CutReport::WorkshopLabels => (tr!("project_files.export_workshop_labels"), tr!("project_files.workshop_labels")),
-            };
-            (title, tr!("project_files.report_name", name = name, suffix = suffix))
-        }
-        None => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
-    };
-    save_named_pdf(title, &file_name, contents)
-}
-
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn download_pdf(name: &str, bytes: &[u8]) -> Result<Outcome, String> {
     download_bytes(&exchange_name(name, "pdf"), bytes, "application/pdf")

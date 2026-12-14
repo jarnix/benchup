@@ -47,6 +47,7 @@ pub(super) enum Operation {
     Screenshot,
     EstimatePdf,
     DrawingsPdf,
+    WorkshopPlanPdf,
 }
 
 pub(super) struct Project {
@@ -78,6 +79,7 @@ pub(super) struct Project {
     pub cutting_plan_selection_preference: Option<bool>,
     pub cutting_plan_layout: crate::cutting_layout::Settings,
     pub cutting_plan_used_area_cost: bool,
+    pub plan_cache: plan_stage::Cache,
     pub cut_view: super::cutting_view::Cache,
     /// The selection the cut list covered before a click in it changed the selection.
     /// It is kept only while the Cut list stage is open.
@@ -110,6 +112,7 @@ impl Default for Project {
             cutting_plan_selection_preference: None,
             cutting_plan_layout: crate::cutting_layout::Settings::default(),
             cutting_plan_used_area_cost: false,
+            plan_cache: Default::default(),
             cut_view: Default::default(),
             cut_scope: None,
             cut_list: Default::default(),
@@ -461,10 +464,12 @@ impl BenchUpApp {
             Err(error) => { self.project.error = Some(error); return; }
         };
         self.project.operation = match kind {
+            pdf_export::Kind::WorkshopPlan(_) => Operation::WorkshopPlanPdf,
             pdf_export::Kind::Estimates => Operation::EstimatePdf,
             pdf_export::Kind::CutReport(report, _) => Operation::CutReport(report),
         };
         let request = match kind {
+            pdf_export::Kind::WorkshopPlan(sections) => pdf_export::Request::WorkshopPlan { name: self.doc.name.clone(), language: self.general_settings.language.clone(), sections },
             pdf_export::Kind::Estimates => pdf_export::Request::Estimates(self.estimate_pdf_input(ctx)),
             pdf_export::Kind::CutReport(report, selection) => {
                 let selected = if selection { self.cut_scope().clone() } else { BTreeSet::new() };
@@ -743,6 +748,7 @@ impl BenchUpApp {
                         tr!("projects.workshop_labels_pdf_saved_and_opened")
                     }
                     (Operation::DrawingsPdf, _) => tr!("drawings.exported"),
+                    (Operation::WorkshopPlanPdf, _) => tr!("plan.exported"),
                     (Operation::EstimatePdf, true) => tr!("projects.estimates_pdf_opened"),
                     (Operation::EstimatePdf, false) => tr!("projects.estimates_pdf_saved"),
                     (Operation::Screenshot, true) => tr!("projects.screenshot_download_started"),
@@ -833,6 +839,7 @@ impl BenchUpApp {
                                 Operation::CutReport(CutReport::WorkshopLabels) => tr!("projects.preparing_workshop_labels_pdf"),
                                 Operation::Screenshot => tr!("projects.exporting_screenshot"),
                                 Operation::DrawingsPdf => tr!("project_files.preparing_pdf"),
+                                Operation::WorkshopPlanPdf => tr!("plan.print"),
                                 Operation::EstimatePdf => tr!("projects.preparing_estimates_pdf"),
                             });
                             if let Some((page,total)) = self.drawings.export_progress() {
