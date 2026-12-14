@@ -1,5 +1,5 @@
 use super::*;
-use benchup_core::{DisplaySettings, FaceStyle, Projection, StandardView};
+use benchup_core::{DisplaySettings, Projection, StandardView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SurfaceView {
@@ -183,10 +183,6 @@ impl BenchUpApp {
         if inset.width() < 30. || inset.height() < VIEW_CONTROL_HEIGHT + 2. {
             return Rect::from_min_size(rect.left_top(), Vec2::ZERO);
         }
-        let styles = [
-            (FaceStyle::Shaded, tr!("design.shape")),
-            (FaceStyle::Materials, tr!("sidebar.materials")),
-        ];
         let views = [
             (QuickView::ThreeD, tr!("viewports.three_d")),
             (
@@ -203,15 +199,8 @@ impl BenchUpApp {
             ),
         ];
         let gap = 6.;
-        let style_width = view_strip_width(ui, styles.map(|(_, label)| label)) + 18. + 4.;
-        let camera_width = view_strip_width(ui, views.map(|(_, label)| label)) + 14. + 4.;
-        let layout = if style_width + gap + camera_width <= inset.width() {
-            egui::Layout::left_to_right(egui::Align::Center)
-        } else {
-            egui::Layout::top_down(egui::Align::Min)
-        };
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
         let camera = &self.doc.camera;
-        let face_style = &mut self.doc.display.face_style;
         let mut requested_view = None;
         let bar = egui::Area::new(egui::Id::unique("viewport-quick-views"))
             .order(egui::Order::Foreground)
@@ -225,20 +214,6 @@ impl BenchUpApp {
                 ui.set_max_width(inset.width());
                 ui.with_layout(layout, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(gap);
-                    view_strip(ui, |ui| {
-                        for (style, label) in styles {
-                            if view_button(
-                                ui,
-                                label,
-                                *face_style == style,
-                                (style == FaceStyle::Materials).then_some(materials_icon),
-                            )
-                            .clicked()
-                            {
-                                *face_style = style;
-                            }
-                        }
-                    });
                     view_strip(ui, |ui| {
                         for (view, label) in views {
                             if view_button(
@@ -332,7 +307,7 @@ impl BenchUpApp {
     }
 }
 
-fn view_strip_width<const N: usize>(ui: &egui::Ui, labels: [&str; N]) -> f32 {
+pub(in crate::app) fn view_strip_width<const N: usize>(ui: &egui::Ui, labels: [&str; N]) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let label_width = labels
         .into_iter()
@@ -347,24 +322,33 @@ fn view_strip_width<const N: usize>(ui: &egui::Ui, labels: [&str; N]) -> f32 {
     label_width + VIEW_STRIP_PADDING + 16. * N as f32 + 2. * N.saturating_sub(1) as f32
 }
 
-fn view_strip(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+pub(in crate::app) fn view_strip(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    view_strip_sized(ui, VIEW_CONTROL_HEIGHT, VIEW_STRIP_INSET, contents);
+}
+
+pub(in crate::app) fn view_strip_sized(
+    ui: &mut egui::Ui,
+    height: f32,
+    inset: i8,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
     let colors = crate::theme::ControlPalette::for_ui(ui);
     egui::Frame::new()
         .fill(colors.surface)
         .stroke(Stroke::new(VIEW_STRIP_BORDER, colors.border))
         .corner_radius(9)
-        .inner_margin(VIEW_STRIP_INSET)
+        .inner_margin(inset)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(2., 3.);
             ui.spacing_mut().button_padding = egui::vec2(8., 2.);
-            ui.spacing_mut().interact_size.y = VIEW_CONTROL_HEIGHT - VIEW_STRIP_PADDING;
+            ui.spacing_mut().interact_size.y = height - 2. * (f32::from(inset) + VIEW_STRIP_BORDER);
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
             ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
             ui.horizontal_wrapped(contents);
         });
 }
 
-fn view_button(
+pub(in crate::app) fn view_button(
     ui: &mut egui::Ui,
     label: &str,
     selected: bool,

@@ -1175,8 +1175,8 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
             Some(inspector_header_action_rect(header.rect, MATERIAL_ADD_WIDTH))
         }
         InspectorHeaderAction::AtRight => Some(Rect::from_center_size(
-            egui::pos2(header.rect.right() - HEADER_ACTION_SIZE / 2., header.rect.center().y),
-            Vec2::splat(HEADER_ACTION_SIZE),
+            egui::pos2(header.rect.right() - parts_header_width(ui) / 2., header.rect.center().y),
+            egui::vec2(parts_header_width(ui), HEADER_ACTION_SIZE),
         )),
     };
     if let Some(rect) = action_rect {
@@ -1295,9 +1295,6 @@ impl SectionContents<InspectorSection> for BenchUpApp {
     fn section_contents(&mut self, ui: &mut egui::Ui, section: InspectorSection, fill_pane: bool) {
         match section {
             InspectorSection::Outliner => self.outliner_contents(ui, fill_pane),
-            InspectorSection::EntityInfo if self.doc.display.face_style == FaceStyle::Materials => {
-                self.material_selection(ui);
-            }
             InspectorSection::EntityInfo => self.entity_info_contents(ui),
             InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
             InspectorSection::Materials => self.materials_contents(ui),
@@ -1329,7 +1326,7 @@ impl SectionContents<InspectorSection> for BenchUpApp {
     fn section_header_action(&mut self, ui: &mut egui::Ui, section: InspectorSection, rect: Rect) {
         let colors = Palette::for_ui(ui);
         match section {
-            InspectorSection::Outliner => self.parts_add_menu(ui, rect),
+            InspectorSection::Outliner => self.parts_header_controls(ui, rect),
             InspectorSection::Materials => {
                 ui.visuals_mut().hyperlink_color = colors.accent;
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -1407,13 +1404,13 @@ mod tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.));
         let cases: [(FaceStyle, Tool, &[InspectorSection]); 7] = [
-            (FaceStyle::Materials, Tool::Select, &[Materials]),
-            (FaceStyle::Shaded, Tool::Select, &[Joints]),
-            (FaceStyle::Wireframe, Tool::Select, &[]),
-            (FaceStyle::HiddenLine, Tool::Select, &[]),
-            (FaceStyle::Monochrome, Tool::Select, &[]),
-            (FaceStyle::Shaded, Tool::Router, &[Router, Joints]),
-            (FaceStyle::Materials, Tool::Router, &[Materials, Router]),
+            (FaceStyle::Materials, Tool::Select, &[Materials, Joints]),
+            (FaceStyle::Shaded, Tool::Select, &[Materials, Joints]),
+            (FaceStyle::Wireframe, Tool::Select, &[Materials, Joints]),
+            (FaceStyle::HiddenLine, Tool::Select, &[Materials, Joints]),
+            (FaceStyle::Monochrome, Tool::Select, &[Materials, Joints]),
+            (FaceStyle::Shaded, Tool::Router, &[Materials, Router, Joints]),
+            (FaceStyle::Materials, Tool::Router, &[Materials, Router, Joints]),
         ];
         for (face_style, tool, expected) in cases {
             app.doc.display.face_style = face_style;
@@ -2397,6 +2394,31 @@ mod tests {
                 areas(&restored.cut_list_sidebar),
                 [vec![vec![Parts]], vec![vec![Stock, Summary, Layout]]]
             );
+        }
+
+        #[test]
+        fn joinery_layout_saves_without_a_model_edit() {
+            use crate::app::joinery_stage::JoinerySection::{Editor, Outliner};
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner]]);
+            assert_eq!(app.joinery_sidebar.areas(InspectorSide::Right), [vec![Editor]]);
+            let design = app.inspector_layout.saved();
+            let cut_list = app.cut_list_sidebar.saved();
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let flushes = storage.flushes;
+            app.joinery_sidebar.dock_section(Editor, InspectorSide::Left, DropTarget {
+                pane: 0, side: Side::Center, index: 1, preview: Rect::NOTHING,
+            });
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushes > flushes);
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            let restored = restored(&storage);
+            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor]]);
+            assert_eq!(restored.inspector_layout.saved(), design);
+            assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
         }
 
         #[test]

@@ -320,7 +320,7 @@ fn walk_rejects_walls_pauses_for_settings_and_revalidates_dimensions() {
     h.frame(vec![], egui::Modifiers::NONE);
     h.click(h.at(DVec3::new(0., 0., 2.)));
     assert!(h.app.walk.person.is_none());
-    assert!(h.app.notice.as_ref().unwrap().0.contains("floor"));
+    assert!(h.app.notice.as_ref().unwrap().text.contains("floor"));
 
     h.app.doc.model = Model::default();
     properties_outline(&mut h.app.doc.model, &[
@@ -352,6 +352,7 @@ fn walk_rejects_walls_pauses_for_settings_and_revalidates_dimensions() {
 #[test]
 fn grain_tool_anchors_on_a_part_and_uses_the_axis_locked_preview() {
     let mut h = Harness::new();
+    h.size.y = 2400.;
     let model = &mut h.app.doc.model;
     properties_outline(model, &[DVec3::ZERO, DVec3::X * 4., DVec3::new(4., 4., 0.), DVec3::Y * 4.]);
     let part = model.make_object(&model.selectable_entities(), false, "Part").unwrap();
@@ -361,7 +362,7 @@ fn grain_tool_anchors_on_a_part_and_uses_the_axis_locked_preview() {
     h.app.selected = BTreeSet::from([part]);
     h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
     h.frame(vec![], egui::Modifiers::NONE);
-    h.app.activate_material_tool(material_tools::MaterialTool::Grain);
+    h.app.set_tool(Tool::GrainDirection);
     assert_eq!(h.app.tool, Tool::GrainDirection);
 
     h.click(h.at(DVec3::new(2., 5., 0.)));
@@ -392,6 +393,7 @@ fn grain_tool_anchors_on_a_part_and_uses_the_axis_locked_preview() {
 #[test]
 fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
     let mut h = Harness::new();
+    h.size.y = 2400.;
     let model = &mut h.app.doc.model;
     let edge = model.add_edge(DVec3::ZERO, DVec3::X * 4.).unwrap();
     let first = model.make_object(&BTreeSet::from([edge]), true, "First").unwrap();
@@ -409,7 +411,7 @@ fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
 
     h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
     h.frame(vec![], egui::Modifiers::NONE);
-    h.app.activate_material_tool(material_tools::MaterialTool::Grain);
+    h.app.set_tool(Tool::GrainDirection);
     h.click(h.at(DVec3::new(2., 0., 0.)));
     assert_eq!(h.app.selected, selection);
     h.key(Key::ArrowRight);
@@ -591,6 +593,9 @@ impl Harness {
         for key in ["outliner", "entity_info",
             "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
+        }
+        for key in ["joints", "material_estimate"] {
+            sidebar::set_section_open(&harness.ctx, key, false);
         }
         harness.frame(vec![], egui::Modifiers::NONE);
         harness.frame(vec![], egui::Modifiers::NONE);
@@ -943,7 +948,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Cut list"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -956,7 +961,15 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 ((bounds.x0 + bounds.x1) / 2.) as f32,
                 ((bounds.y0 + bounds.y1) / 2.) as f32,
             );
+            let previous = h.app.main_section;
             h.click(center);
+            if label == "Joinery" {
+                assert_eq!(h.app.main_section, MainSection::Joinery);
+                assert!(h.app.viewport.is_positive());
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("joinery.wood_joinery"));
+                continue;
+            }
             if label == "Cut list" {
                 assert_eq!(h.app.main_section, MainSection::CutList);
                 assert!(h.app.project.workshop_labels_selection.is_none());
@@ -984,9 +997,84 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 continue;
             }
             assert!(window_commands(&h.click(center)).is_empty(), "{label}");
-            assert_eq!(h.app.main_section, MainSection::Design);
+            assert_eq!(h.app.main_section, previous);
         }
     }
+}
+
+#[test]
+fn app_bar_indicator_slides_and_retargets_between_sections() {
+    let mut h = Harness::new();
+    h.ctx
+        .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
+    let fill = Palette::for_painter(&h.ctx.layer_painter(egui::LayerId::background())).selected;
+    let indicator = |output: egui::FullOutput| {
+        let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
+                Some(rect.rect)
+            }
+            _ => None,
+        });
+        let rect = rects.next().expect("stage indicator");
+        assert!(rects.next().is_none());
+        rect
+    };
+    let cut_list = accessible_control_position(&mut h, "Cut list");
+    let design = indicator(h.frame(vec![], egui::Modifiers::NONE));
+    let start = indicator(h.click(cut_list));
+    assert_eq!(h.app.main_section, MainSection::CutList);
+    assert!(start.center().x >= design.center().x && start.center().x < cut_list.x);
+    let moving = indicator(h.frame(vec![], egui::Modifiers::NONE));
+    assert!(moving.center().x > start.center().x && moving.center().x < cut_list.x);
+
+    h.app.main_section = MainSection::Design;
+    let reversal = indicator(h.frame(vec![], egui::Modifiers::NONE));
+    assert!(reversal.center().x > design.center().x && reversal.center().x < cut_list.x);
+    h.time += 0.2;
+    assert_eq!(indicator(h.frame(vec![], egui::Modifiers::NONE)), design);
+
+    h.app.main_section = MainSection::CutList;
+    h.size.x = 800.;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.time += 0.2;
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let nodes = &frame
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes;
+    let button = |label: &str| {
+        nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label() == Some(label) && node.bounds().is_some_and(|r| r.y1 < 64.)
+            })
+            .unwrap()
+    };
+    let (design_id, _) = *button("Design");
+    let bounds = button("Cut list").1.bounds().unwrap();
+    let compact = indicator(frame);
+    assert_eq!(
+        compact,
+        Rect::from_min_max(
+            egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+            egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+        )
+    );
+
+    h.frame_events(vec![egui::Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Focus,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: design_id,
+            data: None,
+        },
+    )]);
+    h.key(Key::Enter);
+    assert_eq!(h.app.main_section, MainSection::Design);
+    let moving = indicator(h.frame(vec![], egui::Modifiers::NONE));
+    assert!(moving.center().x < compact.center().x);
 }
 
 #[test]
@@ -1318,6 +1406,79 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             assert!(!h.app.project.modified);
             assert!(h.app.doc.history.is_empty());
         }
+    }
+}
+
+#[test]
+fn rail_drag_promotes_menu_items_and_groups_tools_after_hover() {
+    let mut h = Harness::new();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let extrude = text_position(&output, Tool::PushPull.label());
+    let advanced = text_position(&output, tr!("tools.advanced"));
+    h.frame(vec![egui::Event::PointerMoved(advanced)], egui::Modifiers::NONE);
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let offset = menu_text_position(&menu, Tool::Offset.label());
+    let drag = |h: &mut Harness, from: Pos2, to: Pos2| {
+        h.pointer(from, egui::PointerButton::Primary, true, false);
+        h.frame(vec![egui::Event::PointerMoved(from + Vec2::X * 10.)], egui::Modifiers::NONE);
+        h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
+    };
+    let edge = extrude + Vec2::X * 24.;
+    drag(&mut h, offset, edge);
+    h.pointer(edge, egui::PointerButton::Primary, false, false);
+    assert_eq!(&h.app.tool_rail_order[3..5], &[Tool::PushPull, Tool::Offset]);
+
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    h.time += 1.;
+    let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let extrude = text_position(&output, Tool::PushPull.label());
+    let move_button = text_position(&output, Tool::Move.label());
+    drag(&mut h, extrude, move_button);
+    h.time += 0.5;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.pointer(move_button, egui::PointerButton::Primary, false, false);
+    assert!(h.app.rail_groups.iter().any(|g| g.members == [Tool::Move, Tool::PushPull]));
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    h.time += 1.;
+    let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let offset = text_position(&output, Tool::Offset.label());
+    let advanced = text_position(&output, tr!("tools.advanced"));
+    drag(&mut h, offset, advanced);
+    h.time += 0.5;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let scale = menu_text_position(&menu, Tool::Scale.label()) - Vec2::Y * 4.;
+    h.frame(vec![egui::Event::PointerMoved(scale)], egui::Modifiers::NONE);
+    h.pointer(scale, egui::PointerButton::Primary, false, false);
+    assert!(h.app.rail_groups.iter().any(|g| g.members.starts_with(&[Tool::Offset, Tool::Scale])));
+    assert!(tool_rail::valid_layout(&h.app.tool_rail_order, &h.app.rail_groups));
+    assert_eq!(h.app.tool, Tool::Select);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
+fn rail_drag_cancel_leaves_the_source_in_its_menu() {
+    for escape in [false, true] {
+        let mut h = Harness::new();
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let advanced = text_position(&output, tr!("tools.advanced"));
+        h.frame(vec![egui::Event::PointerMoved(advanced)], egui::Modifiers::NONE);
+        let menu = h.frame(vec![], egui::Modifiers::NONE);
+        let source = menu_text_position(&menu, Tool::Scale.label());
+        let groups = h.app.rail_groups.clone();
+        h.pointer(source, egui::PointerButton::Primary, true, false);
+        h.frame(vec![egui::Event::PointerMoved(source + Vec2::X * 12.)], egui::Modifiers::NONE);
+        assert!(egui::DragAndDrop::has_payload_of_type::<tool_rail::RailDrag>(&h.ctx));
+        let end = if escape {
+            h.key(Key::Escape);
+            text_position(&output, Tool::Move.label())
+        } else {
+            h.app.viewport.center()
+        };
+        h.pointer(end, egui::PointerButton::Primary, false, false);
+        assert_eq!(h.app.tool_rail_order, Tool::RAIL);
+        assert_eq!(h.app.rail_groups, groups);
+        assert_eq!(h.app.tool, Tool::Select);
     }
 }
 
@@ -3744,6 +3905,48 @@ fn hovering_the_logo_opens_the_main_menu_and_escape_dismisses_it() {
     );
     h.frame(hover_logo, egui::Modifiers::NONE);
     assert!(egui::Popup::is_any_open(&h.ctx));
+}
+
+#[test]
+fn main_menu_switches_from_start_to_project_commands() {
+    let mut h = Harness::new();
+    h.app.request_project(projects::Action::New, &h.ctx);
+    assert!(h.app.project.start_open);
+    let sections = [tr!("app.edit"), tr!("app.view"), tr!("app.tools")];
+    let project_commands = [tr!("common.save"), tr!("app.save_as"), tr!("app.export")];
+    let menu = h.open_main_menu();
+    menu_text_position(&menu, tr!("app.help"));
+    for label in sections {
+        assert!(find_text_position(&menu, label).is_none(), "{label}");
+    }
+    h.click(menu_text_position(&menu, tr!("app.file")));
+    let file = h.frame(vec![], egui::Modifiers::NONE);
+    for label in [tr!("common.open"), tr!("app.settings"), tr!("app.import")] {
+        menu_text_position(&file, label);
+    }
+    for label in project_commands {
+        assert!(find_text_position(&file, label).is_none(), "{label}");
+    }
+    h.frame(vec![egui::Event::PointerMoved(menu_text_position(&file, tr!("app.import")))], egui::Modifiers::NONE);
+    let import = h.frame(vec![], egui::Modifiers::NONE);
+    for label in [tr!("app.sketchup_skp"), tr!("app.stl_stl_millimetres"), tr!("app.wavefront_obj_obj_metres"), tr!("app.dxf_2d_dxf")] {
+        menu_text_position(&import, label);
+    }
+
+    h.key(Key::Escape);
+    let blank = accessible_control_position(&mut h, tr!("start.blank"));
+    h.click(blank);
+    assert!(!h.app.project.start_open);
+    let menu = h.open_main_menu();
+    for label in sections {
+        menu_text_position(&menu, label);
+    }
+    h.click(menu_text_position(&menu, tr!("app.file")));
+    let file = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&file, tr!("app.new_project"));
+    for label in project_commands {
+        menu_text_position(&file, label);
+    }
 }
 
 #[test]
@@ -6627,13 +6830,13 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     // Make all sections accessible in the viewport without scrolling.
     h.size.y = 2600.;
     let materials = tr!("design.project_materials").to_uppercase();
-    let hint = tr!("design.select_parts_for_materials");
+    let hint = tr!("app.select_an_entity_to_see_its_details");
     let geometry_hint = tr!("app.select_an_entity_to_see_its_details");
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let selection_y = text_position(&output, "SELECTION").y;
     let hint_y = text_position(&output, hint).y;
-    assert!(selection_y < hint_y && hint_y < text_position(&output, &materials).y);
-    assert!(find_text_position(&output, geometry_hint).is_none());
+    assert!(selection_y < hint_y);
+    assert!(find_text_position(&output, geometry_hint).is_some());
 
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Axes"));
@@ -6656,11 +6859,11 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, hint);
-    assert!(find_text_position(&output, "JOINTS").is_none());
+    assert!(find_text_position(&output, "JOINTS").is_some());
     h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&output, &materials).is_none());
-    assert!(find_text_position(&output, hint).is_none());
+    assert!(find_text_position(&output, &materials).is_some());
+    assert!(find_text_position(&output, hint).is_some());
     text_position(&output, geometry_hint);
     h.click(text_position(&output, "JOINTS"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6730,7 +6933,7 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     // A section alone in its area opens automatically and cannot collapse.
     h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, tr!("design.select_parts_for_materials"));
+    text_position(&output, tr!("app.select_an_entity_to_see_its_details"));
 
     let from = text_position(&output, "SELECTION");
     let materials = tr!("design.project_materials").to_uppercase();
@@ -6769,7 +6972,7 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
     h.size.y = 2000.;
     let materials = tr!("design.project_materials").to_uppercase();
-    let hint = tr!("design.select_parts_for_materials");
+    let hint = tr!("app.select_an_entity_to_see_its_details");
     h.ctx
         .style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.2);
     for _ in 0..30 {
@@ -7228,13 +7431,39 @@ fn selection_heading_stays_visible_in_shape_and_materials_modes() {
                 "1234 × 280 × 19",
                 "Material",
                 "Stock, mm",
-                "Surface area",
                 "Treatment details",
             ] {
                 assert!(find_text_position(&output, label).is_none(), "{label}");
             }
         }
     }
+}
+
+#[test]
+fn empty_selection_heading_keeps_the_selected_height_and_centers_its_label() {
+    let mut h = Harness::new();
+    let part = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+    let draw = |h: &mut Harness, selected: bool| {
+        h.app.selected = if selected { BTreeSet::from([part]) } else { BTreeSet::new() };
+        let mut bounds = Rect::NOTHING;
+        let output = h.ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(300.);
+            bounds = ui.scope(|ui| h.app.sidebar_selection_heading(ui, selected.then_some(part)))
+                .response.rect;
+        });
+        (bounds, output)
+    };
+    let (selected, _) = draw(&mut h, true);
+    let (empty, output) = draw(&mut h, false);
+    assert!((selected.height() - empty.height()).abs() < 1.);
+    let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == tr!("app.nothing_selected") => Some(text),
+        _ => None,
+    }).unwrap();
+    let content_center = empty.center().y;
+    assert!((text.pos.y + text.galley.size().y / 2. - content_center).abs() < 2.,
+        "label {:?}, size {:?}, empty {:?}, selected {:?}, center {}",
+        text.pos, text.galley.size(), empty, selected, content_center);
 }
 
 #[test]
@@ -9075,4 +9304,26 @@ fn exports_contain_only_model_geometry() {
     );
     let vertices = shown.lines().filter(|line| line.starts_with("v ")).count();
     assert_eq!(vertices, 2, "only the model's own two vertices are exported");
+}
+
+#[test]
+fn project_start_cards_and_units_work_at_two_window_widths() {
+    for width in [1440., 800.] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        h.app.request_project(projects::Action::New, &h.ctx);
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        for label in ["BenchUp", "Start a project", "Bookshelf", tr!("projects.recent_projects")] {
+            assert!(find_text_position(&frame,label).is_some(), "{width}: {label}");
+        }
+        assert!(find_text_position(&frame,"Design").is_none());
+        let unit = find_text_position(&frame,"Inches (in)").unwrap();
+        h.click(unit);
+        assert_eq!(h.app.general_settings.default_units.length, benchup_core::LengthUnit::Inches);
+        let card = accessible_control_position(&mut h,"Hall bench");
+        h.click(card);
+        assert!(!h.app.project.start_open);
+        assert_eq!(h.app.doc.name,"Hall bench");
+        assert_eq!(h.app.doc.model.objects.len(),12);
+    }
 }

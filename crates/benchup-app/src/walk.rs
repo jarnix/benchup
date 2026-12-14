@@ -371,10 +371,11 @@ impl BenchUpApp {
         let person = self.walk.person.as_mut().unwrap();
         if alt && !self.walk.alt_down {
             if !person.toggle_sit(&self.walk.world, &settings) {
-                self.notice = Some((
-                    tr!("walk.cannot_change_posture_here_check_head_clearance_and_floor_support").into(),
-                    now + 5.,
-                ));
+                self.notice = Some(ViewportNotice {
+                    text: tr!("walk.cannot_change_posture_here_check_head_clearance_and_floor_support").into(),
+                    until: now + 5.,
+                    placement: NoticePlacement::BelowControls,
+                });
             }
             self.walk.sitting = person.sitting;
         }

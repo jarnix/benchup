@@ -837,6 +837,8 @@ impl BenchUpApp {
             );
         }
         let mut grain_edit = None;
+        let mut clear_grain = false;
+        let mut choose_grain = false;
         let mut treatment_edit = None;
         let mut apply_identical = false;
         ui.add_enabled_ui(editable, |ui| {
@@ -855,6 +857,10 @@ impl BenchUpApp {
                         ],
                         grain,
                     );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    choose_grain = ui.button(tr!("grain_direction.set_direction")).clicked();
+                    clear_grain = ui.button(tr!("grain_direction.clear")).clicked();
                 });
             });
             field(
@@ -943,6 +949,11 @@ impl BenchUpApp {
         });
         if let Some(index) = grain_edit {
             self.apply_part_grain(&objects, index, ui.ctx());
+        }
+        if clear_grain {
+            self.edit_grain(objects.iter().copied().collect(), None, ui.ctx());
+        } else if choose_grain {
+            self.set_tool(Tool::GrainDirection);
         }
         if let Some(edit) = treatment_edit {
             self.apply_treatment_edit(&objects, edit, ui.ctx());

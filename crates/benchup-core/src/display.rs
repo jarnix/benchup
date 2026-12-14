@@ -5,8 +5,8 @@ pub enum FaceStyle {
     Wireframe,
     HiddenLine,
     Monochrome,
-    #[default]
     Shaded,
+    #[default]
     Materials,
 }
 impl FaceStyle {

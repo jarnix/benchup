@@ -695,7 +695,13 @@ impl BenchUpApp {
                 self.fasteners.open = false;
             }
         }
-        if self.joinery.open {
+        if self.main_section == MainSection::Joinery {
+            let members = self.selected_fastener_pair(ctx);
+            if self.joinery_dialog.members != members {
+                self.joinery_dialog = joinery::Dialog::default();
+                self.joinery_dialog.members = members;
+            }
+        } else if self.joinery.open {
             if self.joinery_dialog.members.is_none() {
                 self.joinery_dialog.members = self.selected_fastener_pair(ctx);
             }
@@ -706,7 +712,7 @@ impl BenchUpApp {
         if !self.fasteners.open {
             self.fastener_dialog = Default::default();
         }
-        if !self.joinery.open {
+        if self.main_section != MainSection::Joinery && !self.joinery.open {
             self.joinery_dialog = Default::default();
         }
     }

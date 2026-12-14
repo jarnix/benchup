@@ -667,8 +667,12 @@ impl BenchUpApp {
         }
     }
 
+    fn joint_editor_active(&self) -> bool {
+        self.joinery.open || (self.main_section == MainSection::Joinery && self.joinery_dialog.members.is_some())
+    }
+
     pub(super) fn joinery_edit_members(&self) -> Option<[u64; 2]> {
-        if !self.joinery.open || self.history_preview.is_some() { return None; }
+        if !self.joint_editor_active() || self.history_preview.is_some() { return None; }
         let mut members = self.joinery_dialog.members?;
         if self.joinery.reverse { members.swap(0, 1); }
         Some(members)
@@ -680,7 +684,7 @@ impl BenchUpApp {
 
     fn joint_markers(&self, rect: Rect) -> Vec<(u64, Pos2)> {
         // The display toggle controls joint guides; edit icons stay available.
-        if self.joinery.open || self.history_preview.is_some() {
+        if self.joint_editor_active() || self.history_preview.is_some() {
             return Vec::new();
         }
         self.doc.model.connections.iter().filter_map(|(id, connection)| {
@@ -778,7 +782,6 @@ impl BenchUpApp {
         self.navigate_context(parent, ctx);
         self.selected = pair;
         self.open_joinery(ctx);
-        sidebar::set_section_open(ctx, "connections/wood_joinery", true);
         true
     }
     pub(super) fn open_joinery(&mut self, ctx: &egui::Context) {
@@ -791,7 +794,16 @@ impl BenchUpApp {
         };
         self.fasteners.open = false;
         self.close_router();
-        self.joinery.open = true;
+        if self.main_section != MainSection::Joinery {
+            self.joinery.open = true;
+        }
+        let section = if self.main_section == MainSection::Joinery {
+            use sidebar::DockSection;
+            joinery_stage::JoinerySection::Editor.key()
+        } else {
+            "connections/wood_joinery"
+        };
+        sidebar::set_section_open(ctx, section, true);
         self.inspector = true;
         self.set_tool(Tool::Select);
     }
@@ -960,32 +972,7 @@ impl BenchUpApp {
                 .auto_shrink([false, false]),
         ).show(ui, |ui| {
             sidebar::inspector_section(ui, tr!("joinery.wood_joinery"), "connections/wood_joinery", true, |ui| {
-        ui.text_weak(tr!("joinery.create_a_dynamic_relation_moving_either_board_updates"));
-                    let Some(members)=self.joinery_dialog.members else {
-                        ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));return;
-                    };
-                    self.joint_connections(ui,members);
-                    if !self.doc.model.has_joinery_between(members) {
-                        ui.separator();
-                        let eligible = self.fastener_pair_eligible(&ctx, members);
-                        if !eligible { warning(ui, self.fastener_pair_block_reason(&ctx, members)); }
-                        ui.add_enabled_ui(eligible, |ui| {
-                            ui.checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
-                            let mut ordered = members;
-                            if self.joinery.reverse { ordered.swap(0, 1); }
-                            fields(ui, &mut self.joinery.settings, &self.doc.model, ordered,
-                                &mut self.joinery_dialog.orientations, self.joinery_dialog.diagnostics.revision, true);
-                        });
-                        if eligible && self.refresh_joint_preview() { ctx.request_repaint(); }
-                        if ui.add_enabled(eligible, Self::menu_item_button(
-                            ui, tr!("joinery.create_joinery"), Some("connections/wood_joinery"))
-                            .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y))).clicked() {
-                            self.apply_joint_preview(&ctx);
-                        }
-                        if let Some(Preview { result: Err(error), .. }) = &self.joinery_dialog.preview {
-                            warning(ui, error);
-                        }
-                    }
+                self.wood_joinery_contents(ui);
             });
         });
         sidebar::remember_scroll(
@@ -993,6 +980,36 @@ impl BenchUpApp {
             "connections/wood_joinery",
             scroll.state.clamped_offset(),
         );
+    }
+    pub(super) fn wood_joinery_contents(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.text_weak(tr!("joinery.create_a_dynamic_relation_moving_either_board_updates"));
+        let Some(members) = self.joinery_dialog.members else {
+            ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));
+            return;
+        };
+        self.joint_connections(ui, members);
+        if !self.doc.model.has_joinery_between(members) {
+            ui.separator();
+            let eligible = self.fastener_pair_eligible(&ctx, members);
+            if !eligible { warning(ui, self.fastener_pair_block_reason(&ctx, members)); }
+            ui.add_enabled_ui(eligible, |ui| {
+                ui.checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
+                let mut ordered = members;
+                if self.joinery.reverse { ordered.swap(0, 1); }
+                fields(ui, &mut self.joinery.settings, &self.doc.model, ordered,
+                    &mut self.joinery_dialog.orientations, self.joinery_dialog.diagnostics.revision, true);
+            });
+            if eligible && self.refresh_joint_preview() { ctx.request_repaint(); }
+            if ui.add_enabled(eligible, Self::menu_item_button(
+                ui, tr!("joinery.create_joinery"), Some("connections/wood_joinery"))
+                .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y))).clicked() {
+                self.apply_joint_preview(&ctx);
+            }
+            if let Some(Preview { result: Err(error), .. }) = &self.joinery_dialog.preview {
+                warning(ui, error);
+            }
+        }
     }
     pub(super) fn paint_joinery(&self, p: &egui::Painter, rect: Rect) {
         if let Some(evaluation) = &self.joinery_geometry.result {
@@ -1015,7 +1032,7 @@ impl BenchUpApp {
         }
     }
     fn active_joint_preview(&self) -> Option<&Preview> {
-        if !self.joinery.open || !self.doc.display.joinery_preview || self.history_preview.is_some()
+        if !self.joint_editor_active() || !self.doc.display.joinery_preview || self.history_preview.is_some()
             || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()) { return None; }
         let mut members = self.joinery_dialog.members?;
         if self.joinery.reverse { members.swap(0, 1); }
@@ -1147,6 +1164,24 @@ mod tests {
         app.project.modified = false;
         app.selected = BTreeSet::from(members);
         (app, egui::Context::default(), members)
+    }
+
+    #[test]
+    fn joinery_stage_follows_selection_and_discards_the_previous_draft() {
+        let (mut app, ctx, members) = fixture();
+        app.main_section = MainSection::Joinery;
+        app.connection_sidebar_selection(&ctx);
+        assert_eq!(app.joinery_dialog.members, Some(members));
+        assert!(app.refresh_joint_preview());
+        app.selected.remove(&members[0]);
+        app.connection_sidebar_selection(&ctx);
+        assert!(app.joinery_dialog.members.is_none());
+        assert!(app.joinery_dialog.preview.is_none());
+        app.selected.insert(members[0]);
+        app.connection_sidebar_selection(&ctx);
+        app.refresh_joint_preview();
+        assert!(app.apply_joint_preview(&ctx));
+        assert!(app.doc.model.has_joinery_between(members));
     }
 
     #[test]

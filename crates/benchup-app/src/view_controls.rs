@@ -189,7 +189,6 @@ impl BenchUpApp {
         self.tags_menu_open = open;
         if !open {
             self.tag_rename = None;
-            self.tag_color_edit = None;
         }
     }
 

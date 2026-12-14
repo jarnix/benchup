@@ -37,6 +37,15 @@ impl BenchUpApp {
 
     pub(super) fn context_action(&mut self, ctx: &egui::Context, action: ContextAction) {
         use ContextAction::*;
+        // Placement needs a laid-out modeling viewport for picking and projection.
+        if self.main_section == MainSection::CutList
+            && matches!(action, Duplicate | Paste | AutomaticFasteners)
+        {
+            self.main_section = MainSection::Design;
+            self.pending_viewport_action = Some(action);
+            ctx.request_repaint();
+            return;
+        }
         let locked = self.doc.model.selection_protected(&self.selected);
         if !matches!(action, ContextAction::Copy) {
             self.last_move_copy = None;

@@ -77,19 +77,9 @@ pub(super) enum GrainChoice {
 
 impl BenchUpApp {
     pub(super) fn sync_material_tools(&mut self) {
-        if self.doc.display.face_style == FaceStyle::Materials {
-            if self.tool_before_materials.is_none() {
-                let choice = self
-                    .material_tool
-                    .or_else(|| MaterialTool::from_tool(self.tool, self.paint_target))
-                    .unwrap_or_default();
-                self.tool_before_materials = Some((self.tool, self.paint_target));
-                self.activate_material_tool(choice);
-            }
-        } else if let Some((tool, target)) = self.tool_before_materials.take() {
-            self.paint_target = target;
-            self.set_tool(tool);
-        }
+        // Legacy material mode must never replace the Design toolbar or tool.
+        self.tool_before_materials = None;
+        self.material_tool = None;
     }
 
     pub(super) fn activate_material_tool(&mut self, choice: MaterialTool) {

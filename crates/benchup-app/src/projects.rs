@@ -49,6 +49,8 @@ pub(super) enum Operation {
 }
 
 pub(super) struct Project {
+    pub start_open: bool,
+    pub start_units_chosen: bool,
     pub path: Option<PathBuf>,
     pub recent: Vec<RecentProject>,
     pub import_format: String,
@@ -84,6 +86,8 @@ pub(super) struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            start_open: false,
+            start_units_chosen: false,
             path: None,
             recent: Vec::new(),
             import_format: "skp".into(),
@@ -114,7 +118,15 @@ impl Default for Project {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct RecentProject {
-    name: String,
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) preview: Option<project_files::Thumbnail>,
+    #[serde(default)]
+    pub(super) last_used: Option<u64>,
+    #[serde(default)]
+    pub(super) size_mm: Option<[u64; 3]>,
+    #[serde(default)]
+    pub(super) parts: Option<usize>,
     path: Option<PathBuf>,
     server: Option<(String, String)>,
     browser_file: Option<String>,
@@ -131,7 +143,7 @@ impl RecentProject {
         other.path.is_none() && other.browser_file.is_none() && self.server == other.server
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn description(&self) -> String {
+    pub(super) fn description(&self) -> String {
         let location = if let Some(path) = &self.path { path.display().to_string() }
         else if let Some(file) = &self.browser_file { tr!("projects.browser_file_browser_hides_the_full_path_reselect", file = file) }
         else { String::new() };
@@ -154,6 +166,10 @@ impl Project {
 
 impl BenchUpApp {
     pub(super) fn remember_recent_project(&mut self, browser_file: Option<(String, String)>) {
+        self.remember_recent_preview(browser_file,None);
+    }
+
+    fn remember_recent_preview(&mut self, browser_file: Option<(String, String)>, preview: Option<project_files::Thumbnail>) {
         let path = self.project.path.clone().map(|path| {
             #[cfg(not(target_arch = "wasm32"))]
             { std::fs::canonicalize(&path).unwrap_or(path) }
@@ -164,7 +180,10 @@ impl BenchUpApp {
             (link.server.trim_end_matches('/').to_owned(), link.id.clone()));
         if path.is_none() && server.is_none() && browser_file.is_none() { return; }
         let (browser_file, browser_identity) = browser_file.map_or((None, None), |(name, identity)| (Some(name), Some(identity)));
-        let entry = RecentProject { name: self.doc.name.clone(), path, server, browser_file, browser_identity };
+        let size_mm = self.doc.model.bounds().map(|(lo, hi)| (hi - lo).to_array().map(|v| (v * 1000.).round() as u64));
+        let entry = RecentProject {
+            preview, last_used: Some(sharing::now_timestamp()), size_mm,
+            parts: Some(self.doc.model.objects.len()), name: self.doc.name.clone(), path, server, browser_file, browser_identity };
         self.project.recent.retain(|old| !entry.same_identity(old));
         self.project.recent.insert(0, entry);
         self.project.recent.truncate(10);
@@ -222,6 +241,8 @@ impl BenchUpApp {
         path: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
+        if self.project.start_open { self.main_section = MainSection::Design; }
+        self.project.start_open = false;
         self.reset_image_project();
         self.router_editor = Default::default();
         self.fasteners.open=false;
@@ -263,7 +284,6 @@ impl BenchUpApp {
         self.object_rename = None;
         self.new_tag_name.clear();
         self.tag_rename = None;
-        self.tag_color_edit = None;
         self.help = false;
         self.about = false;
         self.entity_cache = renderer::EntityCache::default();
@@ -309,7 +329,10 @@ impl BenchUpApp {
                 self.project.operation = Operation::Open;
                 self.project.pending = Some(project_files::open_path(ctx, path));
             }
-            Action::New => self.new_model(ctx),
+            Action::New => {
+                self.new_model(ctx);
+                self.project.start_open = true;
+            }
             Action::Open => {
                 self.project.operation = Operation::Open;
                 self.project.pending = Some(project_files::open(ctx));
@@ -318,14 +341,9 @@ impl BenchUpApp {
             Action::Recent(index) => {
                 let Some(entry) = self.project.recent.get(index).cloned() else { return; };
                 if let Some(path) = entry.path {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        self.project.operation = Operation::Open;
-                        self.project.pending = Some(project_files::open_path(ctx, path));
-                        return;
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    let _ = path;
+                    self.project.operation = Operation::Open;
+                    self.project.pending = Some(project_files::open_path(ctx, path));
+                    return;
                 }
                 if entry.browser_file.is_some() {
                     self.say(ctx, &tr!("projects.reselect_to_reopen_this_browser_file", entry.name));
@@ -626,11 +644,11 @@ impl BenchUpApp {
         let snapshot = self.project.snapshot.take();
         let (result, browser_file) = match result {
             #[cfg(target_arch = "wasm32")]
-            Ok(Outcome::BrowserOpened(doc, name, identity)) => (Ok(Outcome::Opened(doc, None)), Some((name, identity))),
+            Ok(Outcome::BrowserOpened(doc, name, identity, preview)) => (Ok(Outcome::Opened(doc, None, preview)), Some((name, identity))),
             other => (other, None),
         };
         match result {
-            Ok(Outcome::Opened(mut doc, path)) => {
+            Ok(Outcome::Opened(mut doc, path, preview)) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let reloading = matches!(operation, Operation::Reload);
                 #[cfg(target_arch = "wasm32")]
@@ -640,7 +658,7 @@ impl BenchUpApp {
                 }
                 self.replace_project(*doc, path, ctx);
                 if !reloading {
-                    self.remember_recent_project(browser_file);
+                    self.remember_recent_preview(browser_file, preview);
                 }
                 self.say(
                     ctx,
@@ -651,7 +669,7 @@ impl BenchUpApp {
                     },
                 );
             }
-            Ok(Outcome::Saved(path)) => {
+            Ok(Outcome::Saved(path, preview)) => {
                 let downloaded = cfg!(target_arch = "wasm32") && path.is_none();
                 let modified = serde_json::to_string(&self.doc).ok() != snapshot;
                 if let Some(path) = &path {
@@ -662,6 +680,11 @@ impl BenchUpApp {
                 }
                 self.project.path = path;
                 self.remember_project_file();
+                let browser_file = downloaded.then(|| {
+                    let name = project_files::file_name(&self.doc.name);
+                    (name.clone(), name)
+                });
+                self.remember_recent_preview(browser_file, preview);
                 self.project.modified = modified;
                 self.say(
                     ctx,
@@ -678,6 +701,11 @@ impl BenchUpApp {
                 }
             }
             Ok(Outcome::Imported { model, selected, recovered }) => {
+                if self.project.start_open {
+                    self.main_section = MainSection::Design;
+                    self.doc.display.units = self.general_settings.default_units;
+                    self.project.start_open = false;
+                }
                 let before = std::mem::replace(&mut self.doc.model, *model);
                 self.set_tool(Tool::Select);
                 self.selected = selected;

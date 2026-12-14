@@ -59,6 +59,7 @@ struct Outliner<'a> {
     by_material: bool,
     filtered_objects: Option<&'a BTreeSet<u64>>,
     selected: &'a BTreeSet<u64>,
+    reveal: Option<u64>,
     entities: &'a renderer::EntityCache,
     action: Option<OutlinerAction>,
     hover: Option<u64>,
@@ -1147,6 +1148,9 @@ impl Outliner<'_> {
             );
             return response.accessible_name(name);
         };
+        if self.reveal == Some(id) && !ui.clip_rect().contains_rect(response.rect) {
+            response.scroll_to_me(None);
+        }
         let response = response
             .accessible_name(tr!(
                 "outliner.entity_accessibility",
@@ -2068,6 +2072,7 @@ mod tests {
             ),
         ] {
             app.doc.display.face_style = mode;
+                app.parts_by_material = mode == FaceStyle::Materials;
             let output = ctx.run_test_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(292., 650.))),
@@ -2333,6 +2338,7 @@ mod tests {
 
         for mode in [FaceStyle::Shaded, FaceStyle::Materials] {
             app.doc.display.face_style = mode;
+                app.parts_by_material = mode == FaceStyle::Materials;
             let ctx = egui::Context::default();
             set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
             let output = ctx.run_test_ui(
@@ -2393,6 +2399,7 @@ mod tests {
             set_section_open(&ctx, &format!("outliner_object/{group}"), true);
             for mode in [FaceStyle::Materials, FaceStyle::Shaded] {
                 app.doc.display.face_style = mode;
+                app.parts_by_material = mode == FaceStyle::Materials;
                 let output = ctx.run_test_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(292., 600.))),
@@ -2848,6 +2855,25 @@ fn component_library_row(
 }
 
 impl BenchUpApp {
+    pub(super) fn parts_header_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let add = Rect::from_min_max(
+            egui::pos2(rect.right() - 32., rect.top()), rect.max);
+        let toggle = Rect::from_center_size(
+            egui::pos2((rect.left() + add.left() - 4.) / 2., rect.center().y),
+            egui::vec2(add.left() - 4. - rect.left(), 28.),
+        );
+        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(toggle)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)));
+        super::super::viewports::quick_views::view_strip_sized(&mut controls, 28., 1, |ui| {
+            for (value, label) in [(false, tr!("design.shape")), (true, tr!("sidebar.materials"))] {
+                if super::super::viewports::quick_views::view_button(ui, label, self.parts_by_material == value, None).clicked() {
+                    self.parts_by_material = value;
+                }
+            }
+        });
+        self.parts_add_menu(ui, add);
+    }
+
     pub(super) fn parts_add_menu(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let label = tr!("outliner.place_component");
         let button = ui.interact(rect, ui.make_persistent_id("parts_add"), Sense::click_and_drag())
@@ -3005,6 +3031,15 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
+        self.outliner_contents_with_reveal(ui, fill_pane, None);
+    }
+
+    pub(in crate::app) fn outliner_contents_with_reveal(
+        &mut self,
+        ui: &mut egui::Ui,
+        fill_pane: bool,
+        reveal: Option<u64>,
+    ) {
         let hint = tr!("design.find_part");
         let colors = Palette::for_ui(ui);
         let text_colors = PartsTextColors::for_ui(ui);
@@ -3117,10 +3152,11 @@ impl BenchUpApp {
             part_counts: &self.outliner_cache.part_counts,
             measurements: &mut self.outliner_cache.measurements,
             units: self.doc.display.units,
-            by_material: self.doc.display.face_style == FaceStyle::Materials,
+            by_material: self.parts_by_material,
             paint: &self.outliner_cache.paint,
             filtered_objects: filtered_objects.as_ref(),
             selected: &self.selected,
+            reveal,
             entities: &self.outliner_cache.entities,
             action: None,
             hover: None,
@@ -3364,7 +3400,7 @@ impl BenchUpApp {
             .map(|id| model.objects[&id].entities.clone())
             .unwrap_or_else(|| model.root_entities());
         let visible = cache.filtered_objects.as_ref();
-        let by_material = self.doc.display.face_style == FaceStyle::Materials;
+        let by_material = self.parts_by_material;
         let mut groups = part_groups(
             model,
             &siblings,

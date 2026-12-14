@@ -117,12 +117,16 @@ mod scale_tool;
 mod precision;
 #[path = "projects.rs"]
 mod projects;
+#[path = "project_start.rs"]
+mod project_start;
 #[path = "drawing_groups.rs"]
 mod drawing_groups;
 #[path = "sketch_tool.rs"]
 mod sketch_tool;
 #[path = "joinery.rs"]
 mod joinery;
+#[path = "joinery_stage.rs"]
+mod joinery_stage;
 #[path = "router.rs"]
 mod router;
 #[path = "wood_glue.rs"]
@@ -220,11 +224,11 @@ impl MainSection {
     }
 
     fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::CutList)
+        matches!(self, Self::Design | Self::Joinery | Self::CutList)
     }
 
     fn has_modeling_tools(self) -> bool {
-        matches!(self, Self::Design)
+        matches!(self, Self::Design | Self::Joinery)
     }
 
     fn icon(self) -> Option<&'static str> {
@@ -437,6 +441,19 @@ struct ObjectCreation {
 #[derive(Clone, Copy)]
 struct RailSeparatorDrag(usize);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NoticePlacement {
+    BelowControls,
+    Center,
+}
+
+#[derive(Debug)]
+struct ViewportNotice {
+    text: String,
+    until: f64,
+    placement: NoticePlacement,
+}
+
 pub struct BenchUpApp {
     scale_cage: scale_tool::Cage,
     #[cfg(not(target_arch = "wasm32"))]
@@ -468,6 +485,7 @@ pub struct BenchUpApp {
     space_mouse: space_mouse::SpaceMouse,
     drawing_tool: Tool,
     tool_rail_order: Vec<Tool>,
+    rail_groups: Vec<tool_rail::RailGroup>,
     // Boundaries between tool slots, including before the first and after the last.
     tool_rail_separators: Vec<usize>,
     measurement_tool: Tool,
@@ -488,8 +506,10 @@ pub struct BenchUpApp {
     selection_toolbar: selection_toolbar::SelectionToolbar,
     outliner_anchor: Option<u64>,
     outliner_filter: String,
+    parts_by_material: bool,
     outliner_cache: sidebar::OutlinerCache,
     focus_outliner_search: bool,
+    pending_viewport_action: Option<ContextAction>,
     line_start: Option<DVec3>,
     grain_anchor: Option<grain_direction::Anchor>,
     line_group: Option<u64>,
@@ -570,6 +590,7 @@ pub struct BenchUpApp {
     inspector_layout: sidebar::InspectorLayout,
     /// The Cut list stage's sidebars, docked like Design's but laid out separately.
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
+    joinery_sidebar: sidebar::SidebarLayout<joinery_stage::JoinerySection>,
     component_filter: String,
     new_tag_name: String,
     tag_rename: Option<(u64, String)>,
@@ -580,7 +601,7 @@ pub struct BenchUpApp {
     about: bool,
     release_notes: crate::release_notes::ReleaseNotes,
     shortcut_filter: String,
-    notice: Option<(String, f64)>,
+    notice: Option<ViewportNotice>,
     dirty_since: Option<f64>,
     save_error: Option<String>,
     storage_recovery: bool,
@@ -617,11 +638,12 @@ impl BenchUpApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         apply(&cc.egui_ctx);
         restore_preference(&cc.egui_ctx, cc.storage);
-        let (doc, error) = match storage::load() {
-            Ok(doc) => (doc.unwrap_or_default(), None),
-            Err(e) => (Document::default(), Some(e)),
+        let (doc, error, first_launch) = match storage::load() {
+            Ok(doc) => { let first_launch = doc.is_none(); (doc.unwrap_or_default(), None, first_launch) },
+            Err(e) => (Document::default(), Some(e), false),
         };
         let mut app = Self::with_document(doc, error, renderer::install(cc));
+        app.project.start_open = first_launch;
         app.screenshot_gpu = cc
             .wgpu_render_state
             .as_ref()
@@ -699,6 +721,7 @@ impl BenchUpApp {
             space_mouse: Default::default(),
             drawing_tool: Tool::Line,
             tool_rail_order: Tool::RAIL.to_vec(),
+            rail_groups: tool_rail::default_groups(Tool::Line, Tool::Scale),
             tool_rail_separators: tool_rail::DEFAULT_SEPARATORS.to_vec(),
             measurement_tool: Tool::Dimensions,
             solid_tool: Tool::Union,
@@ -718,8 +741,10 @@ impl BenchUpApp {
             selection_toolbar: Default::default(),
             outliner_anchor: None,
             outliner_filter: String::new(),
+            parts_by_material: false,
             outliner_cache: Default::default(),
             focus_outliner_search: false,
+            pending_viewport_action: None,
             line_start: None,
             grain_anchor: None,
             line_group: None,
@@ -794,6 +819,7 @@ impl BenchUpApp {
             inspector_order: sidebar::InspectorSection::ALL,
             inspector_layout: sidebar::InspectorLayout::default(),
             cut_list_sidebar: Default::default(),
+            joinery_sidebar: Default::default(),
             component_filter: String::new(),
             new_tag_name: String::new(),
             tag_rename: None,
@@ -804,11 +830,10 @@ impl BenchUpApp {
             about: false,
             release_notes: crate::release_notes::ReleaseNotes::default(),
             shortcut_filter: String::new(),
-            notice: error.map(|e| {
-                (
-                    tr!("app.could_not_restore_your_model_a_new_workspace", e = e),
-                    30.,
-                )
+            notice: error.map(|e| ViewportNotice {
+                text: tr!("app.could_not_restore_your_model_a_new_workspace", e = e),
+                until: 30.,
+                placement: NoticePlacement::BelowControls,
             }),
             dirty_since: None,
             save_error: None,
@@ -889,7 +914,14 @@ impl BenchUpApp {
         self.document_model_dirty = dirty;
     }
     fn say(&mut self, ctx: &egui::Context, text: impl Into<String>) {
-        self.notice = Some((text.into(), ctx.input(|i| i.time) + 5.));
+        self.say_at(ctx, text, NoticePlacement::BelowControls);
+    }
+    fn say_at(&mut self, ctx: &egui::Context, text: impl Into<String>, placement: NoticePlacement) {
+        self.notice = Some(ViewportNotice {
+            text: text.into(),
+            until: ctx.input(|i| i.time) + 5.,
+            placement,
+        });
         ctx.request_repaint_after(Duration::from_secs(5));
     }
     fn set_tool(&mut self, tool: Tool) {
@@ -924,6 +956,9 @@ impl BenchUpApp {
             self.router_editor = Default::default();
         }
         self.tool = tool;
+        if let Some(group) = self.rail_groups.iter_mut().find(|g| g.members.contains(&tool)) {
+            group.choice = tool;
+        }
         if self.tool_before_materials.is_some()
             && let Some(choice) = material_tools::MaterialTool::from_tool(tool, self.paint_target)
         {
@@ -1252,7 +1287,7 @@ impl BenchUpApp {
             ..Document::default()
         };
         doc.display.units = self.general_settings.default_units;
-        doc.display.face_style = benchup_core::FaceStyle::Shaded;
+        doc.display.face_style = benchup_core::FaceStyle::Materials;
         self.replace_project(doc, None, ctx);
         self.main_section = MainSection::Design;
         self.inspector = true;
@@ -1260,7 +1295,7 @@ impl BenchUpApp {
             sidebar::set_section_open(ctx, section.id(), true);
         }
         ctx.request_repaint();
-        self.say(ctx, tr!("app.new_project_ready"));
+        self.say_at(ctx, tr!("app.new_project_ready"), NoticePlacement::Center);
     }
     fn fit_viewport_bounds(&mut self, bounds: Option<(DVec3, DVec3)>) {
         let viewport = self.viewport;
@@ -2668,7 +2703,7 @@ impl BenchUpApp {
         self.push_pull_modifier_down = ctx.input(|i| i.modifiers.ctrl);
         // Walk owns movement keys, including Space and Shift, before modeling
         // shortcuts can select tools, edit geometry, or open project dialogs.
-        if self.main_section.has_modeling_tools() && self.tool == Tool::Walk {
+        if !self.project.start_open && self.main_section.has_modeling_tools() && self.tool == Tool::Walk {
             self.walk_keyboard(ctx);
             return;
         }
@@ -2714,7 +2749,8 @@ impl BenchUpApp {
             }
             return;
         }
-        if self.main_section.has_modeling_tools()
+        if !self.project.start_open
+            && (self.main_section.has_modeling_tools() || self.main_section == MainSection::CutList)
             && self.object_creation.is_none()
             && self.object_rename.is_none()
             && self.text_editor.is_none()
@@ -2742,7 +2778,7 @@ impl BenchUpApp {
                 return;
             }
         }
-        if !self.main_section.has_modeling_tools() {
+        if self.project.start_open || !self.main_section.has_modeling_tools() {
             if ctx.input(|input| input.key_pressed(Key::F1)) {
                 self.help = true;
             }
@@ -3210,33 +3246,43 @@ impl BenchUpApp {
         });
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
+        let at_start = self.project.start_open;
         app_menu::show_main_menu(&response, |ui| {
             ui.visuals_mut().override_text_color = Some(colors.ink);
             ui.set_min_width(144.);
             app_menu::show_section(ui, tr!("app.file"), |ui| {
                 ui.visuals_mut().override_text_color = Some(colors.ink);
-                for (label, icon, modifiers, key, action) in [
-                    (tr!("app.new_project"), "new", egui::Modifiers::COMMAND, Key::N, 0),
-                    (tr!("common.open"), "open", egui::Modifiers::COMMAND, Key::O, 1),
-                    (tr!("common.save"), "save", egui::Modifiers::COMMAND, Key::S, 2),
-                    (tr!("app.save_as"), "save", egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S, 3),
-                ] {
+                let file_command = |ui: &mut egui::Ui, label, icon, modifiers, key| {
                     let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
-                    if ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut)).menu_activated() {
-                        match action {
-                            0 => self.request_project(projects::Action::New, &ctx),
-                            1 => self.request_project(projects::Action::Open, &ctx),
-                            2 => self.save_project(&ctx, false),
-                            _ => self.save_project(&ctx, true),
-                        }
+                    ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut)).menu_activated()
+                };
+                let command = egui::Modifiers::COMMAND;
+                if !at_start && file_command(ui, tr!("app.new_project"), "new", command, Key::N) {
+                    self.request_project(projects::Action::New, &ctx);
+                    ui.close();
+                }
+                if file_command(ui, tr!("common.open"), "open", command, Key::O) {
+                    self.request_project(projects::Action::Open, &ctx);
+                    ui.close();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if !at_start || !self.project.recent.is_empty() {
+                    self.recent_projects_menu(ui, &ctx);
+                }
+                if !at_start {
+                    if file_command(ui, tr!("common.save"), "save", command, Key::S) {
+                        self.save_project(&ctx, false);
                         ui.close();
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if action == 1 {
-                        self.recent_projects_menu(ui, &ctx);
+                    if file_command(ui, tr!("app.save_as"), "save", command | egui::Modifiers::SHIFT, Key::S) {
+                        self.save_project(&ctx, true);
+                        ui.close();
+                    }
+                    if self.account.sharing_available() && ui.add(Self::menu_item_button(ui, self.share_menu_label(), Some("share"))).menu_activated() {
+                        self.start_sharing(&ctx);
+                        ui.close();
                     }
                 }
-                if self.account.sharing_available() && ui.add(Self::menu_item_button(ui, self.share_menu_label(), Some("share"))).menu_activated() { self.start_sharing(&ctx); ui.close(); }
                 ui.separator();
                 Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
                     for (extension, label, help) in [
@@ -3252,18 +3298,20 @@ impl BenchUpApp {
                         }
                     }
                 });
-                Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
-                    for (stl, label, help) in [
-                        (false, tr!("app.wavefront_obj_obj"), tr!("app.visible_edges_and_triangulated_faces_in_metres_z")),
-                        (true, tr!("app.stl_stl_millimetres"), tr!("app.binary_stl_of_visible_faces_in_millimetres_z")),
-                    ] {
-                        if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
-                            self.project.export_stl = stl;
-                            self.export_model(&ctx);
-                            ui.close();
+                if !at_start {
+                    Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
+                        for (stl, label, help) in [
+                            (false, tr!("app.wavefront_obj_obj"), tr!("app.visible_edges_and_triangulated_faces_in_metres_z")),
+                            (true, tr!("app.stl_stl_millimetres"), tr!("app.binary_stl_of_visible_faces_in_millimetres_z")),
+                        ] {
+                            if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
+                                self.project.export_stl = stl;
+                                self.export_model(&ctx);
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 ui.separator();
                 if ui.add(Self::menu_item_button(ui, tr!("app.settings"), Some("settings"))).menu_activated() {
                     self.settings_open = true;
@@ -3278,7 +3326,7 @@ impl BenchUpApp {
                     }
                 }
             });
-            if self.main_section.has_modeling_tools() {
+            if !at_start && self.main_section.has_modeling_tools() {
                 self.design_menu_sections(ui, colors, &ctx);
             }
             app_menu::show_section(ui, tr!("app.help"), |ui| {
@@ -3374,6 +3422,10 @@ impl BenchUpApp {
             * 1.33;
         self.main_menu(ui, colors, MENU_BUTTON_SIZE);
 
+        if self.project.start_open {
+            ui.label(RichText::new(tr!("start.brand")).font(FontId::new(16., project_title_font())).color(foreground));
+            return;
+        }
         let status = if self.save_error.is_some() {
             tr!("app.unsaved")
         } else if self.dirty_since.is_some() || storage::is_pending() {
@@ -3483,7 +3535,7 @@ impl BenchUpApp {
             for group in &mut groups {
                 group.retain(|(section, _)| section.enabled());
             }
-            if compact_width(1) * 2. + GROUP_GAP > gap.width() {
+            if compact_width(groups[0].len()) + compact_width(groups[1].len()) + GROUP_GAP > gap.width() {
                 groups[1].clear();
             }
             if compact_width(groups[0].len()) > gap.width() {
@@ -3535,6 +3587,7 @@ impl BenchUpApp {
         let total_width = widths.iter().sum::<f32>() + group_gap;
         let mut left = gap.center().x - total_width / 2.;
         let border = Stroke::new(1., colors.border);
+        let mut buttons = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         for (index, entries) in groups.into_iter().enumerate() {
             if entries.is_empty() {
                 continue;
@@ -3598,64 +3651,93 @@ impl BenchUpApp {
                     Sense::click_and_drag(),
                 );
                 if response.clicked() {
+                    if button == MainSection::Joinery && self.main_section != button {
+                        self.set_tool(Tool::Select);
+                        self.inspector = true;
+                    }
                     self.main_section = button;
                     ui.ctx().request_repaint();
                 }
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::Button,
-                        response.enabled(),
-                        selected,
-                        button.label(),
-                    )
-                });
-                if selected || response.hovered() || response.has_focus() {
-                    let stroke = if response.has_focus() {
-                        Stroke::new(1., colors.muted)
-                    } else if selected {
-                        Stroke::NONE
-                    } else {
-                        border
-                    };
-                    let fill = if selected {
-                        colors.selected
-                    } else if response.hovered() {
-                        colors.hovered
-                    } else {
-                        colors.surface
-                    };
-                    painter.rect(rect, 9, fill, stroke, egui::StrokeKind::Inside);
-                }
-                let center = if show_label {
-                    egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
-                } else {
-                    rect.center()
-                };
-                let foreground = if selected {
-                    colors.accent
-                } else if enabled && (!dark || response.hovered()) {
-                    colors.ink
-                } else {
-                    colors.muted
-                };
-                if let Some(icon) = button.icon() {
-                    icons::line_icon(&painter, center, icon, foreground);
-                } else {
-                    Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
-                }
-                if show_label {
-                    let pos = egui::pos2(
-                        center.x + symbol / 2. + LABEL_GAP,
-                        center.y - label.size().y / 2.,
-                    );
-                    painter.galley(pos, label, foreground);
-                } else if enabled {
-                    response.on_hover_text(button.label());
-                } else {
-                    response.on_disabled_hover_text(button.label());
-                }
+                buttons.push((button, label, position, show_label, symbol, response));
             }
             left = group.right() + group_gap;
+        }
+
+        for (button, _, _, _, _, response) in &buttons {
+            if *button != self.main_section && (response.hovered() || response.has_focus()) {
+                let fill = if response.hovered() {
+                    colors.hovered
+                } else {
+                    colors.surface
+                };
+                painter.rect(response.rect, 9, fill, border, egui::StrokeKind::Inside);
+            }
+        }
+        if let Some((_, _, _, _, _, response)) =
+            buttons.iter().find(|entry| entry.0 == self.main_section)
+        {
+            // Track each edge relative to the bar so a window move or resize keeps it centered.
+            let origin = gap.center();
+            let id = ui.make_persistent_id("main_section_indicator");
+            let duration = ui.style().animation_time.min(0.14);
+            let edge = |index, value| {
+                ui.ctx().animate_value_with_time(id.with(index), value, duration)
+            };
+            let target = response.rect;
+            let indicator = Rect::from_min_max(
+                egui::pos2(
+                    origin.x + edge(0, target.left() - origin.x),
+                    origin.y + edge(1, target.top() - origin.y),
+                ),
+                egui::pos2(
+                    origin.x + edge(2, target.right() - origin.x),
+                    origin.y + edge(3, target.bottom() - origin.y),
+                ),
+            );
+            painter.with_clip_rect(gap).rect_filled(indicator, 9, colors.selected);
+        }
+        for (button, label, position, show_label, symbol, response) in buttons {
+            let rect = response.rect;
+            let selected = button == self.main_section;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    response.enabled(),
+                    selected,
+                    button.label(),
+                )
+            });
+            if response.has_focus() {
+                painter.rect_stroke(rect, 9, Stroke::new(1., colors.muted), egui::StrokeKind::Inside);
+            }
+            let center = if show_label {
+                egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
+            } else {
+                rect.center()
+            };
+            let foreground = if selected {
+                colors.accent
+            } else if button.enabled() && (!dark || response.hovered()) {
+                colors.ink
+            } else {
+                colors.muted
+            };
+            if let Some(icon) = button.icon() {
+                icons::line_icon(&painter, center, icon, foreground);
+            } else {
+                Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
+            }
+            if show_label {
+                let pos = egui::pos2(
+                    center.x + symbol / 2. + LABEL_GAP,
+                    center.y - label.size().y / 2.,
+                );
+                painter.galley(pos, label, foreground);
+            } else if button.enabled() {
+                response.on_hover_text(button.label());
+            } else {
+                response.on_disabled_hover_text(button.label());
+            }
         }
     }
 
@@ -3748,6 +3830,15 @@ impl BenchUpApp {
                         ui.add(egui::Separator::default().vertical().spacing(12.));
                     }
                     self.agent_status_chip(ui);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.project.start_open {
+                        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                        let (icon, label) = if fullscreen { ("exit_fullscreen", tr!("app.exit_fullscreen")) }
+                            else { ("fullscreen", tr!("app.enter_fullscreen")) };
+                        if Self::icon_button(ui, icon, label, true, foreground) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
+                        }
+                    }
                     #[cfg(target_arch = "wasm32")]
                     Self::fullscreen_button(ui);
                     let suggestion_icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
@@ -3791,6 +3882,7 @@ impl BenchUpApp {
                             spacing.button_padding.x = 5.;
                         }
                         self.project_heading(ui, colors, foreground);
+                        if self.project.start_open { return ui.min_rect().right(); }
                         ui.add_space(8.);
                         ui.scope(|ui| {
                             for (redo, kind, action, label) in [
@@ -3824,7 +3916,7 @@ impl BenchUpApp {
                         ui.min_rect().right()
                     }).inner;
                     section_gap.min.x = left_end + section_padding;
-                    self.main_section_groups(ui, section_gap, colors);
+                    if !self.project.start_open { self.main_section_groups(ui, section_gap, colors); }
                 });
             });
     }
@@ -4025,7 +4117,7 @@ impl BenchUpApp {
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
         let colors = Palette::for_ui(ui);
         let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.), Sense::click());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.), Sense::click_and_drag());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, tool.label())
         });
@@ -4107,12 +4199,23 @@ impl BenchUpApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.;
                 ui.spacing_mut().interact_size.y = 18.;
+                let title_height = ui.fonts_mut(|fonts| fonts.row_height(&title_font));
+                let group_height = ui.fonts_mut(|fonts| {
+                    fonts.row_height(&FontId::proportional(11.))
+                }).max(ui.spacing().interact_size.y) + 6.;
+                ui.set_min_height(title_height + ui.spacing().item_spacing.y + group_height);
                 let Some(id) = part else {
-                    ui.text_label(
-                        RichText::new(tr!("app.nothing_selected"))
-                            .font(title_font)
-                            .variation(b"wght", 600.)
-                            .color(secondary.muted),
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), ui.min_size().y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.text_label(
+                                RichText::new(tr!("app.nothing_selected"))
+                                    .font(title_font)
+                                    .variation(b"wght", 600.)
+                                    .color(secondary.muted),
+                            );
+                        },
                     );
                     return;
                 };
@@ -4285,6 +4388,9 @@ impl BenchUpApp {
         self.measurement_inspector(ui);
         self.text_entity_info(ui);
         self.selection_geometry_properties(ui, revision);
+        if self.selected.iter().any(|id| self.doc.model.objects.contains_key(id)) {
+            self.material_selection(ui);
+        }
         if let Some((size, axis, value)) = resize {
             self.resize_selection_dimension(ui.ctx(), size.bounds, size.basis, axis, &value);
         }
@@ -7851,21 +7957,26 @@ impl eframe::App for BenchUpApp {
             save_preference(theme.into(), storage);
         }
         let inspector_order_before = self.inspector_order;
-        self.space_mouse_navigation(&ctx);
+        if !self.project.start_open { self.space_mouse_navigation(&ctx); }
         if self.main_section != MainSection::CutList {
             self.project.cut_scope = None;
             self.project.cut_list = Default::default();
         }
         match self.main_section {
-            MainSection::Design => {
+            _ if self.project.start_open => self.project_start(ui),
+            MainSection::Design | MainSection::Joinery => {
                 self.prepare_image_adjustment(&ctx);
-                self.inspector_panel(ui);
+                if self.main_section == MainSection::Joinery {
+                    self.joinery_stage_sidebars(ui);
+                } else {
+                    self.inspector_panel(ui);
+                }
                 self.finish_image_adjustment(&ctx);
                 self.viewport_panel(ui);
-                self.object_creation_window(&ctx);
-                self.rename_object_window(&ctx);
+                if let Some(action) = self.pending_viewport_action.take() {
+                    self.context_action(&ctx, action);
+                }
                 self.connection_sidebar_selection(&ctx);
-                self.text_editor_window(&ctx);
             }
             MainSection::CutList => self.cut_list_stage(ui),
             section => {
@@ -7883,6 +7994,9 @@ impl eframe::App for BenchUpApp {
                     .show(ui, |_| {});
             }
         }
+        self.object_creation_window(&ctx);
+        self.rename_object_window(&ctx);
+        self.text_editor_window(&ctx);
         if self.help {
             self.help_window(&ctx);
         }
@@ -7918,7 +8032,11 @@ impl eframe::App for BenchUpApp {
         );
         #[cfg(target_arch = "wasm32")]
         if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-            let title = tr!("app.benchup", self.doc.name);
+            let title = if self.project.start_open {
+                tr!("start.brand").to_owned()
+            } else {
+                tr!("app.benchup", self.doc.name)
+            };
             if document.title() != title {
                 document.set_title(&title);
             }

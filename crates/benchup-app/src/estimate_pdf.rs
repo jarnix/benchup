@@ -367,7 +367,7 @@ pub(crate) fn generation_date() -> Result<String, String> {
     Ok(date_from_unix_days(days as i64))
 }
 
-fn date_from_unix_days(days: i64) -> String {
+pub(crate) fn civil_date(days: i64) -> (i64, i64, i64) {
     // Gregorian civil date from days since 1970-01-01 (400-year eras).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -380,6 +380,11 @@ fn date_from_unix_days(days: i64) -> String {
     let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
     let month = month_prime + if month_prime < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
+    (year, month, day)
+}
+
+fn date_from_unix_days(days: i64) -> String {
+    let (year, month, day) = civil_date(days);
     let months = [
         tr!("estimate_pdf.january"),
         tr!("estimate_pdf.february"),

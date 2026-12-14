@@ -84,7 +84,7 @@ fn own_save_does_not_reload_the_project() {
     app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     app.project.modified = true;
     write_project_file(&path, &app.doc);
-    deliver(&mut app, Ok(Outcome::Saved(Some(path))), &ctx);
+    deliver(&mut app, Ok(Outcome::Saved(Some(path), None)), &ctx);
     app.poll_external_file(&ctx);
     assert!(app.project.pending.is_none());
     assert!(!app.project.external_change);
@@ -412,7 +412,7 @@ fn opening_project_replaces_state_and_resets_history() {
     let path = std::path::PathBuf::from("opened.bup");
     deliver(
         &mut app,
-        Ok(Outcome::Opened(Box::new(doc), Some(path.clone()))),
+        Ok(Outcome::Opened(Box::new(doc), Some(path.clone()), None)),
         &ctx,
     );
     assert_eq!(app.doc.model, model);
@@ -498,7 +498,7 @@ fn successful_save_continues_new_only_when_all_current_changes_were_saved() {
         }
         deliver(
             &mut app,
-            Ok(Outcome::Saved(Some("saved.bup".into()))),
+            Ok(Outcome::Saved(Some("saved.bup".into()), None)),
             &ctx,
         );
         assert_eq!(app.doc.model.edges.is_empty(), !edited_during_save);
@@ -515,10 +515,11 @@ fn save_as_updates_the_name_without_marking_the_project_modified() {
     app.project.snapshot = Some(serde_json::to_string(&app.doc).unwrap());
     deliver(
         &mut app,
-        Ok(Outcome::Saved(Some("New house.bup".into()))),
+        Ok(Outcome::Saved(Some("New house.bup".into()), None)),
         &ctx,
     );
     assert_eq!(app.doc.name, "New house");
+    assert_eq!(app.project.recent[0].name, "New house");
     assert_eq!(app.project.path, Some("New house.bup".into()));
     assert!(!app.project.modified);
     assert!(app.dirty_since.is_some());
