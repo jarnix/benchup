@@ -614,6 +614,8 @@ impl BenchUpApp {
                 }
             });
         if let Some(popup) = popup {
+            // Tool panels share the foreground layer order and can overlap flyout rows.
+            ui.ctx().move_to_top(popup.response.layer_id);
             let hovering = ui
                 .input(|input| input.pointer.hover_pos())
                 .is_some_and(|pos| {

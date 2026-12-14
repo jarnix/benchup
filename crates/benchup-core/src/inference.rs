@@ -1233,7 +1233,7 @@ pub fn infer_with_constraint(
                         start
                             + axis.vector()
                                 * ((plane.origin - start).dot(plane.normal) / denominator)
-                    } else if (start - plane.origin).dot(plane.normal).abs() < 1e-6 {
+                    } else if axis_lock.is_some() && (start - plane.origin).dot(plane.normal).abs() < 1e-6 {
                         ray.axis(start, axis.vector())?
                     } else {
                         return None;

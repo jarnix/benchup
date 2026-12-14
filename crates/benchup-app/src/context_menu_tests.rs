@@ -17,12 +17,12 @@ fn object(h: &mut Harness, name: &str, component: bool, offset: DVec3) -> u64 {
 fn outliner_row(h: &mut Harness, label: &str) -> Pos2 {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, label)
+    outliner_drag::outliner_position(h, &output, label)
 }
 
 #[test]
 fn outliner_shift_click_selects_and_adjusts_ranges_in_both_directions() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let a = object(&mut h, "First", false, DVec3::ZERO);
     let b = object(&mut h, "Second", false, DVec3::Y * 2.);
     let c = object(&mut h, "Hidden", false, DVec3::Y * 4.);
@@ -30,35 +30,32 @@ fn outliner_shift_click_selects_and_adjusts_ranges_in_both_directions() {
     let e = object(&mut h, "Last", false, DVec3::Y * 8.);
     h.app.doc.model.hidden.insert(c);
     h.app.doc.model.locked.insert(d);
-    let first = outliner_row(&mut h, "First");
-    let second = outliner_row(&mut h, "Second");
-    let hidden = outliner_row(&mut h, "Hidden");
-    let last = outliner_row(&mut h, "Last");
-    let modified_click = |h: &mut Harness, pos, modifiers| {
+    let modified_click = |h: &mut Harness, label, modifiers| {
+        let pos = outliner_row(h, label);
         h.pointer_with_modifiers(pos, egui::PointerButton::Primary, true, modifiers);
         h.pointer_with_modifiers(pos, egui::PointerButton::Primary, false, modifiers);
     };
 
-    h.click(first);
-    modified_click(&mut h, last, egui::Modifiers::SHIFT);
+    modified_click(&mut h, "First", egui::Modifiers::NONE);
+    modified_click(&mut h, "Last", egui::Modifiers::SHIFT);
     assert_eq!(h.app.selected, BTreeSet::from([a, b, c, d, e]));
-    modified_click(&mut h, second, egui::Modifiers::SHIFT);
+    modified_click(&mut h, "Second", egui::Modifiers::SHIFT);
     assert_eq!(h.app.selected, BTreeSet::from([a, b]));
     // Repeating Shift-click keeps the range selected instead of toggling it off.
-    modified_click(&mut h, second, egui::Modifiers::SHIFT);
+    modified_click(&mut h, "Second", egui::Modifiers::SHIFT);
     assert_eq!(h.app.selected, BTreeSet::from([a, b]));
     assert_eq!(h.app.doc.model.edit_context, None);
 
-    h.click(last);
-    modified_click(&mut h, second, egui::Modifiers::SHIFT);
+    modified_click(&mut h, "Last", egui::Modifiers::NONE);
+    modified_click(&mut h, "Second", egui::Modifiers::SHIFT);
     assert_eq!(h.app.selected, BTreeSet::from([b, c, d, e]));
 
-    h.click(first);
-    modified_click(&mut h, last, egui::Modifiers::CTRL);
+    modified_click(&mut h, "First", egui::Modifiers::NONE);
+    modified_click(&mut h, "Last", egui::Modifiers::CTRL);
     assert_eq!(h.app.selected, BTreeSet::from([a, e]));
     modified_click(
         &mut h,
-        hidden,
+        "Hidden",
         egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
     );
     assert_eq!(h.app.selected, BTreeSet::from([a, c, d, e]));
@@ -69,7 +66,7 @@ fn outliner_shift_click_selects_and_adjusts_ranges_in_both_directions() {
 #[test]
 fn outliner_modifier_clicks_toggle_visible_hidden_and_locked_items() {
     for modifiers in [egui::Modifiers::CTRL, egui::Modifiers::COMMAND] {
-        let mut h = Harness::new();
+        let mut h = Harness::with_outliner();
         let a = object(&mut h, "First", false, DVec3::ZERO);
         let b = object(&mut h, "Second", false, DVec3::Y * 2.);
         let c = object(&mut h, "Hidden", false, DVec3::Y * 4.);
@@ -77,19 +74,17 @@ fn outliner_modifier_clicks_toggle_visible_hidden_and_locked_items() {
         h.app.doc.model.hidden.insert(c);
         h.app.doc.model.locked.insert(d);
         let first = outliner_row(&mut h, "First");
-        let second = outliner_row(&mut h, "Second");
-        let hidden = outliner_row(&mut h, "Hidden");
-        let locked = outliner_row(&mut h, "Locked · Locked");
         h.click(first);
         assert_eq!(h.app.selected, BTreeSet::from([a]));
-        for (pos, expected) in [
-            (second, BTreeSet::from([a, b])),
-            (hidden, BTreeSet::from([a, b, c])),
-            (locked, BTreeSet::from([a, b, c, d])),
-            (second, BTreeSet::from([a, c, d])),
+        for (label, expected) in [
+            ("Second", BTreeSet::from([a, b])),
+            ("Hidden", BTreeSet::from([a, b, c])),
+            ("Locked · Locked", BTreeSet::from([a, b, c, d])),
+            ("Second", BTreeSet::from([a, c, d])),
             // A rapid second modifier-click must toggle, rather than enter the group.
-            (second, BTreeSet::from([a, b, c, d])),
+            ("Second", BTreeSet::from([a, b, c, d])),
         ] {
+            let pos = outliner_row(&mut h, label);
             h.pointer_with_modifiers(pos, egui::PointerButton::Primary, true, modifiers);
             h.pointer_with_modifiers(pos, egui::PointerButton::Primary, false, modifiers);
             assert_eq!(h.app.selected, expected, "{modifiers:?}");
@@ -98,6 +93,7 @@ fn outliner_modifier_clicks_toggle_visible_hidden_and_locked_items() {
         assert!(h.app.doc.model.hidden.contains(&c));
         assert!(h.app.doc.model.is_locked(d));
 
+        let hidden = outliner_row(&mut h, "Hidden");
         let menu = open_context_menu(&mut h, hidden);
         assert_eq!(h.app.selected, BTreeSet::from([a, b, c, d]));
         h.click(text_position(&menu, "Unhide"));
@@ -108,7 +104,7 @@ fn outliner_modifier_clicks_toggle_visible_hidden_and_locked_items() {
 
 #[test]
 fn outliner_and_viewport_offer_the_same_object_commands() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let id = object(&mut h, "Beam", false, DVec3::ZERO);
     let row = outliner_row(&mut h, "Beam");
     let menu = open_context_menu(&mut h, row);
@@ -142,7 +138,7 @@ fn outliner_and_viewport_offer_the_same_object_commands() {
 
 #[test]
 fn outliner_context_menu_expands_and_collapses_selected_subtrees() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.);
     let child = object(&mut h, "Child", true, DVec3::ZERO);
@@ -199,7 +195,7 @@ fn outliner_context_menu_expands_and_collapses_selected_subtrees() {
 
 #[test]
 fn geometry_context_menu_selects_the_children_and_runs_shared_commands() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.);
     let part = object(&mut h, "Part", false, DVec3::ZERO);
@@ -240,7 +236,7 @@ fn geometry_context_menu_selects_the_children_and_runs_shared_commands() {
 
 #[test]
 fn outliner_context_menu_preserves_multiselection_and_runs_shared_commands() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let a = object(&mut h, "First", false, DVec3::ZERO);
     let b = object(&mut h, "Second", false, DVec3::Y * 2.);
     h.app.selected = BTreeSet::from([a, b]);
@@ -267,7 +263,7 @@ fn outliner_context_menu_preserves_multiselection_and_runs_shared_commands() {
 #[test]
 fn renaming_from_either_menu_is_undoable_and_can_be_cancelled() {
     for component in [false, true] {
-        let mut h = Harness::new();
+        let mut h = Harness::with_outliner();
         let id = object(&mut h, "Beam", component, DVec3::ZERO);
         let row = outliner_row(&mut h, "Beam");
         let point = if component { h.at(DVec3::X) } else { row };
@@ -304,7 +300,7 @@ fn renaming_from_either_menu_is_undoable_and_can_be_cancelled() {
 
 #[test]
 fn outliner_context_menu_lock_disables_rename_and_delete_until_unlocked() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let id = object(&mut h, "Beam", false, DVec3::ZERO);
     h.app.doc.model.locked.insert(id);
     let row = outliner_row(&mut h, "Beam · Locked");
@@ -314,6 +310,8 @@ fn outliner_context_menu_lock_disables_rename_and_delete_until_unlocked() {
     assert!(h.app.object_rename.is_none());
     h.click(text_position(&menu, "Delete"));
     assert!(h.app.doc.model.objects.contains_key(&id));
+    h.key(Key::Escape);
+    let row = outliner_row(&mut h, "Beam · Locked");
     let menu = open_context_menu(&mut h, row);
     h.click(text_position(&menu, "Unlock"));
     assert!(!h.app.doc.model.is_locked(id));
@@ -322,7 +320,7 @@ fn outliner_context_menu_lock_disables_rename_and_delete_until_unlocked() {
 #[test]
 fn creation_and_rename_fields_focus_and_select_the_name_on_every_open() {
     for component in [false, true] {
-        let mut h = Harness::new();
+        let mut h = Harness::with_outliner();
         h.app
             .doc
             .model

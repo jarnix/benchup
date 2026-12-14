@@ -222,6 +222,14 @@ impl BenchUpApp {
                     self.stop_drawing();
                 }
             }
+            let parts = self.grain_parts();
+            let can_clear = self.shared_edit_allowed(ui.ctx())
+                && parts.iter().any(|part| self.doc.model.objects[part].grain_axis().is_some());
+            if ui.add_enabled(can_clear, egui::Button::new(tr!("grain_direction.clear"))).clicked()
+                && self.edit_grain(parts, None, ui.ctx())
+            {
+                self.stop_drawing();
+            }
         });
     }
 

@@ -26,7 +26,7 @@ impl SurfaceView {
 }
 
 pub(super) const VIEW_TRANSITION_DURATION: f64 = 0.28;
-const VIEW_CONTROL_HEIGHT: f32 = 32.;
+const VIEW_CONTROL_HEIGHT: f32 = 36.;
 const VIEW_STRIP_INSET: i8 = 3;
 const VIEW_STRIP_BORDER: f32 = 1.;
 const VIEW_STRIP_PADDING: f32 = 2. * (VIEW_STRIP_INSET as f32 + VIEW_STRIP_BORDER);
@@ -180,7 +180,7 @@ impl BenchUpApp {
     pub(super) fn quick_view_bar(&mut self, ui: &egui::Ui, rect: Rect) -> Rect {
         let ctx = ui.ctx();
         let inset = rect.shrink(8.);
-        if inset.width() < 30. || inset.height() < 34. {
+        if inset.width() < 30. || inset.height() < VIEW_CONTROL_HEIGHT + 2. {
             return Rect::from_min_size(rect.left_top(), Vec2::ZERO);
         }
         let styles = [
@@ -394,6 +394,24 @@ fn view_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::ContextExt as _;
+
+    #[test]
+    fn view_strip_buttons_share_the_same_height() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            view_strip(ui, |ui| {
+                let shape = view_button(ui, "Shape", true, None);
+                let materials = view_button(ui, "Materials", false, Some(materials_icon));
+                assert!((shape.rect.height() - 28.).abs() <= 0.5);
+                assert!((materials.rect.height() - 28.).abs() <= 0.5);
+            });
+            view_strip(ui, |ui| {
+                let wood = view_button(ui, "Wood", false, None);
+                assert!((wood.rect.height() - 28.).abs() <= 0.5);
+            });
+        });
+    }
 
     #[test]
     fn viewport_modes_use_existing_display_preferences() {

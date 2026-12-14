@@ -86,7 +86,10 @@ fn fit_selection_frames_nested_geometry_and_annotations_without_unselected_entit
             h.app.fit(&h.ctx);
             let model_distance = h.app.doc.camera.distance;
             h.app.fit_selection(&h.ctx);
-            assert_eq!(h.app.doc.camera.target, hi * 0.5);
+            let viewport = h.app.viewport;
+            let rail = h.app.tool_rail_rect(viewport).unwrap();
+            let center = egui::pos2(viewport.center().x, (viewport.top() + rail.top()) * 0.5);
+            assert!(h.at(hi * 0.5).distance(center) < 0.01);
             assert!(h.app.doc.camera.distance < model_distance);
             assert_eq!(h.app.doc.camera.projection, projection);
             assert_eq!(h.app.doc.camera.yaw, yaw);

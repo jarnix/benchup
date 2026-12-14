@@ -2162,6 +2162,7 @@ mod preference_tests {
         ] {
             let ctx = egui::Context::default();
             let mut app = BenchUpApp::with_document(doc.clone(), None, true);
+            app.project.modified = false;
             app.doc.display.face_style = style;
             let output = frame(&mut app, &ctx, vec![]);
             assert!(text_position(&output, "Rail").is_some());
@@ -5634,6 +5635,7 @@ mod preference_tests {
             dimensions: [270, 3000, 24000],
         });
         let mut app = BenchUpApp::with_document(doc.clone(), None, true);
+        app.project.modified = false;
         app.doc.display.face_style = FaceStyle::Materials;
         app.material_brush = Some(brush);
         app.paint_target = PaintTarget::Material;

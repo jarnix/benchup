@@ -5,8 +5,8 @@ pub enum FaceStyle {
     Wireframe,
     HiddenLine,
     Monochrome,
-    Shaded,
     #[default]
+    Shaded,
     Materials,
 }
 impl FaceStyle {
@@ -132,7 +132,7 @@ impl Default for DisplaySettings {
             group_emphasis: true,
             group_names: false,
             grain_direction: true,
-            face_style: FaceStyle::Materials,
+            face_style: FaceStyle::default(),
             x_ray: false,
             move_wireframe: false,
             edges: true,

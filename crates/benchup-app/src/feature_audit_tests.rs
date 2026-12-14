@@ -58,6 +58,7 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
                 "section_cuts" => "section_cuts",
                 "section_fill" => "section_fill",
                 "shadows" => "shadows",
+                "ground_shadow" => "ground_shadow",
                 "fog" => "fog",
                 "environment_horizon" => "environment_horizon",
                 "sky" => "sky",
@@ -1201,7 +1202,9 @@ fn tag_assignment_and_removal_work_through_the_membership_checkbox() {
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     let tag = h.app.doc.model.add_tag("Structure").unwrap();
     h.app.selected.insert(edge);
-    let position = accessible_control_position(&mut h, "Assign: Structure");
+    let tags = accessible_control_position(&mut h, tr!("sidebar.tags"));
+    h.click(tags);
+    let position = accessible_control_position(&mut h, &tr!("tag_menu.assign", "Structure"));
     h.click(position);
     assert_eq!(h.app.doc.model.entity_tags[&edge], tag);
     assert!(h.app.doc.model.tags[&tag].visible);

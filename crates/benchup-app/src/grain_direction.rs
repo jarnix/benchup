@@ -11,7 +11,7 @@ pub(super) struct Anchor {
 }
 
 impl BenchUpApp {
-    fn grain_parts(&self) -> BTreeSet<u64> {
+    pub(super) fn grain_parts(&self) -> BTreeSet<u64> {
         let model = &self.doc.model;
         self.selected
             .iter()
@@ -282,7 +282,7 @@ impl BenchUpApp {
         self.doc.model.has_machining()
     }
 
-    fn edit_grain(
+    pub(super) fn edit_grain(
         &mut self,
         parts: BTreeSet<u64>,
         direction: Option<DVec3>,
