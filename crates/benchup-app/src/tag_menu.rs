@@ -27,6 +27,27 @@ fn tag_row_button(ui: &mut egui::Ui, kind: &'static str, label: &str) -> egui::R
         .on_hover_text(label)
 }
 
+fn tag_color_picker(ui: &mut egui::Ui, name: &str, color: &mut Color32) -> bool {
+    let header_height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), header_height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if tag_row_button(ui, "close", tr!("tag_menu.close_color_editor")).clicked() {
+                ui.close();
+            }
+            ui.add(
+                crate::natural_text::Label::new(
+                    RichText::new(tr!("tag_menu.color_2", name)).strong(),
+                )
+                .truncate(),
+            );
+        },
+    );
+    ui.spacing_mut().slider_width = (ui.available_width() - 24.).clamp(56., 288.);
+    egui::color_picker::color_picker_color32(ui, color, egui::color_picker::Alpha::Opaque)
+}
+
 impl BenchUpApp {
     fn set_selection_tag_membership(
         &mut self,
@@ -60,7 +81,7 @@ impl BenchUpApp {
     }
 
     pub(super) fn tags_contents(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        // Let new rows and the inline color editor grow past the previous popup height.
+        // Let new rows grow past the previous popup height.
         ui.set_max_height(max_height);
         ui.spacing_mut().item_spacing.y = 8.;
         let top = ui.cursor().top();
@@ -194,18 +215,17 @@ impl BenchUpApp {
             .tag_rename
             .take()
             .filter(|(id, _)| self.doc.model.tags.contains_key(id));
-        let mut color_edit = self
-            .tag_color_edit
-            .filter(|id| self.doc.model.tags.contains_key(id));
         let mut edit = None;
         for tag in self.doc.model.tags.values() {
             let rename_id = egui::Id::unique(("rename_tag_name", tag.id));
             let editing = rename.as_ref().is_some_and(|(id, _)| *id == tag.id);
-            table.row(ui, tag.id, |column, cell| match column {
+            let mut swatch = None;
+            let row = table.row(ui, tag.id, |column, cell| match column {
                 0 => {
-                    let selected = color_edit == Some(tag.id);
+                    let popup_id = cell.make_persistent_id("tag_color_picker");
+                    let selected = egui::Popup::is_id_open(cell.ctx(), popup_id);
                     let rgb = Color32::from_rgb(tag.color[0], tag.color[1], tag.color[2]);
-                    if cell
+                    let button = cell
                         .add(egui::Button::new("").fill(rgb).stroke(Stroke::new(
                             if selected { 2. } else { 1. },
                             if selected {
@@ -215,10 +235,9 @@ impl BenchUpApp {
                             },
                         )))
                         .accessible_name(tr!("tag_menu.color", tag.name))
-                        .on_hover_text(tr!("tag_menu.click_to_edit_the_tag_color"))
-                        .clicked()
-                    {
-                        color_edit = (!selected).then_some(tag.id);
+                        .on_hover_text(tr!("tag_menu.click_to_edit_the_tag_color"));
+                    if button.interact_rect.is_positive() {
+                        swatch = Some((button, popup_id));
                     }
                 }
                 1 => {
@@ -256,10 +275,8 @@ impl BenchUpApp {
                     let count = selection_counts.get(&tag.id).copied().unwrap_or(0);
                     let mut assigned = count > 0 && count == self.selected.len();
                     let mixed = count > 0 && !assigned;
-                    let checkbox_size = egui::vec2(
-                        cell.available_width(),
-                        cell.spacing().interact_size.y,
-                    );
+                    let checkbox_size =
+                        egui::vec2(cell.available_width(), cell.spacing().interact_size.y);
                     let changed = cell
                         .allocate_ui_with_layout(
                             checkbox_size,
@@ -314,43 +331,35 @@ impl BenchUpApp {
                 }
             });
 
-            if color_edit == Some(tag.id) {
-                let editor = ui.group(|ui| {
-                    let header_height = ui.spacing().interact_size.y;
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), header_height),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if tag_row_button(ui, "close", tr!("tag_menu.close_color_editor"))
-                                .clicked()
-                            {
-                                color_edit = None;
-                            }
-                            ui.add(
-                                crate::natural_text::Label::new(
-                                    RichText::new(tr!("tag_menu.color_2", tag.name)).strong(),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                    let mut color = Color32::from_rgb(tag.color[0], tag.color[1], tag.color[2]);
-                    ui.spacing_mut().slider_width = (ui.available_width() - 24.).clamp(56., 288.);
-                    if egui::color_picker::color_picker_color32(
-                        ui,
-                        &mut color,
-                        egui::color_picker::Alpha::Opaque,
-                    ) {
-                        edit = Some(TagEdit::Color(tag.id, color));
-                    }
-                });
-                if self.tag_color_edit != color_edit && color_edit.is_some() {
-                    ui.scroll_to_rect(editor.response.rect, Some(egui::Align::Min));
-                }
+            if let Some((button, popup_id)) = swatch {
+                let screen = ui.ctx().content_rect();
+                let width = (screen.width() - 24.).clamp(1., 250.);
+                egui::Popup::menu(&button)
+                    .id(popup_id)
+                    .anchor(row.intersect(ui.clip_rect()))
+                    .align(egui::RectAlign::RIGHT_START)
+                    .gap(8.)
+                    .width(width)
+                    .style(Self::menu_style)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_width(width);
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                            ui.close();
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height((screen.height() - 24.).max(1.))
+                            .show(ui, |ui| {
+                                let mut color =
+                                    Color32::from_rgb(tag.color[0], tag.color[1], tag.color[2]);
+                                if tag_color_picker(ui, &tag.name, &mut color) {
+                                    edit = Some(TagEdit::Color(tag.id, color));
+                                }
+                            });
+                    });
             }
         }
         self.tag_rename = rename;
-        self.tag_color_edit = color_edit;
         if let Some(edit) = edit {
             self.apply_tag_edit(ui.ctx(), edit);
         }
@@ -521,46 +530,98 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_tag_swatch_opens_an_inline_color_editor() {
+    fn clicking_a_tag_swatch_opens_a_color_submenu() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.doc.model.add_tag("Sample").unwrap();
-        let mut swatch = None;
-        let mut labels = Vec::new();
-        for frame in 0..4 {
-            let output = ctx.run_test_ui(
+        app.tags_menu_open = true;
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 720.));
+        let frame = |app: &mut BenchUpApp, events| {
+            ctx.run_test_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 800.))),
-                    events: swatch.map_or_else(Vec::new, |pos| {
-                        vec![
-                            egui::Event::PointerMoved(pos),
-                            egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed: frame == 2,
-                                modifiers: egui::Modifiers::NONE,
-                            },
-                        ]
-                    }),
+                    screen_rect: Some(screen),
+                    events,
                     ..Default::default()
                 },
                 |ui| {
-                    ui.set_width(340.);
-                    app.tags_contents(ui, 700.);
+                    app.tags_menu(ui);
                 },
-            );
-            for shape in &output.shapes {
-                if let egui::Shape::Rect(rect) = &shape.shape {
-                    let c = app.doc.model.tags.values().next().unwrap().color;
-                    if rect.fill == Color32::from_rgb(c[0], c[1], c[2]) && rect.rect.width() < 40. {
-                        swatch = Some(rect.rect.center());
-                    }
-                }
-                if let egui::Shape::Text(text) = &shape.shape {
-                    labels.push(text.galley.job.text.clone());
-                }
+            )
+        };
+        let click = |app: &mut BenchUpApp, pos| {
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        let tag = *app.doc.model.tags.keys().next().unwrap();
+        let original = app.doc.model.tags[&tag].color;
+        ctx.enable_accesskit();
+        let mut nodes = std::collections::BTreeMap::new();
+        for _ in 0..4 {
+            if let Some(update) = frame(&mut app, vec![]).platform_output.accesskit_update {
+                nodes.extend(update.nodes);
             }
         }
-        assert!(labels.iter().any(|text| text == "Color · Sample"));
+        let swatch = nodes
+            .values()
+            .find(|node| node.label() == Some(&tr!("tag_menu.color", "Sample")))
+            .unwrap()
+            .bounds()
+            .unwrap();
+        let swatch = egui::pos2(
+            ((swatch.x0 + swatch.x1) * 0.5) as f32,
+            ((swatch.y0 + swatch.y1) * 0.5) as f32,
+        );
+        let parent_layer = ctx.layer_id_at(swatch).unwrap();
+        let parent_rect = ctx.memory(|m| m.area_rect(parent_layer.id)).unwrap();
+        click(&mut app, swatch);
+        frame(&mut app, vec![]);
+        let submenu = frame(&mut app, vec![]);
+        let gradient = submenu
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.brush.is_some() && rect.rect.height() > 100. => {
+                    Some(rect.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let child_layer = ctx.layer_id_at(gradient).unwrap();
+        assert_ne!(parent_layer, child_layer);
+        assert!(screen.contains_rect(ctx.memory(|m| m.area_rect(child_layer.id)).unwrap()));
+        assert_eq!(
+            ctx.memory(|m| m.area_rect(parent_layer.id)).unwrap(),
+            parent_rect
+        );
+        click(&mut app, gradient);
+        assert_ne!(app.doc.model.tags[&tag].color, original);
+        assert!(app.tags_menu_open && egui::Popup::is_id_open(&ctx, child_layer.id));
+
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.tags_menu_open);
+        assert!(!egui::Popup::is_id_open(&ctx, child_layer.id));
+        app.undo(&ctx, false);
+        assert_eq!(app.doc.model.tags[&tag].color, original);
     }
 }

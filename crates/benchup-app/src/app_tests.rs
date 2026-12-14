@@ -7084,7 +7084,7 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
     h.click(color);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let color_editor = popup_height(&output, "Add tag");
-    assert!(color_editor > single_tag + 100.);
+    assert!((color_editor - single_tag).abs() <= 2.);
     assert!(color_editor <= h.size.y * 0.66 + 1.);
     let close = accessible_control_position(&mut h, "Close color editor");
     h.click(close);
