@@ -2339,6 +2339,34 @@ mod preference_tests {
     }
 
     #[test]
+    fn adding_project_materials_saves_catalog_without_editing_the_model() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let id = benchup_core::MaterialId::new_v4();
+        let material = benchup_core::StockMaterial {
+            name: "Example stock".into(),
+            dimensions: [190, 890, 24400],
+        };
+        app.doc.model.stock_materials.insert(id, material.clone());
+        let before = app.doc.model.clone();
+        let count = app.general_settings.stock.wood.len();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        storage.flushed = false;
+        app.add_project_materials_to_settings();
+        app.add_project_materials_to_settings();
+        assert_eq!(app.general_settings.stock.wood.len(), count + 1);
+        assert_eq!(app.general_settings.stock.wood.iter().find(|stock| stock.id == id).unwrap().definition(), material);
+        assert_eq!(app.doc.model, before);
+        assert!(!app.project.modified);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.general_settings.stock.wood.iter().find(|stock| stock.id == id).unwrap().definition(), material);
+    }
+
+    #[test]
     fn parts_grouping_restores_without_changing_design_tools_or_sections() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();

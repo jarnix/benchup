@@ -2529,5 +2529,7 @@
   "start.format_skp": "SketchUp",
   "start.format_stl": "STL",
   "start.format_obj": "Wavefront OBJ",
-  "start.format_dxf": "DXF"
+  "start.format_dxf": "DXF",
+  "design.materials_missing_from_settings": "部分项目材料尚未添加到设置中。",
+  "design.add_materials_to_settings": "全部添加到设置"
 }

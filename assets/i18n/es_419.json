@@ -2510,5 +2510,7 @@
   "start.format_skp": "SketchUp",
   "start.format_stl": "STL",
   "start.format_obj": "Wavefront OBJ",
-  "start.format_dxf": "DXF"
+  "start.format_dxf": "DXF",
+  "design.materials_missing_from_settings": "Algunos materiales del proyecto no están en Configuración.",
+  "design.add_materials_to_settings": "Agregar todos a Configuración"
 }

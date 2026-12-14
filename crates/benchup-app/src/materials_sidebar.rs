@@ -432,8 +432,36 @@ impl BenchUpApp {
     }
 
     pub(super) fn materials_contents(&mut self, ui: &mut egui::Ui) {
+        let catalog = &self.general_settings.stock.wood;
+        let missing = self.doc.model.stock_materials.keys().any(|id| {
+            !catalog.iter().any(|stock| stock.id == *id)
+        });
+        if missing {
+            ui.text_weak(tr!("design.materials_missing_from_settings"));
+            if ui.button(tr!("design.add_materials_to_settings")).clicked() {
+                self.add_project_materials_to_settings();
+            }
+            ui.add_space(8.);
+        }
         let rows = self.project_material_rows(ui.ctx());
         self.material_palette(ui, &rows);
+    }
+
+    pub(super) fn add_project_materials_to_settings(&mut self) {
+        for (&id, material) in &self.doc.model.stock_materials {
+            if self.general_settings.stock.wood.iter().any(|stock| stock.id == id) {
+                continue;
+            }
+            let [thickness_mm, width_mm, length_mm] = material.dimensions.map(|value| value as f64 / 10.);
+            self.general_settings.stock.wood.push(stock_settings::Stock {
+                id,
+                name: material.name.clone(),
+                thickness_mm,
+                width_mm,
+                length_mm,
+                ..Default::default()
+            });
+        }
     }
 
     fn project_material_rows(
