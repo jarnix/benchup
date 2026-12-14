@@ -110,11 +110,11 @@ fn size_field(ui: &mut egui::Ui, id: &str, label: &str, meters: &mut f64) {
 
 /// Match the joinery cards: responsive tiles, visible selection, tooltips and
 /// keyboard navigation. Selection still writes the persisted Settings field.
-fn profile_selector(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteraction {
+fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, min_width: f32) -> ProfileInteraction {
     let mut interaction = ProfileInteraction::default();
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
-    let columns = ((ui.available_width() + spacing) / (145. + spacing))
+    let columns = ((ui.available_width() + spacing) / (min_width + spacing))
         .floor()
         .clamp(1., 3.) as usize;
     let width = ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).max(1.);
@@ -169,15 +169,6 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteract
                                 FontId::proportional(12.),
                                 colors.ink,
                             );
-                            if *current == profile {
-                                p.text(
-                                    response.rect.right_center() + egui::vec2(-12., 0.),
-                                    Align2::RIGHT_CENTER,
-                                    "✓",
-                                    FontId::proportional(14.),
-                                    colors.ink,
-                                );
-                            }
                         } else {
                             profile_icon(
                                 &p,
@@ -192,15 +183,6 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteract
                                 colors.ink,
                                 ui.is_enabled(),
                             );
-                            if *current == profile {
-                                p.text(
-                                    response.rect.right_top() + egui::vec2(-9., 7.),
-                                    Align2::RIGHT_TOP,
-                                    "✓",
-                                    FontId::proportional(14.),
-                                    colors.ink,
-                                );
-                            }
                             let mut label = egui::text::LayoutJob::simple(
                                 profile.label().to_owned(),
                                 FontId::proportional(12.),
@@ -214,6 +196,18 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteract
                                 galley,
                                 colors.ink,
                             );
+                        }
+                        if *current == profile {
+                            let y = if profile == Profile::None {
+                                response.rect.center().y
+                            } else {
+                                response.rect.top() + 13.
+                            };
+                            let center = egui::pos2(response.rect.right() - 14., y);
+                            p.add(egui::Shape::line(
+                                vec![center + egui::vec2(-4., 0.), center + egui::vec2(-1., 3.), center + egui::vec2(5., -4.)],
+                                Stroke::new(1.6, colors.ink),
+                            ));
                         }
                         if response.has_focus() {
                             p.rect_stroke(
@@ -335,12 +329,10 @@ fn profile_icon(p: &egui::Painter, rect: Rect, profile: Profile, ink: Color32, e
     ));
 }
 
-fn fields(ui: &mut egui::Ui, settings: &mut Settings, surface: bool) -> ProfileInteraction {
+fn profile_dimensions(ui: &mut egui::Ui, settings: &mut Settings, surface: bool) {
     use crate::inspector_table::inspector_field;
-    ui.text_label(tr!("router.profile"));
-    let interaction = profile_selector(ui, &mut settings.profile);
     if settings.profile == Profile::None {
-        return interaction;
+        return;
     }
     let width = if surface {
         tr!("router.width")
@@ -389,7 +381,6 @@ fn fields(ui: &mut egui::Ui, settings: &mut Settings, surface: bool) -> ProfileI
     {
         ui.checkbox(&mut settings.reverse, tr!("router.reverse"));
     }
-    interaction
 }
 
 impl BenchUpApp {
@@ -588,12 +579,17 @@ impl BenchUpApp {
         self.router_editor.active = true;
         self.fasteners.open = false;
         self.joinery.open = false;
-        sidebar::set_section_open(ctx, "router", true);
+        let key = if self.main_section == MainSection::Shaping {
+            sidebar::DockSection::key(shaping_stage::ShapingSection::Editor)
+        } else {
+            "router"
+        };
+        sidebar::set_section_open(ctx, key, true);
         self.router_editor.scroll_to = true;
         ctx.request_repaint();
     }
 
-    fn inspect_router_edge(&mut self, edge: u64, ctx: &egui::Context) {
+    pub(super) fn inspect_router_edge(&mut self, edge: u64, ctx: &egui::Context) {
         let Some(board) = Target::for_edge(&self.doc.model, edge) else {
             return;
         };
@@ -693,7 +689,16 @@ impl BenchUpApp {
             .copied()
             .unwrap_or(self.router.settings);
         let previous = settings;
-        let interaction = fields(ui, &mut settings, self.router_editor.surface);
+        // Keep the current cut's dimensions in reach above the gallery in Shaping.
+        let shaping = self.main_section == MainSection::Shaping;
+        if shaping {
+            profile_dimensions(ui, &mut settings, self.router_editor.surface);
+        }
+        ui.text_label(tr!("router.profile"));
+        let interaction = profile_selector(ui, &mut settings.profile, if shaping { 112. } else { 145. });
+        if !shaping {
+            profile_dimensions(ui, &mut settings, self.router_editor.surface);
+        }
         if interaction.activated || settings != previous {
             self.router.settings = settings;
             for draft in self.router_editor.draft.values_mut() {

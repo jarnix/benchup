@@ -948,7 +948,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Shaping" | "Cut list"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -963,6 +963,13 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             );
             let previous = h.app.main_section;
             h.click(center);
+            if label == "Shaping" {
+                assert_eq!(h.app.main_section, MainSection::Shaping);
+                assert!(h.app.viewport.is_positive());
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("router.saved"));
+                continue;
+            }
             if label == "Joinery" {
                 assert_eq!(h.app.main_section, MainSection::Joinery);
                 assert!(h.app.viewport.is_positive());
@@ -1000,6 +1007,34 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             assert_eq!(h.app.main_section, previous);
         }
     }
+}
+
+#[test]
+fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
+    use benchup_core::router::{Profile, Settings};
+    let mut h = Harness::new();
+    h.size = egui::vec2(1440., 1000.);
+    h.app.main_section = MainSection::Shaping;
+    let piece = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+    let edge = *h.app.doc.model.edges.keys().next().unwrap();
+    h.app.doc.model.routes.insert(edge, Settings::default());
+    let label = format!("Chamfer · Edge #{edge} · Solid box");
+    h.app.shaping_filter = "unmatched".into();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&output, tr!("shaping.no_matches"));
+    assert!(find_text_position(&output, &label).is_none());
+    h.app.shaping_filter = "SOLID BOX".into();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, &label));
+    assert_eq!(h.app.doc.model.edit_context, Some(piece));
+    assert_eq!(h.app.selected, BTreeSet::from([edge]));
+    assert!(h.app.doc.history.is_empty());
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("router.none")));
+    assert!(!h.app.doc.model.routes.contains_key(&edge));
+    h.app.navigate_history(&h.ctx, 0);
+    assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Chamfer);
 }
 
 #[test]
@@ -2700,13 +2735,54 @@ fn window_focus_loss_cancels_gesture_without_erasing_geometry() {
 #[test]
 #[ignore = "Requires a GPU adapter; writes target/qa/*.png for visual inspection"]
 fn gpu_renders_empty_and_modeled_workspace() {
-    render_snapshots(gpu_test_state(), false);
+    let snapshots =
+        [
+            "empty",
+            "modeled",
+            "face-selected",
+            "axis-preview",
+            "push-pull-preview",
+            "painted",
+            "context-menu",
+            "component-dialog",
+            "paste-preview",
+            "group-edit",
+            "nested-edit",
+            "move-alignment",
+            "rectangle-preview",
+            "drawing-menu",
+            "measure-tape",
+            "measure-angle",
+            "dimensions",
+            "measurement-menu",
+            "solid-menu",
+            "solid-union",
+            "solid-split",
+            "flip-planes",
+            "sidebar",
+            "display-section",
+            "display-xray",
+            "compact",
+            "axis-in-front",
+            "axis-behind",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    render_snapshots(gpu_test_state(), snapshots, false);
 }
 
 #[test]
 #[ignore = "Requires a GPU adapter; renders and compares every display setting independently"]
 fn gpu_renders_individual_display_options() {
-    render_snapshots(gpu_test_state(), true);
+    let snapshots = feature_audit::render_cases().into_iter().map(|case| case.name).collect();
+    render_snapshots(gpu_test_state(), snapshots, true);
+}
+
+#[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/shaping.png for visual inspection"]
+fn gpu_renders_shaping_workspace() {
+    render_snapshots(gpu_test_state(), vec!["shaping".into()], false);
 }
 
 fn gpu_test_state() -> eframe::egui_wgpu::RenderState {
@@ -3020,7 +3096,7 @@ fn eraser_does_not_delete_an_edge_hidden_behind_a_filled_face() {
     assert_eq!(h.app.doc.model, before);
 }
 
-fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
+fn render_snapshots(state: eframe::egui_wgpu::RenderState, snapshots: Vec<String>, audit: bool) {
     use eframe::wgpu;
     let ctx = egui::Context::default();
     apply(&ctx);
@@ -3031,51 +3107,27 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
     let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/qa");
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut time = 0.;
-    let snapshots: Vec<String> = if audit {
-        feature_audit::render_cases()
-            .into_iter()
-            .map(|c| c.name)
-            .collect()
-    } else {
-        [
-            "empty",
-            "modeled",
-            "face-selected",
-            "axis-preview",
-            "push-pull-preview",
-            "painted",
-            "context-menu",
-            "component-dialog",
-            "paste-preview",
-            "group-edit",
-            "nested-edit",
-            "move-alignment",
-            "rectangle-preview",
-            "drawing-menu",
-            "measure-tape",
-            "measure-angle",
-            "dimensions",
-            "measurement-menu",
-            "solid-menu",
-            "solid-union",
-            "solid-split",
-            "flip-planes",
-            "sidebar",
-            "display-section",
-            "display-xray",
-            "compact",
-            "axis-in-front",
-            "axis-behind",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    };
     let mut previous_audit: Option<(String, Vec<u8>)> = None;
     for snapshot in snapshots {
         let snapshot = snapshot.as_str();
         if audit {
             app = feature_audit::render_workspace(snapshot);
+        }
+        if snapshot == "shaping" {
+            use benchup_core::router::{Profile, Settings};
+            app = BenchUpApp::with_document(Document::default(), None, true);
+            app.main_section = MainSection::Shaping;
+            app.inspector = true;
+            let piece = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(1.2, 0.5, 0.12));
+            let edge = app.doc.model.edges.values().find(|e| {
+                let (a, b) = app.doc.model.points(e);
+                a.z > 0.1 && b.z > 0.1 && (a.x - b.x).abs() > 1.
+            }).unwrap().id;
+            app.doc.model.routes.insert(edge, Settings { profile: Profile::Roundover, width: 0.025, ..Default::default() });
+            app.navigate_context(Some(piece), &ctx);
+            app.inspect_router_edge(edge, &ctx);
+            app.doc.camera.target = DVec3::new(0.6, 0.25, 0.06);
+            app.doc.camera.distance = 2.6;
         }
         if matches!(snapshot, "axis-in-front" | "axis-behind") {
             app = BenchUpApp::with_document(Document::default(), None, true);
@@ -3598,7 +3650,8 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
                 vec![]
             };
             let cpu_start = std::time::Instant::now();
-            let mut output = ctx.run_test_ui(
+            // Keep the font atlas and icon texture uploads for the GPU readback.
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         Pos2::ZERO,

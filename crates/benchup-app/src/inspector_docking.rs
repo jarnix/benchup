@@ -2422,6 +2422,33 @@ mod tests {
         }
 
         #[test]
+        fn shaping_layout_saves_without_a_model_edit_and_preserves_other_stages() {
+            use crate::app::shaping_stage::ShapingSection::*;
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            assert_eq!(app.shaping_sidebar.areas(InspectorSide::Left), [vec![Routes, Outliner]]);
+            assert_eq!(app.shaping_sidebar.areas(InspectorSide::Right), [vec![Tools, Editor, Estimate, History, CrossSection]]);
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let flushes = storage.flushes;
+            assert!(app.shaping_filter.is_empty());
+            app.shaping_filter = "Roundover".into();
+            app.shaping_sidebar.dock_section(Editor, InspectorSide::Left, DropTarget {
+                pane: 0, side: Side::Center, index: 1, preview: Rect::NOTHING,
+            });
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushes > flushes);
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            let restored = restored(&storage);
+            assert_eq!(restored.shaping_filter, "Roundover");
+            assert_eq!(restored.shaping_sidebar.areas(InspectorSide::Left), [vec![Routes, Editor, Outliner]]);
+            assert_eq!(restored.inspector_layout.saved(), app.inspector_layout.saved());
+            assert_eq!(restored.joinery_sidebar.saved(), app.joinery_sidebar.saved());
+            assert_eq!(restored.cut_list_sidebar.saved(), app.cut_list_sidebar.saved());
+        }
+
+        #[test]
         fn design_and_cut_list_layouts_save_and_restore_independently() {
             let ctx = egui::Context::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);

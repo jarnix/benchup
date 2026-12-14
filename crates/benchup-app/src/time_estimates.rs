@@ -652,76 +652,90 @@ fn router_controls(
         tr!("time_estimates.router_whole_project"),
         ROUTER_SECTION_KEY,
         false,
-        |ui| {
-            ui.text_weak(tr!("time_estimates.router_scope"));
-            for (id, label, minutes) in [
-                (
-                    "router_setup",
-                    tr!("time_estimates.router_setup"),
-                    &mut rates.setup_minutes,
-                ),
-                (
-                    "router_rate",
-                    tr!("time_estimates.router_rate"),
-                    &mut rates.minutes_per_meter,
-                ),
-            ] {
-                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), ui.spacing().interact_size.y],
-                        egui::DragValue::new(minutes)
-                            .range(0. ..=f64::MAX)
-                            .speed(0.1),
-                    )
-                })
-                .changed()
-                {
-                    ui.ctx().request_repaint();
-                }
-            }
-            let mut table = InspectorTable::new(
-                ui.available_width(),
-                [
-                    Column::flex(0.32),
-                    Column::flex(0.14),
-                    Column::flex(0.27),
-                    Column::flex(0.27),
-                ],
-            )
-            .striped();
-            table.header(
-                ui,
-                [
-                    tr!("router.profile"),
-                    tr!("time_estimates.count"),
-                    tr!("app.length"),
-                    tr!("time_estimates.hands_on"),
-                ],
-            );
-            for row in rows {
-                table.row(ui, row.profile as u8, |column, ui| {
-                    ui.text_label(match column {
-                        0 => row.profile.label().to_owned(),
-                        1 => row.count.to_string(),
-                        2 => units.format_length(row.meters),
-                        _ => format_minutes(row.work_minutes(rates)),
-                    });
-                });
-            }
-            let work = rows.iter().map(|row| row.work_minutes(rates)).sum::<f64>();
-            table.row(ui, "router_total", |column, ui| {
-                ui.text_label(match column {
-                    0 => tr!("time_estimates.total").to_owned(),
-                    3 => format_minutes(work),
-                    _ => String::new(),
-                });
-            });
-            if rows.is_empty() {
-                ui.text_weak(tr!("time_estimates.router_empty"));
-            }
-            ui.text_weak(tr!("time_estimates.router_allowance"));
-        },
+        |ui| router_estimate_contents(ui, rows, rates, units),
     );
+}
+
+impl BenchUpApp {
+    pub(super) fn shaping_estimate_contents(&mut self, ui: &mut egui::Ui) {
+        let rows = router_rows(&self.doc.model);
+        router_estimate_contents(ui, &rows, &mut self.router_rates, &self.doc.display.units);
+    }
+}
+
+fn router_estimate_contents(
+    ui: &mut egui::Ui,
+    rows: &[RouterRow],
+    rates: &mut RouterRates,
+    units: &benchup_core::UnitSettings,
+) {
+    ui.text_weak(tr!("time_estimates.router_scope"));
+    for (id, label, minutes) in [
+        (
+            "router_setup",
+            tr!("time_estimates.router_setup"),
+            &mut rates.setup_minutes,
+        ),
+        (
+            "router_rate",
+            tr!("time_estimates.router_rate"),
+            &mut rates.minutes_per_meter,
+        ),
+    ] {
+        if crate::inspector_table::inspector_field(ui, id, label, |ui| {
+            ui.add_sized(
+                [ui.available_width(), ui.spacing().interact_size.y],
+                egui::DragValue::new(minutes)
+                    .range(0. ..=f64::MAX)
+                    .speed(0.1),
+            )
+        })
+        .changed()
+        {
+            ui.ctx().request_repaint();
+        }
+    }
+    let mut table = InspectorTable::new(
+        ui.available_width(),
+        [
+            Column::flex(0.32),
+            Column::flex(0.14),
+            Column::flex(0.27),
+            Column::flex(0.27),
+        ],
+    )
+    .striped();
+    table.header(
+        ui,
+        [
+            tr!("router.profile"),
+            tr!("time_estimates.count"),
+            tr!("app.length"),
+            tr!("time_estimates.hands_on"),
+        ],
+    );
+    for row in rows {
+        table.row(ui, row.profile as u8, |column, ui| {
+            ui.text_label(match column {
+                0 => row.profile.label().to_owned(),
+                1 => row.count.to_string(),
+                2 => units.format_length(row.meters),
+                _ => format_minutes(row.work_minutes(rates)),
+            });
+        });
+    }
+    let work = rows.iter().map(|row| row.work_minutes(rates)).sum::<f64>();
+    table.row(ui, "router_total", |column, ui| {
+        ui.text_label(match column {
+            0 => tr!("time_estimates.total").to_owned(),
+            3 => format_minutes(work),
+            _ => String::new(),
+        });
+    });
+    if rows.is_empty() {
+        ui.text_weak(tr!("time_estimates.router_empty"));
+    }
+    ui.text_weak(tr!("time_estimates.router_allowance"));
 }
 
 fn rate_input(ui: &mut egui::Ui, rate: &mut f64) {

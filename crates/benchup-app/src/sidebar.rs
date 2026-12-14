@@ -71,8 +71,10 @@ pub(super) struct InspectorPreferences {
     /// The Cut list stage's own sidebar layout, separate from Design's.
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
     joinery_sidebar: SidebarDocking<joinery_stage::JoinerySection>,
+    shaping_sidebar: SidebarDocking<shaping_stage::ShapingSection>,
     component_filter: String,
     outliner_filter: String,
+    shaping_filter: String,
     parts_by_material: Option<bool>,
     shortcut_filter: String,
     image: image_tools::Preferences,
@@ -166,8 +168,10 @@ impl Default for InspectorPreferences {
             left_docking: None,
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
+            shaping_sidebar: Default::default(),
             component_filter: String::new(),
             outliner_filter: String::new(),
+            shaping_filter: String::new(),
             parts_by_material: None,
             shortcut_filter: String::new(),
             image: Default::default(),
@@ -261,7 +265,7 @@ mod guide_preference_tests {
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         assert_eq!(app.main_section, MainSection::Design);
-        for section in [MainSection::Joinery, MainSection::CutList, MainSection::Design] {
+        for section in [MainSection::Joinery, MainSection::Shaping, MainSection::CutList, MainSection::Design] {
             app.main_section = section;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -1245,6 +1249,7 @@ impl BenchUpApp {
         self.inspector = true;
         self.focus_outliner_search = true;
         let key = match self.main_section {
+            MainSection::Shaping => shaping_stage::ShapingSection::Outliner.key(),
             MainSection::Joinery => joinery_stage::JoinerySection::Outliner.key(),
             MainSection::CutList => cut_list_stage::CutListSection::Parts.key(),
             _ => InspectorSection::Outliner.key(),
@@ -1281,6 +1286,7 @@ impl BenchUpApp {
         self.inspector_order = self.inspector_layout.order();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
         self.joinery_sidebar = SidebarLayout::restore_stage(&preferences.joinery_sidebar);
+        self.shaping_sidebar = SidebarLayout::restore_stage(&preferences.shaping_sidebar);
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
         }
@@ -1419,6 +1425,7 @@ impl BenchUpApp {
         self.left_inspector_width = restore_width(preferences.left_width);
         self.component_filter = preferences.component_filter.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
+        self.shaping_filter = preferences.shaping_filter.clone();
         self.parts_by_material = preferences.parts_by_material.unwrap_or_else(|| {
             preferences.display.as_ref().is_some_and(|display| display.face_style == FaceStyle::Materials)
         });
@@ -1530,8 +1537,10 @@ impl BenchUpApp {
             left_docking: layout.left_dock.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
             joinery_sidebar: self.joinery_sidebar.saved(),
+            shaping_sidebar: self.shaping_sidebar.saved(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
+            shaping_filter: self.shaping_filter.clone(),
             parts_by_material: Some(self.parts_by_material),
             shortcut_filter: self.shortcut_filter.clone(),
             image: self.images.preferences.clone(),
@@ -6726,7 +6735,7 @@ impl BenchUpApp {
 }
 
 impl BenchUpApp {
-    fn history_contents(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn history_contents(&mut self, ui: &mut egui::Ui) {
 
         let current = self.doc.history.position();
         let labels: Vec<String> = self.doc.history.attributed_labels().map(|(label, author, timestamp)| {

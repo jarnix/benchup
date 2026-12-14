@@ -74,7 +74,7 @@ struct Outliner<'a> {
 #[derive(Default)]
 pub(in crate::app) struct OutlinerCache {
     source: Option<std::sync::Arc<Model>>,
-    entities: renderer::EntityCache,
+    pub(in crate::app) entities: renderer::EntityCache,
     revision: Option<u64>,
     roots: BTreeSet<u64>,
     paint: std::collections::BTreeMap<u64, OutlinerPaint>,
