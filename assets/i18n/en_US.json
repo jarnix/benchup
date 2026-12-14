@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Plan with",
+  "plan.shop_only": "Only my workshop",
+  "plan.ideal_tools": "Ideal tools",
+  "plan.missing_tools": "Steps missing tools: {count}",
+  "plan.project_tools": "Tools for the project",
+  "plan.why_now": "Why now",
+  "plan.project_wood": "Wood for this project",
+  "plan.how_to": "How to do it",
   "sketch.tool": "Sketch",
   "sketch.instructions": "Choose wood stock and click two opposite corners. Then choose a side for the thickness.",
   "sketch.thickness_status": "Move the pointer to choose the thickness direction, then click to create the board.",

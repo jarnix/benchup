@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Planificar con",
+  "plan.shop_only": "Solo mi taller",
+  "plan.ideal_tools": "Herramientas ideales",
+  "plan.missing_tools": "Pasos sin herramientas: {count}",
+  "plan.project_tools": "Herramientas del proyecto",
+  "plan.why_now": "Por qué ahora",
+  "plan.project_wood": "Madera para este proyecto",
+  "plan.how_to": "Cómo hacerlo",
   "sketch.tool": "Boceto",
   "sketch.instructions": "Elige una pieza de madera y haz clic en dos esquinas opuestas. Luego elige hacia qué lado aplicar el espesor.",
   "sketch.thickness_status": "Mueve el puntero para elegir la dirección del espesor y haz clic para crear la tabla.",

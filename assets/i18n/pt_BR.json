@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Planejar com",
+  "plan.shop_only": "Só minha oficina",
+  "plan.ideal_tools": "Ferramentas ideais",
+  "plan.missing_tools": "Etapas sem ferramentas: {count}",
+  "plan.project_tools": "Ferramentas do projeto",
+  "plan.why_now": "Por que agora",
+  "plan.project_wood": "Madeira para este projeto",
+  "plan.how_to": "Como fazer",
   "sketch.tool": "Esboço",
   "sketch.instructions": "Selecione uma peça de madeira e clique em dois cantos opostos. Em seguida, escolha o lado em que deseja aplicar a espessura.",
   "sketch.thickness_status": "Mova o ponteiro para escolher a direção da espessura e clique para criar a tábua.",

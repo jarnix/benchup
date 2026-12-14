@@ -3498,10 +3498,12 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
             app.doc.display.back_edges = snapshot == "display-xray";
         }
         if snapshot == "workshop-plan" {
-            let doc = serde_json::from_str(include_str!("../../../assets/examples/Example.bup")).unwrap();
+            let fixture = std::env::var_os("BENCHUP_PLAN_QA_PROJECT").map(|p|std::fs::read(p).unwrap());
+            let doc=crate::project_files::decode(fixture.as_deref().unwrap_or(include_bytes!("../../../assets/examples/Example.bup"))).unwrap();
             app = BenchUpApp::with_document(doc, None, true);
             app.main_section = MainSection::Plan;
-            app.plan_options = serde_json::from_value(serde_json::json!({"step":"cut"})).unwrap();
+            app.screenshot_gpu=Some((state.device.clone(),state.queue.clone()));
+            app.plan_options = serde_json::from_value(serde_json::json!({"step":"stock","ideal_tools":false,"available":["measure"]})).unwrap();
         }
         if snapshot == "compact" {
             app.set_tool(Tool::Select);
@@ -3509,7 +3511,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         }
         let (width, height) = if snapshot == "compact" {
             (900_u32, 600_u32)
-        } else {
+        } else if snapshot=="workshop-plan" {(1870,1025)} else {
             (1440_u32, 900_u32)
         };
         let device = &state.device;

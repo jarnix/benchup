@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Lập kế hoạch với",
+  "plan.shop_only": "Chỉ xưởng của tôi",
+  "plan.ideal_tools": "Dụng cụ lý tưởng",
+  "plan.missing_tools": "Số bước thiếu dụng cụ: {count}",
+  "plan.project_tools": "Dụng cụ cho dự án",
+  "plan.why_now": "Vì sao làm lúc này",
+  "plan.project_wood": "Gỗ cho dự án",
+  "plan.how_to": "Cách thực hiện",
   "sketch.tool": "Phác thảo",
   "sketch.instructions": "Chọn phôi gỗ và nhấp vào hai góc đối diện. Sau đó chọn phía để thêm độ dày.",
   "sketch.thickness_status": "Di chuyển con trỏ để chọn hướng độ dày, rồi nhấp để tạo tấm gỗ.",

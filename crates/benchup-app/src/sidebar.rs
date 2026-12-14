@@ -288,7 +288,7 @@ mod guide_preference_tests {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.plan_options, plan_stage::Preferences::default());
         app.plan_options = serde_json::from_value(serde_json::json!({
-            "step": "cut", "tools_view": true, "guided_cut": true, "available": ["measure", "track_saw"]
+            "step": "cut", "tools_view": true, "guided_cut": true, "ideal_tools": false, "available": ["measure", "track_saw"]
         })).unwrap();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);

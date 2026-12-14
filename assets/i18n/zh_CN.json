@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "规划依据",
+  "plan.shop_only": "仅用我的工坊",
+  "plan.ideal_tools": "理想工具",
+  "plan.missing_tools": "缺少工具的步骤：{count}",
+  "plan.project_tools": "项目工具",
+  "plan.why_now": "为何现在进行",
+  "plan.project_wood": "项目所需木材",
+  "plan.how_to": "操作步骤",
   "sketch.tool": "草图",
   "sketch.instructions": "选择木料并单击两个对角点，然后选择加厚的一侧。",
   "sketch.thickness_status": "移动指针选择厚度方向，然后单击以创建木板。",

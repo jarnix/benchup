@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Planifier avec",
+  "plan.shop_only": "Mon atelier",
+  "plan.ideal_tools": "Outils idéaux",
+  "plan.missing_tools": "Étapes sans tous les outils : {count}",
+  "plan.project_tools": "Outils du projet",
+  "plan.why_now": "Pourquoi maintenant",
+  "plan.project_wood": "Bois pour ce projet",
+  "plan.how_to": "Marche à suivre",
   "sketch.tool": "Esquisse",
   "sketch.instructions": "Choisissez une pièce de bois et cliquez sur deux coins opposés. Choisissez ensuite le côté où appliquer l’épaisseur.",
   "sketch.thickness_status": "Déplacez le pointeur pour choisir le sens de l’épaisseur, puis cliquez pour créer la planche.",

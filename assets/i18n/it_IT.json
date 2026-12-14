@@ -1,4 +1,12 @@
 {
+  "plan.plan_with": "Pianifica con",
+  "plan.shop_only": "Solo il mio laboratorio",
+  "plan.ideal_tools": "Strumenti ideali",
+  "plan.missing_tools": "Fasi senza attrezzi: {count}",
+  "plan.project_tools": "Strumenti del progetto",
+  "plan.why_now": "Perché ora",
+  "plan.project_wood": "Legno per il progetto",
+  "plan.how_to": "Come procedere",
   "sketch.tool": "Schizzo",
   "sketch.instructions": "Scegli un pezzo di legno e fai clic su due angoli opposti. Poi scegli da quale lato applicare lo spessore.",
   "sketch.thickness_status": "Sposta il puntatore per scegliere la direzione dello spessore, poi fai clic per creare la tavola.",
