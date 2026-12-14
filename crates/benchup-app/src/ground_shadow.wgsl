@@ -32,13 +32,19 @@ fn vertex_main(
     let center = pivot + (center_and_scale.xyz - pivot) * scale;
     let x = axes.xy * scale.xy;
     let y = axes.zw * scale.xy;
-    let xy = center.xy + point.x * x + point.y * y;
     let floor = settings.pivot_and_floor.w;
     let height = max(center.z - floor, 0.0);
-    let radius = max(length(x), length(y));
-    let strength = settings.scale_and_opacity.w * exp2(-height / max(radius, 0.001));
+    // As a part lifts off the floor, spread its footprint in both directions.
+    // A long, thin rail covers little of the sky seen from the floor below it.
+    let extent = max(vec2<f32>(length(x), length(y)), vec2<f32>(1e-6));
+    let penumbra = height * 0.75;
+    let outer = extent + penumbra;
+    let fraction = extent / outer;
+    let xy = center.xy + point.x * x / fraction.x + point.y * y / fraction.y;
+    let core = max(extent * inner - penumbra, vec2<f32>(0.0)) / outer;
+    let strength = settings.scale_and_opacity.w * fraction.x * fraction.y;
     let opacity = select(0.0, strength, center.z <= settings.section.z);
-    return Vertex(settings.matrix * vec4<f32>(xy, floor, 1.0), point, xy, inner, opacity);
+    return Vertex(settings.matrix * vec4<f32>(xy, floor, 1.0), point, xy, core, opacity);
 }
 
 @fragment
@@ -47,5 +53,24 @@ fn fragment_main(vertex: Vertex) -> @location(0) vec4<f32> {
         discard;
     }
     let coverage = vec2<f32>(1.0) - smoothstep(vertex.inner, vec2<f32>(1.0), abs(vertex.point));
-    return vec4<f32>(0.0, 0.0, 0.0, vertex.opacity * coverage.x * coverage.y);
+    return vec4<f32>(vertex.opacity * coverage.x * coverage.y, 0.0, 0.0, 1.0);
+}
+
+@group(0) @binding(1) var mask: texture_2d<f32>;
+
+struct CompositeVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn composite_vertex(@builtin(vertex_index) index: u32) -> CompositeVertex {
+    let uv = array<vec2<f32>, 3>(vec2<f32>(0, 0), vec2<f32>(2, 0), vec2<f32>(0, 2))[index];
+    return CompositeVertex(vec4<f32>(uv * vec2<f32>(2, -2) + vec2<f32>(-1, 1), 0, 1), uv);
+}
+
+@fragment
+fn composite_fragment(vertex: CompositeVertex) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(vertex.uv * vec2<f32>(textureDimensions(mask)));
+    return vec4<f32>(0.0, 0.0, 0.0, textureLoad(mask, pixel, 0).r);
 }

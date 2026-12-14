@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 #[derive(Default)]
 pub(crate) struct Cache {
     footprint: Option<Arc<Footprint>>,
-    panes: BTreeMap<[u32; 4], Arc<OnceLock<Gpu>>>,
+    panes: BTreeMap<[u32; 4], Pane>,
 }
 
 struct Footprint {
@@ -33,7 +33,7 @@ struct Part {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
     matrix: [[f32; 4]; 4],
     pivot_and_floor: [f32; 4],
@@ -44,10 +44,26 @@ struct Uniform {
 struct Gpu {
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
+    mask: wgpu::TextureView,
+    mask_bind: wgpu::BindGroup,
 }
 
-struct Pipeline(wgpu::RenderPipeline);
+struct Pane {
+    last_frame: u64,
+    gpu: Arc<OnceLock<Gpu>>,
+    size: [u32; 2],
+    uniform: Uniform,
+    footprint: std::sync::Weak<Footprint>,
+    prepared: Arc<OnceLock<()>>,
+}
+
+struct Pipeline {
+    coverage: wgpu::RenderPipeline,
+    composite: wgpu::RenderPipeline,
+}
 struct Callback {
+    size: [u32; 2],
+    prepared: Arc<OnceLock<()>>,
     uniform: Uniform,
     gpu: Arc<OnceLock<Gpu>>,
     footprint: Arc<Footprint>,
@@ -234,16 +250,39 @@ impl Cache {
 
         // Callback preparation runs before any pane is painted. Each camera
         // gets its own uniform buffer and shares the retained instance buffer.
-        if self.panes.len() > 16 {
-            self.panes.clear();
-        }
+        let frame = painter.ctx().cumulative_frame_nr();
+        self.panes
+            .retain(|_, pane| frame.saturating_sub(pane.last_frame) <= 1);
         let key = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits);
-        let gpu = Arc::clone(self.panes.entry(key).or_default());
+        let ppp = painter.pixels_per_point();
+        let size = [rect.x_range(), rect.y_range()]
+            .map(|range| ((range.max * ppp).round() - (range.min * ppp).round()).max(1.) as u32);
+        let pane = self.panes.entry(key).or_insert_with(|| Pane {
+            last_frame: frame,
+            gpu: Default::default(),
+            size,
+            uniform,
+            footprint: Arc::downgrade(footprint),
+            prepared: Default::default(),
+        });
+        pane.last_frame = frame;
+        let source = Arc::downgrade(footprint);
+        if pane.size != size || pane.uniform != uniform || !pane.footprint.ptr_eq(&source) {
+            if pane.size != size {
+                pane.gpu = Default::default();
+            }
+            pane.size = size;
+            pane.uniform = uniform;
+            pane.footprint = source;
+            pane.prepared = Default::default();
+        }
         painter.add(egui_wgpu::Callback::new_paint_callback(
             rect,
             Callback {
                 uniform,
-                gpu,
+                size,
+                prepared: pane.prepared.clone(),
+                gpu: pane.gpu.clone(),
                 footprint: Arc::clone(footprint),
             },
         ));
@@ -259,7 +298,12 @@ pub(super) fn install(
         label: Some("Ground shadow"),
         source: wgpu::ShaderSource::Wgsl(include_str!("ground_shadow.wgsl").into()),
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let strongest = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
+    };
+    let coverage = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Ground shadow"),
         layout: None,
         vertex: wgpu::VertexState {
@@ -275,6 +319,31 @@ pub(super) fn install(
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fragment_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::R8Unorm,
+                blend: Some(wgpu::BlendState { color: strongest, alpha: strongest }),
+                write_mask: wgpu::ColorWrites::RED,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Apply ground shadow"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("composite_vertex"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("composite_fragment"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -294,7 +363,10 @@ pub(super) fn install(
         multiview_mask: None,
         cache: None,
     });
-    renderer.callback_resources.insert(Pipeline(pipeline));
+    renderer.callback_resources.insert(Pipeline {
+        coverage,
+        composite,
+    });
 }
 
 impl egui_wgpu::CallbackTrait for Callback {
@@ -303,11 +375,14 @@ impl egui_wgpu::CallbackTrait for Callback {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen: &egui_wgpu::ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(pipeline) = resources.get::<Pipeline>() {
-            self.footprint.buffer.get_or_init(|| {
+            if self.prepared.get().is_some() {
+                return vec![];
+            }
+            let parts = self.footprint.buffer.get_or_init(|| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Ground shadow parts"),
                     contents: bytemuck::cast_slice(&self.footprint.parts),
@@ -323,15 +398,64 @@ impl egui_wgpu::CallbackTrait for Callback {
                 });
                 let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Ground shadow parameters"),
-                    layout: &pipeline.0.get_bind_group_layout(0),
+                    layout: &pipeline.coverage.get_bind_group_layout(0),
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: buffer.as_entire_binding(),
                     }],
                 });
-                Gpu { buffer, bind }
+                let mask = device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Ground shadow coverage"),
+                        size: wgpu::Extent3d {
+                            width: self.size[0],
+                            height: self.size[1],
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default());
+                let mask_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Ground shadow coverage"),
+                    layout: &pipeline.composite.get_bind_group_layout(0),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&mask),
+                    }],
+                });
+                Gpu {
+                    buffer,
+                    bind,
+                    mask,
+                    mask_bind,
+                }
             });
             queue.write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&self.uniform));
+            // Blend footprints by maximum coverage before darkening the backdrop once.
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Ground shadow coverage"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &gpu.mask,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&pipeline.coverage);
+            pass.set_bind_group(0, &gpu.bind, &[]);
+            pass.set_vertex_buffer(0, parts.slice(..));
+            pass.draw(0..6, 0..self.footprint.parts.len() as u32);
+            self.prepared.get_or_init(|| ());
         }
         vec![]
     }
@@ -342,15 +466,10 @@ impl egui_wgpu::CallbackTrait for Callback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &egui_wgpu::CallbackResources,
     ) {
-        if let (Some(pipeline), Some(gpu), Some(parts)) = (
-            resources.get::<Pipeline>(),
-            self.gpu.get(),
-            self.footprint.buffer.get(),
-        ) {
-            pass.set_pipeline(&pipeline.0);
-            pass.set_bind_group(0, &gpu.bind, &[]);
-            pass.set_vertex_buffer(0, parts.slice(..));
-            pass.draw(0..6, 0..self.footprint.parts.len() as u32);
+        if let (Some(pipeline), Some(gpu)) = (resources.get::<Pipeline>(), self.gpu.get()) {
+            pass.set_pipeline(&pipeline.composite);
+            pass.set_bind_group(0, &gpu.mask_bind, &[]);
+            pass.draw(0..3, 0..1);
         }
     }
 }
