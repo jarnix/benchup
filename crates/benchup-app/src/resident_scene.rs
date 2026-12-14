@@ -425,6 +425,10 @@ pub(crate) fn edited_geometry(
 }
 
 pub(crate) fn supported(key: &SceneKey, model: &Model, faces: &FaceCache) -> bool {
+    supported_capture(key, model, faces, false)
+}
+
+pub(crate) fn supported_capture(key: &SceneKey, model: &Model, faces: &FaceCache, paper: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         thread_local! {
@@ -439,10 +443,8 @@ pub(crate) fn supported(key: &SceneKey, model: &Model, faces: &FaceCache) -> boo
     let d = &key.display;
     model.faces.len() >= 1024
         && faces.max_edge_faces <= 4
-        && matches!(
-            d.face_style,
-            benchup_core::FaceStyle::Materials | benchup_core::FaceStyle::Shaded
-        )
+        && (matches!(d.face_style, benchup_core::FaceStyle::Materials | benchup_core::FaceStyle::Shaded)
+            || (paper && d.face_style == benchup_core::FaceStyle::HiddenLine && !d.shadows))
         && key.joinery_members.is_none()
         && key.joint_preview.is_none()
         && !(d.x_ray
@@ -733,7 +735,7 @@ impl SceneCache {
                         || f32::from(u8::from(key.camera.projection == benchup_core::Projection::Parallel)),
                         |weight| (1. - weight) as f32,
                     ),
-                    0.,
+                    f32::from(u8::from(key.display.face_style == benchup_core::FaceStyle::HiddenLine)),
                     0.,
                 ],
             },
@@ -827,7 +829,13 @@ impl Geometry {
             let material = if model.routing_appearance.faces.contains(&face.id) {
                 Some(&benchup_core::router::CUT_COLOR)
             } else { material };
-            let color = material.copied().or(finish.map(|surface| surface.color))
+            let paper = key.display.face_style == benchup_core::FaceStyle::HiddenLine;
+            let surface_color = if paper {
+                Some(key.display.background)
+            } else {
+                material.copied().or(finish.map(|surface| surface.color))
+            };
+            let color = surface_color
                 .map_or(face_palette.front, |[r, g, b]| Color32::from_rgb(r, g, b));
             let anchor = model.vertices[&face.vertices[0]].position;
             let (bare, coated, glue) = cached.glue.as_ref().map_or(
@@ -838,7 +846,7 @@ impl Geometry {
                 .chain(coated.iter().map(|triangle| (triangle, glue)))
             {
                 for &p in triangle {
-                    if let Some(surface) = finish {
+                    if let Some(surface) = finish.filter(|_| !paper) {
                         material_vertices.resize(vertices.len(), SurfaceVertex::default());
                         material_vertices.push(SurfaceVertex {
                             grain: surface.coordinates(p),

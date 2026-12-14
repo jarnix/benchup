@@ -113,7 +113,7 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
         let half_dir = normalize(normalize(toward_eye) + camera.light.xyz);
         surface.w *= 0.65 * pow(max(0.0, dot(n, half_dir)), 5.0 + 31.0 * surface.w);
     }
-    let brightness = 0.62 + 0.38 * max(dot(n, camera.light.xyz), 0.0);
+    let brightness = select(0.62 + 0.38 * max(dot(n, camera.light.xyz), 0.0), 1.0, camera.flags.z != 0.0);
     let shaded = vec4<f32>(floor(material.rgb * brightness * 255.0 + vec3<f32>(0.5)) / 255.0, material.a);
     var output: FaceOutput;
     output.position = camera.matrix * vec4<f32>(preview_point(position,state),1.0);

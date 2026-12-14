@@ -630,7 +630,55 @@ pub struct SharedProject {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingSheet {
+    pub exploded: bool,
+    pub object: Option<u64>,
+    pub included: bool,
+    /// Plan, front, right and isometric views.
+    pub views: [bool; 4],
+    pub dimensions: bool,
+    pub back_edges: bool,
+    /// Model length divided by printed length, or camera fit for each view.
+    pub scale: Option<u16>,
+}
+impl Default for DrawingSheet {
+    fn default() -> Self {
+        Self {
+            exploded: false,
+            object: None,
+            included: true,
+            views: [true; 4],
+            dimensions: true,
+            back_edges: false,
+            scale: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingSet {
+    pub sheets: Vec<DrawingSheet>,
+    pub designer: String,
+    pub client: String,
+    pub revision: String,
+}
+impl Default for DrawingSet {
+    fn default() -> Self {
+        Self {
+            sheets: vec![DrawingSheet::default()],
+            designer: String::new(),
+            client: String::new(),
+            revision: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
+    #[serde(default)]
+    pub drawings: DrawingSet,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_project: Option<SharedProject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -669,6 +717,7 @@ fn enabled() -> bool {
 impl Default for Document {
     fn default() -> Self {
         Self {
+            drawings: DrawingSet::default(),
             project_id: None,
             shared_project: None,
             project_author: None,
@@ -691,6 +740,7 @@ impl Document {
     /// the original import in history on every mouse click.
     pub fn checkpoint(&self, base_model: &Model, base_history: &History) -> DocumentCheckpoint {
         let metadata = Self {
+            drawings: self.drawings.clone(),
             shared_project: self.shared_project.clone(),
             project_author: self.project_author.clone(),
             project_id: self.project_id,
