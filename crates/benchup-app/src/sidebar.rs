@@ -1466,6 +1466,9 @@ impl BenchUpApp {
             self.second_lock = preferences.tools.second_axis_lock
                 .filter(|axis| self.lock.is_some_and(|first| first != *axis));
         }
+        if self.main_section == MainSection::Joinery {
+            self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
+        }
         if let Some(camera) = &preferences.camera {
             camera.restore(&mut self.doc.camera);
         }
@@ -1880,6 +1883,9 @@ mod preference_tests {
         let ctx=egui::Context::default();
         let mut storage=SavedPreferences::default();
         let mut app=BenchUpApp::with_document(Document::default(),None,true);
+        assert!(defaults.joinery.search.is_empty());
+        app.joinery.search = "apron".into();
+        app.joinery.orbit = true;
         app.joinery.settings.kind=benchup_core::joinery::JointKind::Domino;
         app.joinery.settings.pocket_width=0.05;
         app.joinery.settings.pocket_thickness=0.008;

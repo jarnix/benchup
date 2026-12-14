@@ -1,4 +1,5 @@
 use super::*;
+use benchup_core::connections::ConnectionOperation;
 use sidebar::{DockSection, InspectorSide, SectionContents};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,7 +36,7 @@ impl DockSection for JoinerySection {
     }
 
     fn default_open(self) -> bool {
-        true
+        self != Self::Outliner
     }
 
     fn default_side(self) -> InspectorSide {
@@ -52,12 +53,52 @@ impl DockSection for JoinerySection {
         }
     }
 
+    fn header_action(self) -> sidebar::InspectorHeaderAction {
+        if self == Self::Joints {
+            sidebar::InspectorHeaderAction::AddBeforeChevron
+        } else {
+            sidebar::InspectorHeaderAction::None
+        }
+    }
+
     fn flush_body(self) -> bool {
         self == Self::Outliner
     }
 }
 
 impl SectionContents<JoinerySection> for BenchUpApp {
+    fn section_count(&self, section: JoinerySection) -> Option<usize> {
+        (section == JoinerySection::Joints).then(|| {
+            self.doc
+                .model
+                .connections
+                .values()
+                .filter(|joint| {
+                    matches!(joint.operation, ConnectionOperation::Joinery(_))
+                        && joinery::joint_in_view(&self.doc.model, joint)
+                        && joint
+                            .members
+                            .iter()
+                            .all(|id| !self.doc.model.is_hidden(*id))
+                })
+                .count()
+        })
+    }
+
+    fn section_header_action(&mut self, ui: &mut egui::Ui, section: JoinerySection, rect: Rect) {
+        if section == JoinerySection::Joints
+            && ui
+                .put(rect, egui::Button::new("+").frame_when_inactive(false))
+                .on_hover_text(tr!("joinery.create_joinery"))
+                .clicked()
+        {
+            self.selected.clear();
+            self.joinery_dialog = Default::default();
+            self.set_tool(Tool::Select);
+            sidebar::set_section_open(ui.ctx(), "joinery_stage/editor", true);
+        }
+    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: JoinerySection, fill_pane: bool) {
         match section {
             JoinerySection::Outliner => self.outliner_contents(ui, fill_pane),

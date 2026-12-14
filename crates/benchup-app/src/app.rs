@@ -925,6 +925,9 @@ impl BenchUpApp {
         ctx.request_repaint_after(Duration::from_secs(5));
     }
     fn set_tool(&mut self, tool: Tool) {
+        if self.main_section == MainSection::Joinery && matches!(tool, Tool::Select | Tool::Orbit) {
+            self.joinery.orbit = tool == Tool::Orbit;
+        }
         self.selection_click = None;
         let original_camera = (tool == Tool::Walk).then(|| {
             self.walk.original_camera.clone().unwrap_or_else(|| self.doc.camera.clone())
@@ -3652,7 +3655,7 @@ impl BenchUpApp {
                 );
                 if response.clicked() {
                     if button == MainSection::Joinery && self.main_section != button {
-                        self.set_tool(Tool::Select);
+                        self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
                         self.inspector = true;
                     }
                     self.main_section = button;
@@ -6376,6 +6379,7 @@ impl BenchUpApp {
         let entities = &self.entity_cache;
         let joinery_parts = self.joinery_edit_members().map(|members| members.map(|id|
             model.expand_entities(&BTreeSet::from([id]))));
+        let stage_joint = self.main_section == MainSection::Joinery && joinery_parts.is_some();
         let joinery_color = |id: u64| joinery_parts.as_ref().and_then(|parts|
             parts.iter().position(|part| part.contains(&id)).map(Self::joinery_part_color));
 
@@ -6392,7 +6396,8 @@ impl BenchUpApp {
             if themed_display.face_style == benchup_core::FaceStyle::Wireframe {
                 themed_display.face_style = benchup_core::FaceStyle::Shaded;
             }
-            themed_display.x_ray = false;
+            themed_display.x_ray &= stage_joint;
+            if stage_joint { themed_display.grid = false; themed_display.axes = false; }
             themed_display.shadows = false;
             themed_display.section_fill = false;
         }
@@ -6460,7 +6465,7 @@ impl BenchUpApp {
                 || matches!(self.tool, Tool::TapeMeasure | Tool::Protractor))
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
-            joinery_members: self.joinery_edit_members(),
+            stage_joint, joinery_members: self.joinery_edit_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -6712,6 +6717,8 @@ impl BenchUpApp {
                     && !outliner_hover
                 {
                     material
+                } else if stage_joint && joinery_color(face.id).is_some() {
+                    material
                 } else if let Some(color) = joinery_color(face.id) {
                     // Tint the material softly; edge colors retain full strength.
                     Color32::from_rgb(
@@ -6734,7 +6741,8 @@ impl BenchUpApp {
                 } else {
                     lighting.shade(color, normal, model.vertices[&face.vertices[0]].position)
                 };
-                let color = if display.x_ray || entity.entity_hidden
+                let transparent = display.x_ray && (!stage_joint || joinery_color(face.id) == Some(Self::joinery_part_color(1)));
+                let color = if transparent || entity.entity_hidden
                     || (move_x_ray && !selected_entities.contains(&face.id))
                 {
                     color.gamma_multiply(0.18)
@@ -6829,6 +6837,8 @@ impl BenchUpApp {
                         Color32::from_rgb(220, 91, 76)
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
+                    } else if stage_joint && emphasized {
+                        colors.ink
                     } else if let Some(color) = joinery_color(e.id) {
                         color
                     } else if selected {

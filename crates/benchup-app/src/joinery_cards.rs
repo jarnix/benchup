@@ -22,10 +22,10 @@ fn description(kind: JointKind) -> &'static str {
 pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind, compact: bool) {
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
-    let (min_width, diagram_height, height) = if compact { (88., 45., 82.) } else { (145., 82., 121.) };
+    let (min_width, diagram_height, height) = if compact { (65., 31., 70.) } else { (145., 82., 121.) };
     let columns = ((ui.available_width() + spacing) / (min_width + spacing))
         .floor()
-        .clamp(1., 3.) as usize;
+        .clamp(1., if compact { 4. } else { 3. }) as usize;
     let width = ((ui.available_width() - spacing * (columns - 1) as f32) / columns as f32).max(1.);
     let mut responses = Vec::new();
     // Retain the previous control's key; selection remains in JointSettings.
