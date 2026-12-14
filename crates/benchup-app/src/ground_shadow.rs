@@ -90,15 +90,46 @@ fn fit_part(points: &[DVec3], scaling: bool) -> Option<Part> {
     } else {
         0.
     };
-    let x = DVec2::from_angle(angle);
-    let y = x.perp();
-    let mut lo = DVec3::splat(f64::INFINITY);
-    let mut hi = -lo;
-    for point in points {
-        let p = DVec3::new(point.truncate().dot(x), point.truncate().dot(y), point.z);
-        lo = lo.min(p);
-        hi = hi.max(p);
+    let bounds = |axis: DVec2| {
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = -lo;
+        for point in points {
+            let xy = point.truncate();
+            let p = DVec3::new(xy.dot(axis), xy.dot(axis.perp()), point.z);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        (lo, hi)
+    };
+    let mut x = DVec2::from_angle(angle);
+    let (mut lo, mut hi) = bounds(x);
+    // Joinery can add asymmetric vertices above a square foot and skew its
+    // principal axes. At the lowest level, the clockwise-most ray from the
+    // leftmost corner is a boundary edge, even for a subdivided base.
+    let base = points
+        .iter()
+        .filter(|p| p.z <= lo.z + 1e-9)
+        .map(|p| p.truncate());
+    if let Some(corner) = base
+        .clone()
+        .min_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)))
+    {
+        let edge = base
+            .map(|p| p - corner)
+            .filter(|v| v.length_squared() > 1e-18)
+            .reduce(|a, b| if a.perp_dot(b) < 0. { b } else { a });
+        if let Some(axis) = edge.map(|v| v.normalize()) {
+            let (base_lo, base_hi) = bounds(axis);
+            let base_size = base_hi - base_lo;
+            let size = hi - lo;
+            if base_size.x * base_size.y < size.x * size.y * (1. - 1e-10) {
+                x = axis;
+                lo = base_lo;
+                hi = base_hi;
+            }
+        }
     }
+    let y = x.perp();
     let half_size = (hi - lo).truncate() * 0.5;
     if half_size.min_element() <= 1e-9 {
         return None;
@@ -486,6 +517,26 @@ mod tests {
             model.add_edge(corners[i], corners[(i + 1) % 4]).unwrap();
         }
         *model.faces.keys().next_back().unwrap()
+    }
+
+    #[test]
+    fn machining_above_a_square_foot_keeps_its_shadow_aligned_with_the_base() {
+        for angle in [0., 0.32_f64, -0.8] {
+            let axis = DVec2::from_angle(angle);
+            let position = |x: f64, y: f64, z: f64| (axis * x + axis.perp() * y).extend(z);
+            let mut points = Vec::new();
+            for z in [0., 1.] {
+                for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                    points.push(position(x, y, z));
+                }
+            }
+            points.extend([position(0.8, 0.6, 0.8), position(0.7, 0.6, 0.9)]);
+            let part = fit_part(&points, false).unwrap();
+            let x = DVec2::new(part.axes[0].into(), part.axes[1].into());
+            let alignment = x.normalize().dot(axis).abs();
+            assert!(alignment < 1e-6 || alignment > 1. - 1e-6);
+            assert!((x.length() - 1.18).abs() < 1e-6);
+        }
     }
 
     #[test]
