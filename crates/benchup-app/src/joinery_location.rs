@@ -92,9 +92,17 @@ fn plan(model: &Model, key: Key) -> Plan {
 
 impl BenchUpApp {
     pub(super) fn joinery_location(&mut self, ui: &mut egui::Ui, members: [u64; 2]) {
-        ui.small(tr!("joinery.location"));
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(195., 115.), Sense::click());
-        if response.on_hover_text(tr!("app.fit_model_to_view")).clicked() {
+        ui.label(
+            RichText::new(tr!("joinery.location").to_uppercase())
+                .size(11.)
+                .strong()
+                .color(palette::muted(ui)),
+        );
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(206., 128.), Sense::click());
+        if response
+            .on_hover_text(tr!("app.fit_model_to_view"))
+            .clicked()
+        {
             self.select_joinery_boards(ui.ctx());
         }
         let key = Key {

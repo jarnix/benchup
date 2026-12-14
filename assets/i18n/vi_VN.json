@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Khe hở và cắt xén",
+  "joinery.tool_mortise": "Lỗ mộng",
+  "joinery.tile_mortise": "Mộng và lỗ mộng",
+  "joinery.tile_loose_tenon": "Mộng rời",
+  "joinery.tool_screws": "Vít",
+  "joinery.tool_finger": "Mộng ngón",
   "joinery.collision": "Các mộng giao nhau",
   "joinery.other_profiles": "Kiểu ghép khác",
   "joinery.machining": "Gia công",

@@ -70,6 +70,27 @@ impl DockSection for JoinerySection {
 }
 
 impl SectionContents<JoinerySection> for BenchUpApp {
+    fn context_title(&self, section: JoinerySection) -> Option<String> {
+        if section != JoinerySection::Editor {
+            return None;
+        }
+        let members = self.joinery_edit_members()?;
+        Some(
+            members
+                .map(|id| {
+                    self.doc
+                        .model
+                        .objects
+                        .get(&id)
+                        .map(|p| p.name.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| tr!("outliner.entity_number", id = id))
+                })
+                .join(" → "),
+        )
+    }
+
     fn section_count(&self, section: JoinerySection) -> Option<usize> {
         (section == JoinerySection::Joints).then(|| {
             self.doc
@@ -103,11 +124,27 @@ impl SectionContents<JoinerySection> for BenchUpApp {
     }
 
     fn section_contents(&mut self, ui: &mut egui::Ui, section: JoinerySection, fill_pane: bool) {
+        let family = crate::theme::sidebar_title_font(ui.style()).family;
+        for text_style in [
+            egui::TextStyle::Body,
+            egui::TextStyle::Button,
+            egui::TextStyle::Small,
+        ] {
+            if let Some(font) = ui.style_mut().text_styles.get_mut(&text_style) {
+                font.family = family.clone();
+            }
+        }
         match section {
             JoinerySection::Outliner => self.outliner_contents(ui, fill_pane),
             JoinerySection::Joints => self.stage_joint_list(ui),
             JoinerySection::Contacts => self.stage_contacts(ui),
-            JoinerySection::Editor => self.wood_joinery_contents(ui),
+            JoinerySection::Editor => {
+                ui.spacing_mut().interact_size.y = 20.;
+                ui.spacing_mut().item_spacing.y = 6.;
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(4, 0))
+                    .show(ui, |ui| self.wood_joinery_contents(ui));
+            }
         }
     }
 }

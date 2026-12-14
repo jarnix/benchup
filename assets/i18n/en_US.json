@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Clearance and trimming",
+  "joinery.tool_mortise": "Mortise",
+  "joinery.tile_mortise": "Mortise & tenon",
+  "joinery.tile_loose_tenon": "Loose tenon",
+  "joinery.tool_screws": "Screws",
+  "joinery.tool_finger": "Finger",
   "joinery.collision": "Tenons collide",
   "joinery.other_profiles": "Other joint types",
   "joinery.machining": "Machining",

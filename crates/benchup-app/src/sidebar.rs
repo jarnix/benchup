@@ -6462,7 +6462,8 @@ fn inspector_section_sized<R>(
             _ => InspectorHeaderAction::None,
         },
         count,
-        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
+        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"
+            | "joinery_stage/more_joint_types" | "joinery_stage/clearance_and_trim" | "joinery_stage/board_pickers"),
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)

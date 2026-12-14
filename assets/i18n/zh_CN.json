@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "间隙与修剪",
+  "joinery.tool_mortise": "卯孔",
+  "joinery.tile_mortise": "榫卯",
+  "joinery.tile_loose_tenon": "浮动榫",
+  "joinery.tool_screws": "螺钉",
+  "joinery.tool_finger": "指接",
   "joinery.collision": "榫头碰撞",
   "joinery.other_profiles": "其他接头类型",
   "joinery.machining": "加工",

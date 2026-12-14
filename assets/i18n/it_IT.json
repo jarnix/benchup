@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Gioco e rifilatura",
+  "joinery.tool_mortise": "Mortasa",
+  "joinery.tile_mortise": "Mortasa e tenone",
+  "joinery.tile_loose_tenon": "Tenone riportato",
+  "joinery.tool_screws": "Viti",
+  "joinery.tool_finger": "Pettine",
   "joinery.collision": "I tenoni si intersecano",
   "joinery.other_profiles": "Altri tipi di giunto",
   "joinery.machining": "Lavorazione",

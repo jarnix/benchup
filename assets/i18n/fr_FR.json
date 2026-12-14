@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Jeu et arasement",
+  "joinery.tool_mortise": "Mortaise",
+  "joinery.tile_mortise": "Tenon et mortaise",
+  "joinery.tile_loose_tenon": "Faux tenon",
+  "joinery.tool_screws": "Vis",
+  "joinery.tool_finger": "Entures",
   "joinery.collision": "Les tenons se touchent",
   "joinery.other_profiles": "Autres assemblages",
   "joinery.machining": "Usinage",

@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Folga e recorte",
+  "joinery.tool_mortise": "Caixa",
+  "joinery.tile_mortise": "Caixa e espiga",
+  "joinery.tile_loose_tenon": "Espiga solta",
+  "joinery.tool_screws": "Parafusos",
+  "joinery.tool_finger": "Dedos",
   "joinery.collision": "As espigas colidem",
   "joinery.other_profiles": "Outros tipos de junta",
   "joinery.machining": "Usinagem",

@@ -537,6 +537,14 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
             )
         });
     }
+    if stage {
+        sidebar::inspector_section(ui,tr!("joinery.clearance_and_trim"),"joinery_stage/clearance_and_trim",false,|ui| clearance_and_trim(ui,settings));
+    } else {
+        clearance_and_trim(ui,settings);
+    }
+}
+
+fn clearance_and_trim(ui: &mut egui::Ui, settings: &mut JointSettings) {
     let mut mm = settings.clearance * 1000.;
     if inspector_field(ui, "joint_clearance", tr!("joinery.receiver_clearance_per_side"), |ui| {
         ui.add(
@@ -741,8 +749,16 @@ impl BenchUpApp {
     }
 
     pub(super) fn stage_joint_list(&mut self, ui: &mut egui::Ui) {
-        ui.add(egui::TextEdit::singleline(&mut self.joinery.search)
-            .desired_width(f32::INFINITY).hint_text(tr!("joinery.find_joint")));
+        egui::Frame::new().fill(palette::quiet_fill(ui)).corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(10,4)).show(ui,|ui| {
+                ui.spacing_mut().interact_size.y = 24.;
+                ui.horizontal(|ui| {
+                    let (icon,_) = ui.allocate_exact_size(Vec2::splat(15.),Sense::hover());
+                    palette::icon(ui,14,icon,palette::muted(ui));
+                    ui.add(egui::TextEdit::singleline(&mut self.joinery.search).frame(egui::Frame::NONE)
+                        .align(Align2::LEFT_CENTER).font(palette::label_font(13.)).desired_width(ui.available_width()).hint_text(tr!("joinery.find_joint")));
+                });
+            });
         let locations = self.joint_locations(ui.ctx());
         let model = &self.doc.model;
         let query = self.joinery.search.trim().to_lowercase();
@@ -764,38 +780,32 @@ impl BenchUpApp {
         let revision = self.document_revision(ui.ctx());
         let committed = self.history_preview.is_none() && self.modeling.as_ref().is_none_or(|m| m.preview.is_none());
         self.joinery_dialog.diagnostics.update_for_revision(&self.doc.model, committed.then_some(&mut self.joinery_geometry), revision);
+        ui.spacing_mut().item_spacing.y = 0.;
         let mut picked = None;
+        ui.add_space(10.);
         for (kind, rows) in groups {
-            ui.add_space(6.);
-            ui.label(RichText::new(format!("{}   {}", kind.label().to_uppercase(), rows.len())).small().strong());
+            palette::group_heading(ui,&format!("{}   {}",palette::short_label(kind,false),rows.len()),None);
             for (id, names, members) in rows {
                 let error = self.joinery_dialog.diagnostics.errors.iter().find(|(key, _)| *key == id);
                 let selected = self.joinery_dialog.members.is_some_and(|pair| pair == members || pair == [members[1], members[0]]);
-                ui.horizontal(|ui| {
-                    let (color, status) = if let Some((_, message)) = error {
-                        (Color32::from_rgb(212, 139, 39), message.as_str())
-                    } else {
-                        (Color32::from_rgb(64, 153, 103), tr!("joinery.geometry_valid"))
-                    };
-                    let (badge,hit) = ui.allocate_exact_size(Vec2::splat(18.),Sense::hover());
-                    ui.painter().circle_filled(badge.center(),8.5,color.gamma_multiply(0.18));
-                    if error.is_some() { ui.painter().text(badge.center(),Align2::CENTER_CENTER,"!",FontId::proportional(12.),color); }
-                    else { palette::icon(ui,13,Rect::from_center_size(badge.center(),Vec2::splat(13.)),color); }
-                    hit.on_hover_text(status);
-                    let mut text = egui::text::LayoutJob::default();
-                    for (label, size, color) in [
-                        (names, 13., ui.visuals().text_color()),
-                        (format!("\n{}", locations.labels.get(&id).copied().map(contacts::location_label).unwrap_or_else(|| format!("#{id}"))), 11., ui.visuals().weak_text_color()),
-                    ] {
-                        text.append(&label, 0., egui::TextFormat { font_id: FontId::proportional(size), color, ..Default::default() });
-                    }
-                    let button = egui::Button::selectable(selected,text).right_text(()).wrap()
-                        .min_size(egui::vec2(ui.available_width(),37.)).corner_radius(7);
-                    let row = ui.add(if selected && !ui.visuals().dark_mode {
-                        button.fill(Color32::from_rgb(251,232,229)).stroke(Stroke::NONE)
-                    } else {button});
-                    if row.clicked() { picked = Some(id); }
-                });
+                let location = locations.labels.get(&id).copied().map(contacts::location_label).unwrap_or_else(||format!("#{id}"));
+                let (row,response) = ui.allocate_exact_size(egui::vec2(ui.available_width(),44.),Sense::click());
+                let fill = if selected && !ui.visuals().dark_mode {Color32::from_rgb(251,232,229)}
+                    else if selected {ui.visuals().selection.bg_fill} else if response.hovered() || response.has_focus() {
+                        palette::quiet_fill(ui)
+                    } else {Color32::TRANSPARENT};
+                ui.painter().rect_filled(row,8,fill);
+                let center = egui::pos2(row.left()+17.,row.center().y);
+                let ink = if error.is_some() {Color32::from_rgb(183,113,19)} else {Color32::from_rgb(61,129,82)};
+                ui.painter().circle_filled(center,9.,ink.gamma_multiply(0.16));
+                if error.is_some() {ui.painter().text(center,Align2::CENTER_CENTER,"!",palette::label_font(12.),ink);}
+                else {palette::icon(ui,13,Rect::from_center_size(center,Vec2::splat(13.)),ink);}
+                let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(row.shrink2(egui::vec2(8.,0.))));
+                p.text(row.left_top()+egui::vec2(36.,6.),Align2::LEFT_TOP,&names,palette::label_font(13.),ui.visuals().text_color());
+                p.text(row.left_top()+egui::vec2(36.,23.),Align2::LEFT_TOP,&location,palette::label_font(11.5),palette::muted(ui));
+                response.widget_info(||egui::WidgetInfo::selected(egui::Role::RadioButton,ui.is_enabled(),selected,format!("{names} · {location}")));
+                let status = error.map_or(tr!("joinery.geometry_valid"),|(_,msg)|msg.as_str());
+                if response.on_hover_text(format!("{names} · {location}\n{status}")).clicked() {picked = Some(id);}
             }
         }
         if let Some(id) = picked && self.edit_joint_from_marker(id, ui.ctx()) {
@@ -1206,23 +1216,31 @@ impl BenchUpApp {
             let ordered = saved.as_ref().map_or_else(|| self.joinery_edit_members().unwrap_or(members),
                 |(_, joint)| self.joinery_dialog.saved_edit.as_ref().filter(|edit| edit.original == *joint)
                     .map_or(joint.members, |edit| edit.members));
-            let names = ordered.map(|id| self.doc.model.objects.get(&id)
-                .map(|p| p.name.trim()).filter(|s| !s.is_empty()).map(str::to_owned)
-                .unwrap_or_else(|| tr!("outliner.entity_number", id = id)));
-            ui.text_heading(names.join(" → "));
             if let Some((id, joint)) = &saved && let ConnectionOperation::Joinery(settings) = &joint.operation {
                 let location = self.joint_locations(&ctx).labels.get(id).copied().map(contacts::location_label).unwrap_or_else(||format!("#{id}"));
-                ui.text_weak(format!("{}  ·  {location}", settings.kind.label()));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().interact_size.y = 18.;
+                    egui::Frame::new().fill(palette::quiet_fill(ui)).corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(8,1)).show(ui,|ui| {
+                            ui.label(RichText::new(palette::short_label(settings.kind,false)).size(11.).color(palette::muted(ui)));
+                        });
+                    ui.label(RichText::new(location).size(13.).color(palette::muted(ui)));
+                });
             }
-            let mut picked = false;
-            sidebar::inspector_section(ui, tr!("cutting_view.parts"), "joinery_stage/board_pickers", false, |ui| {
-                picked = self.stage_board_pickers(ui, ordered.map(Some));
-            });
-            if picked { return; }
-            if let Some((id, joint)) = saved {
-                self.stage_saved_joint(ui, id, joint);
+            if let Some((id,joint)) = saved {
+                ui.add_space(2.);
+                ui.separator();
+                self.stage_saved_joint(ui,id,joint);
+                sidebar::inspector_section(ui,tr!("cutting_view.parts"),"joinery_stage/board_pickers",false,|ui| {
+                    self.stage_board_pickers(ui,ordered.map(Some));
+                });
                 return;
             }
+            let mut picked = false;
+            sidebar::inspector_section(ui,tr!("cutting_view.parts"),"joinery_stage/board_pickers",false,|ui| {
+                picked = self.stage_board_pickers(ui,ordered.map(Some));
+            });
+            if picked { return; }
             if self.joinery_dialog.saved_edit.take().is_some() { self.joinery_dialog.preview = None; self.joinery_dialog.matching.clear(); }
         } else {
             if self.joinery_dialog.saved_edit.take().is_some() { self.joinery_dialog.preview = None; self.joinery_dialog.matching.clear(); }

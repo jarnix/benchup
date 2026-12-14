@@ -1,4 +1,10 @@
 {
+  "joinery.clearance_and_trim": "Holgura y recorte",
+  "joinery.tool_mortise": "Mortaja",
+  "joinery.tile_mortise": "Caja y espiga",
+  "joinery.tile_loose_tenon": "Espiga suelta",
+  "joinery.tool_screws": "Tornillos",
+  "joinery.tool_finger": "Dedos",
   "joinery.collision": "Las espigas chocan",
   "joinery.other_profiles": "Otros tipos de unión",
   "joinery.machining": "Mecanizado",

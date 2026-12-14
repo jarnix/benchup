@@ -55,6 +55,69 @@ pub(super) fn glyph(kind: JointKind) -> usize {
     }
 }
 
+pub(super) fn border(ui: &egui::Ui) -> Stroke {
+    Stroke::new(
+        1.,
+        if ui.visuals().dark_mode {
+            ui.visuals().widgets.noninteractive.bg_stroke.color
+        } else {
+            Color32::from_rgb(217, 213, 205)
+        },
+    )
+}
+
+pub(super) fn quiet_fill(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        ui.visuals().faint_bg_color
+    } else {
+        Color32::from_rgb(245, 244, 241)
+    }
+}
+
+pub(super) fn muted(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        ui.visuals().weak_text_color()
+    } else {
+        Color32::from_rgb(108, 115, 127)
+    }
+}
+
+pub(super) fn short_label(kind: JointKind, rail: bool) -> &'static str {
+    match kind {
+        JointKind::MortiseTenon if rail => tr!("joinery.tool_mortise"),
+        JointKind::MortiseTenon => tr!("joinery.tile_mortise"),
+        JointKind::Domino => tr!("joinery.tile_loose_tenon"),
+        JointKind::PocketScrew if rail => tr!("joinery.tool_screws"),
+        JointKind::Finger if rail => tr!("joinery.tool_finger"),
+        _ => kind.label(),
+    }
+}
+
+pub(super) fn label_font(size: f32) -> FontId {
+    FontId::new(
+        size,
+        egui::FontFamily::Name(crate::theme::SIDEBAR_TITLE_FONT.into()),
+    )
+}
+
+pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 18.;
+        ui.label(
+            RichText::new(title.to_uppercase())
+                .font(label_font(11.))
+                .strong()
+                .color(muted(ui)),
+        );
+        if let Some(unit) = unit {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(unit.trim()).size(11.).color(muted(ui)));
+            });
+        }
+    });
+    ui.add_space(2.);
+}
+
 pub(super) fn tile(
     ui: &mut egui::Ui,
     index: usize,
@@ -73,11 +136,7 @@ pub(super) fn tile(
     } else {
         Color32::from_rgb(207, 55, 46)
     };
-    let ink = if selected {
-        accent
-    } else {
-        visuals.weak_text_color()
-    };
+    let ink = if selected { accent } else { muted(ui) };
     let fill = if selected {
         if visuals.dark_mode {
             Color32::from_rgb(84, 52, 50)
@@ -90,25 +149,20 @@ pub(super) fn tile(
         Color32::TRANSPARENT
     };
     let stroke = if outlined {
-        Stroke::new(
-            1.,
-            if selected {
-                accent
-            } else {
-                visuals.widgets.noninteractive.bg_stroke.color
-            },
-        )
+        Stroke::new(1., if selected { accent } else { border(ui).color })
     } else {
         Stroke::NONE
     };
     ui.painter()
         .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
-    let galley = ui.painter().layout(
+    let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
-        FontId::proportional(11.),
+        label_font(11.),
         ink,
-        (size.x - 5.).max(1.),
+        (size.x - 8.).max(1.),
     );
+    job.halign = egui::Align::Center;
+    let galley = ui.painter().layout_job(job);
     let y = (rect.height() - 18. - 4. - galley.size().y) * 0.5;
     icon(
         ui,
@@ -120,10 +174,7 @@ pub(super) fn tile(
         ink,
     );
     ui.painter().galley(
-        egui::pos2(
-            rect.center().x - galley.size().x * 0.5,
-            rect.top() + y + 22.,
-        ),
+        egui::pos2(rect.center().x, rect.top() + y + 22.),
         galley,
         ink,
     );
@@ -147,16 +198,24 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
         LooseTongue,
     ];
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(5.);
-        let cols = ((ui.available_width() + 5.) / 58.).floor().clamp(1., 4.) as usize;
-        let width = (ui.available_width() - 5. * (cols - 1) as f32) / cols as f32;
+        ui.spacing_mut().item_spacing = Vec2::splat(6.);
+        let cols = ((ui.available_width() + 6.) / 58.).floor().clamp(1., 4.) as usize;
+        let width = (ui.available_width() - 6. * (cols - 1) as f32) / cols as f32;
         let mut draw = |ui: &mut egui::Ui, options: &[JointKind]| {
             for row in options.chunks(cols) {
                 ui.horizontal(|ui| {
                     for &kind in row {
-                        let size = egui::vec2(width, 60.);
-                        if tile(ui, glyph(kind), kind.label(), *current == kind, size, true)
-                            .clicked()
+                        let size = egui::vec2(width, 64.);
+                        if tile(
+                            ui,
+                            glyph(kind),
+                            short_label(kind, false),
+                            *current == kind,
+                            size,
+                            true,
+                        )
+                        .on_hover_text(kind.label())
+                        .clicked()
                         {
                             *current = kind;
                         }
@@ -181,58 +240,124 @@ fn dimension(
     value: &mut f64,
     range: Option<std::ops::RangeInclusive<f64>>,
 ) -> bool {
-    let editable = range.is_some();
+    let fill = if range.is_some() {
+        Color32::TRANSPARENT
+    } else {
+        quiet_fill(ui)
+    };
     egui::Frame::new()
-        .stroke(Stroke::new(
-            1.,
-            ui.visuals().widgets.noninteractive.bg_stroke.color,
-        ))
-        .corner_radius(7)
-        .fill(if editable {
-            Color32::TRANSPARENT
-        } else {
-            ui.visuals().faint_bg_color
-        })
-        .inner_margin(5)
+        .fill(fill)
+        .stroke(border(ui))
+        .corner_radius(9)
+        .inner_margin(egui::Margin::symmetric(9, 6))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width().max(24.));
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 1.;
+            ui.spacing_mut().interact_size.y = 20.;
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.label(RichText::new(label).size(10.).weak());
-                if let Some(range) = range {
-                    ui.add(
-                        egui::DragValue::new(value)
-                            .speed(0.1)
-                            .range(range)
-                            .max_decimals(2)
-                            .suffix(tr!("joinery.mm")),
-                    )
-                    .changed()
-                } else {
-                    ui.label(format!("{:.1}{}", *value, tr!("joinery.mm")));
-                    false
-                }
+                ui.label(RichText::new(label).size(11.).color(muted(ui)));
+                ui.horizontal(|ui| {
+                    let unit = tr!("joinery.mm").trim();
+                    let unit_font = label_font(11.);
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(unit.to_owned(), unit_font.clone(), muted(ui))
+                        .size()
+                        .x;
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    let available = (ui.available_width() - width - 3.).max(1.);
+                    let changed = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(available, 21.),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(available);
+                                if let Some(range) = range {
+                                    ui.style_mut().drag_value_text_style = egui::TextStyle::Body;
+                                    ui.style_mut()
+                                        .text_styles
+                                        .insert(egui::TextStyle::Body, label_font(16.));
+                                    ui.spacing_mut().button_padding = Vec2::ZERO;
+                                    ui.spacing_mut().interact_size.x = 0.;
+                                    ui.visuals_mut().button_frame = false;
+                                    ui.add(
+                                        egui::DragValue::new(value)
+                                            .speed(0.1)
+                                            .range(range)
+                                            .custom_formatter(|value, _| {
+                                                format!("{}", (value * 100.).round() / 100.)
+                                            }),
+                                    )
+                                    .changed()
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{}",
+                                            (*value * 100.).round() / 100.
+                                        ))
+                                        .font(label_font(16.))
+                                        .color(muted(ui)),
+                                    );
+                                    false
+                                }
+                            },
+                        )
+                        .inner;
+                    ui.label(RichText::new(unit).font(unit_font).color(muted(ui)));
+                    changed
+                })
+                .inner
             })
             .inner
         })
         .inner
 }
 
-fn segment_row(ui: &mut egui::Ui, key: &str, label: &str, controls: impl FnOnce(&mut egui::Ui)) {
+fn segment_row<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    key: &str,
+    label: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) {
     use crate::inspector_table::{Column, InspectorTable};
-    let mut controls = Some(controls);
+    let width = ui.available_width();
     InspectorTable::new(
-        ui.available_width(),
-        [Column::flex(0.32), Column::flex(0.68)],
+        width,
+        [Column::fixed(104_f32.min(width * 0.32)), Column::flex(1.)],
     )
     .row(ui, key, |col, ui| {
         if col == 0 {
-            ui.label(label);
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.;
-                controls.take().unwrap()(ui);
-            });
+            ui.label(RichText::new(label).size(13.).color(muted(ui)));
+            return;
         }
+        egui::Frame::new()
+            .stroke(border(ui))
+            .corner_radius(8)
+            .inner_margin(2)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let option_width = ui.available_width() / options.len() as f32;
+                ui.horizontal(|ui| {
+                    for &(choice, text) in options {
+                        let selected = *value == choice;
+                        let fill = if selected {
+                            quiet_fill(ui)
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        let button = egui::Button::new(RichText::new(text).font(label_font(12.)))
+                            .selected(selected)
+                            .wrap()
+                            .corner_radius(6)
+                            .fill(fill)
+                            .stroke(Stroke::NONE);
+                        if ui.add_sized([option_width, 26.], button).clicked() {
+                            *value = choice;
+                        }
+                    }
+                });
+            });
     });
 }
 
@@ -292,16 +417,18 @@ pub(super) fn tenon_fields(
             }
         }
     });
-    segment_row(ui, "tenon_fit", tr!("joinery.fit_label"), |ui| {
-        let normal = format!("0.2{}", tr!("joinery.mm"));
-        for (value, label) in [
+    let normal = format!("0.2{}", tr!("joinery.mm"));
+    segment_row(
+        ui,
+        "tenon_fit",
+        tr!("joinery.fit_label"),
+        &mut s.clearance,
+        &[
             (0., tr!("joinery.tight")),
             (0.0002, normal.as_str()),
             (0.0005, tr!("joinery.loose")),
-        ] {
-            ui.selectable_value(&mut s.clearance, value, label);
-        }
-    });
+        ],
+    );
     for (key, label, field, off, on) in [
         (
             "ends",
@@ -325,10 +452,7 @@ pub(super) fn tenon_fields(
             tr!("joinery.pegged"),
         ),
     ] {
-        segment_row(ui, key, label, |ui| {
-            ui.selectable_value(field, false, off);
-            ui.selectable_value(field, true, on);
-        });
+        segment_row(ui, key, label, field, &[(false, off), (true, on)]);
     }
     let length = s.tenon_length.map_or(size[d], |l| l * 1000.);
     let mut depth = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);

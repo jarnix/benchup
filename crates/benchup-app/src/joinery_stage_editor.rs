@@ -28,46 +28,51 @@ impl BenchUpApp {
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_max_width((rect.width() - 20.).max(1.));
-                view_strip(ui, |ui| {
-                    for (value, label) in [
-                        (true, tr!("joinery.see_inside")),
-                        (false, tr!("joinery.solid")),
-                    ] {
-                        if view_button(
-                            ui,
-                            label,
-                            self.doc.display.x_ray == value,
-                            value.then_some(palette::eye),
-                        )
-                        .clicked()
-                        {
-                            self.doc.display.x_ray = value;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    view_strip(ui, |ui| {
+                        for (value, label) in [
+                            (true, tr!("joinery.see_inside")),
+                            (false, tr!("joinery.solid")),
+                        ] {
+                            if view_button(
+                                ui,
+                                label,
+                                self.doc.display.x_ray == value,
+                                value.then_some(palette::eye),
+                            )
+                            .clicked()
+                            {
+                                self.doc.display.x_ray = value;
+                            }
                         }
-                    }
-                    if ui
-                        .add_enabled(
-                            self.joinery_dialog.members.is_some(),
-                            egui::Button::selectable(
-                                self.doc.display.joinery_exploded,
-                                (
-                                    palette::move_arrows(ui.visuals().text_color()),
-                                    tr!("joinery.explode"),
+                    });
+                    view_strip(ui, |ui| {
+                        if ui
+                            .add_enabled(
+                                self.joinery_dialog.members.is_some(),
+                                egui::Button::selectable(
+                                    self.doc.display.joinery_exploded,
+                                    (
+                                        palette::move_arrows(ui.visuals().text_color()),
+                                        tr!("joinery.explode"),
+                                    ),
                                 ),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        self.toggle_joinery_explosion();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.joinery_dialog.members.is_some(),
-                            egui::Button::new(tr!("joinery.focus")),
-                        )
-                        .clicked()
-                    {
-                        self.focus_stage_joint(ctx);
-                    }
+                            )
+                            .clicked()
+                        {
+                            self.toggle_joinery_explosion();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.joinery_dialog.members.is_some(),
+                                egui::Button::new(tr!("joinery.focus")),
+                            )
+                            .clicked()
+                        {
+                            self.focus_stage_joint(ctx);
+                        }
+                    });
                 });
             })
             .response
@@ -83,10 +88,12 @@ impl BenchUpApp {
         {
             let location = egui::Area::new(egui::Id::unique("joinery_stage_location"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(top.left_bottom() + egui::vec2(0., 6.))
+                .fixed_pos(top.left_bottom() + egui::vec2(0., 16.))
                 .movable(false)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
+                        .corner_radius(12)
+                        .inner_margin(10)
                         .show(ui, |ui| self.joinery_location(ui, members));
                 });
             overlays = top.union(location.response.rect);
@@ -109,9 +116,11 @@ impl BenchUpApp {
                 .interactable(false)
                 .movable(false)
                 .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style())
-                        .corner_radius(8)
-                        .inner_margin(7)
+                    egui::Frame::new()
+                        .fill(ui.visuals().panel_fill)
+                        .stroke(palette::border(ui))
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.label(names.join(" → "));
                         });
@@ -120,12 +129,12 @@ impl BenchUpApp {
         let bottom = egui::Area::new(egui::Id::unique("joinery_stage_tools"))
             .order(egui::Order::Foreground)
             .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - egui::vec2(0., 14.))
+            .fixed_pos(rect.center_bottom() - egui::vec2(0., 10.))
             .movable(false)
             .enabled(ui.is_enabled())
             .show(ctx, |ui| {
                 ui.set_max_width((rect.width() - 20.).max(1.));
-                view_strip(ui, |ui| {
+                crate::app::viewports::quick_views::view_strip_sized(ui, 66., 6, |ui| {
                     let width = ((rect.width() - 42.) / 9.).clamp(30., 66.);
                     let size = egui::vec2(width, 52.);
                     if palette::tile(
@@ -176,7 +185,7 @@ impl BenchUpApp {
                             if palette::tile(
                                 ui,
                                 palette::glyph(k),
-                                k.label(),
+                                palette::short_label(k, true),
                                 k == current,
                                 size,
                                 false,
@@ -345,18 +354,14 @@ impl BenchUpApp {
         let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
 
         ui.add_enabled_ui(eligible, |ui| {
-            ui.label(
-                RichText::new(tr!("joinery.type_heading").to_uppercase())
-                    .small()
-                    .weak()
-                    .strong(),
-            );
+            palette::group_heading(ui, tr!("joinery.type_heading"), None);
             cards::selector(ui, &mut edit.settings.kind, true);
+            ui.add_space(8.);
             ui.separator();
-            ui.label(
-                RichText::new(edit.settings.kind.label().to_uppercase())
-                    .small()
-                    .strong(),
+            palette::group_heading(
+                ui,
+                palette::short_label(edit.settings.kind, false),
+                Some(tr!("joinery.mm")),
             );
             fields(
                 ui,

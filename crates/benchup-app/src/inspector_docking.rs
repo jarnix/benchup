@@ -80,6 +80,9 @@ pub(in super::super) trait SectionContents<S: DockSection> {
     /// `fill_pane` is set when the section is alone in its area and fills it.
     fn section_contents(&mut self, ui: &mut egui::Ui, section: S, fill_pane: bool);
 
+    /// A selected entity can supply the section heading without a second title row.
+    fn context_title(&self, _section: S) -> Option<String> { None }
+
     fn section_count(&self, _section: S) -> Option<usize> {
         None
     }
@@ -1139,9 +1142,16 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
         compact: section.compact(),
         flush: section.flush_body(),
     };
+    let context_title = host.context_title(section);
+    if context_title.is_some() {
+        let title = egui::TextStyle::Name(crate::theme::SIDEBAR_TITLE_FONT.into());
+        let mut font = crate::theme::sidebar_title_font(panel_ui.style());
+        font.size = 18.;
+        panel_ui.style_mut().text_styles.insert(title, font);
+    }
     let panel = inspector_section_styled(
         &mut panel_ui,
-        section.title(),
+        context_title.as_deref().unwrap_or_else(||section.title()),
         section.key(),
         style,
         fill_height,

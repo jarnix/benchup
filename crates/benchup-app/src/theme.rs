@@ -10,7 +10,7 @@ pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
-const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
+pub(crate) const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
 const ROBOTO_FONT: &str = "benchup.roboto";
 
 pub fn project_title_font() -> FontFamily {
