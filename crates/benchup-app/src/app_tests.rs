@@ -948,7 +948,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Cut list" | "Drawings"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -963,6 +963,11 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             );
             let previous = h.app.main_section;
             h.click(center);
+            if label == "Drawings" {
+                assert_eq!(h.app.main_section, MainSection::Drawings);
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                continue;
+            }
             if label == "Joinery" {
                 assert_eq!(h.app.main_section, MainSection::Joinery);
                 assert!(h.app.viewport.is_positive());
@@ -1000,6 +1005,29 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             assert_eq!(h.app.main_section, previous);
         }
     }
+}
+
+#[test]
+fn drawings_add_configure_and_remove_a_part_sheet() {
+    let mut h = Harness::new();
+    let edge = h.app.doc.model.add_edge(DVec3::ZERO,DVec3::X).unwrap();
+    h.app.doc.model.make_object(&BTreeSet::from([edge]), false, "Walnut stile").unwrap();
+    h.app.main_section = MainSection::Drawings;
+    let output = h.frame(vec![],egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.add")));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&menu, "Walnut stile"));
+    assert_eq!(h.app.doc.drawings.sheets.len(),2);
+    let output = h.frame(vec![],egui::Modifiers::NONE);
+    h.click(text_position(&output,tr!("screenshots.front")));
+    assert!(!h.app.doc.drawings.sheets[1].views[1]);
+    assert!(h.app.doc.drawings.sheets[0].views[1]);
+    let output = h.frame(vec![],egui::Modifiers::NONE);
+    h.click(text_position(&output,tr!("common.remove")));
+    assert_eq!(h.app.doc.drawings.sheets.len(),1);
+    assert!(h.app.project.modified);
+    assert_eq!(h.app.doc.model.edges.len(),1);
 }
 
 #[test]

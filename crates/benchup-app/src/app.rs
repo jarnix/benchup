@@ -75,6 +75,8 @@ mod context_menu;
 mod currency;
 #[path = "cut_list_stage.rs"]
 mod cut_list_stage;
+#[path = "drawings.rs"]
+mod drawings;
 #[path = "cutting_view.rs"]
 mod cutting_view;
 #[path = "display_scene.rs"]
@@ -163,6 +165,8 @@ mod shortcut_input;
 mod shortcuts;
 #[path = "sidebar.rs"]
 mod sidebar;
+#[path = "workshop_controls.rs"]
+mod workshop_controls;
 pub(crate) use sidebar::{modal_size, remember_modal_size};
 #[path = "selection_measurements.rs"]
 mod selection_measurements;
@@ -224,7 +228,7 @@ impl MainSection {
     }
 
     fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::Joinery | Self::CutList)
+        matches!(self, Self::Design | Self::Joinery | Self::CutList | Self::Drawings)
     }
 
     fn has_modeling_tools(self) -> bool {
@@ -588,6 +592,8 @@ pub struct BenchUpApp {
     estimate_cache: time_estimates::EstimateCache,
     inspector_order: [sidebar::InspectorSection; sidebar::InspectorSection::COUNT],
     inspector_layout: sidebar::InspectorLayout,
+    drawings: drawings::State,
+    drawings_sidebar: sidebar::SidebarLayout<drawings::Section>,
     /// The Cut list stage's sidebars, docked like Design's but laid out separately.
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
     joinery_sidebar: sidebar::SidebarLayout<joinery_stage::JoinerySection>,
@@ -685,7 +691,8 @@ impl BenchUpApp {
         let selected = Self::restore_document_selection(&mut doc);
         let geometry_snapping = doc.snap_to_geometry;
         let recovery = error.is_some();
-        let modified = doc.model != Model::default()
+        let modified = doc.drawings != Default::default()
+            || doc.model != Model::default()
             || doc.name != Document::default().name
             || doc.camera != Camera::default()
             || !doc.snap_to_geometry
@@ -818,6 +825,8 @@ impl BenchUpApp {
             estimate_cache: Default::default(),
             inspector_order: sidebar::InspectorSection::ALL,
             inspector_layout: sidebar::InspectorLayout::default(),
+            drawings: Default::default(),
+            drawings_sidebar: Default::default(),
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             component_filter: String::new(),
@@ -6513,7 +6522,7 @@ impl BenchUpApp {
         } else { Default::default() };
         let resident = key
             .as_ref()
-            .filter(|key| renderer::resident_supported(key, model, &self.face_cache));
+            .filter(|key| renderer::resident_capture_supported(key, model, &self.face_cache, !background));
         let resident_active = resident.is_some();
         if let Some(key) = resident {
             self.face_cache.update_for_revision(model, cache_revision);
@@ -7960,6 +7969,7 @@ impl eframe::App for BenchUpApp {
         self.outliner_hover.clear();
         self.history_preview = None;
         self.account.poll(&ctx);
+        self.poll_drawing_export(&ctx);
         self.poll_project(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_external_file(&ctx);
@@ -8019,6 +8029,7 @@ impl eframe::App for BenchUpApp {
                 self.connection_sidebar_selection(&ctx);
             }
             MainSection::CutList => self.cut_list_stage(ui),
+            MainSection::Drawings => self.drawings_stage(ui),
             section => {
                 self.viewport = Rect::NOTHING;
                 let colors = Palette::for_ui(ui);

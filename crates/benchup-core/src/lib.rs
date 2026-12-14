@@ -13,6 +13,7 @@ pub mod camera;
 mod csg;
 pub mod display;
 pub mod document;
+mod drawing_parts;
 pub mod edit_context;
 pub mod faces;
 mod history;
@@ -33,7 +34,7 @@ pub use annotations::TextAnnotation;
 pub use guides::ConstructionGuide;
 pub use camera::{Camera, CameraView, Projection, Ray, StandardView};
 pub use display::{DisplaySettings, FaceStyle};
-pub use document::{Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
+pub use document::{DrawingSheet, DrawingSet, Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
 pub use edit_context::InstanceTransform;
 pub use glam::{DVec2, DVec3};
 pub use inference::{

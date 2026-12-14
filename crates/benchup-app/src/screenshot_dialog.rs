@@ -395,33 +395,90 @@ fn screenshot_preview(
             }
         });
     let viewport = Rect::from_min_max(egui::pos2(bounds.left(), ui.cursor().top()), bounds.max);
+    paint_paper(ui, viewport, settings, previews.get((*page).min(previews.len().saturating_sub(1))), rendering, exporting, project_name, tr!("screenshot_dialog.model_views"), "");
+}
+
+pub(super) fn paint_paper(
+    ui: &egui::Ui,
+    viewport: Rect,
+    settings: &Settings,
+    preview: Option<&egui::TextureHandle>,
+    rendering: bool,
+    exporting: bool,
+    project_name: &str,
+    report: &str,
+    caption: &str,
+) {
     let painter = ui.painter().with_clip_rect(viewport);
     let paper = preview_paper_rect(viewport, settings);
-    painter.rect_filled(paper.translate(egui::vec2(0., 3.)), 0., Color32::from_black_alpha(24));
+    painter.rect_filled(
+        paper.translate(egui::vec2(0., 3.)),
+        0.,
+        Color32::from_black_alpha(24),
+    );
     painter.rect_filled(paper, 0., Color32::WHITE);
     let pdf_header = (settings.format == Format::Pdf).then(|| {
         let points = settings.paper_mm().map(|v| v * 72. / 25.4);
         let date = crate::estimate_pdf::generation_date().unwrap_or_default();
-        let header = crate::pdf_header::layout(project_name,tr!("screenshot_dialog.model_views"),&date,points,crate::pdf_header::base_width);
+        let header = crate::pdf_header::layout(
+            project_name,
+            report,
+            &date,
+            points,
+            crate::pdf_header::paper_width,
+        );
         let scale = paper.width() / points[0] as f32;
-        crate::brand_mark::paint(&painter,Rect::from_min_size(paper.min+Vec2::splat(42.*scale),Vec2::splat(32.*scale)));
+        crate::brand_mark::paint(
+            &painter,
+            Rect::from_min_size(
+                paper.min + Vec2::splat(42. * scale),
+                Vec2::splat(32. * scale),
+            ),
+        );
         for text in &header.text {
-            painter.text(egui::pos2(paper.left()+text.x as f32*scale,paper.bottom()-text.y as f32*scale),
-                Align2::LEFT_BOTTOM,&text.value,FontId::proportional(text.size as f32*scale),Color32::from_rgb(38,51,43));
+            painter.text(
+                egui::pos2(
+                    paper.left() + text.x as f32 * scale,
+                    paper.bottom() - text.y as f32 * scale,
+                ),
+                Align2::LEFT_BOTTOM,
+                &text.value,
+                FontId::proportional(text.size as f32 * scale),
+                Color32::from_rgb(38, 51, 43),
+            );
         }
-        let y=paper.bottom()-(header.body_top+31.)as f32*scale;
-        painter.hline(paper.left()+42.*scale..=paper.right()-42.*scale,y,Stroke::new(0.5*scale,Color32::from_gray(210)));
-        (header,points,scale)
+        let y = paper.bottom() - (header.body_top + 31.) as f32 * scale;
+        painter.hline(
+            paper.left() + 42. * scale..=paper.right() - 42. * scale,
+            y,
+            Stroke::new(0.5 * scale, Color32::from_gray(210)),
+        );
+        painter.text(
+            egui::pos2(paper.left() + 42. * scale, paper.bottom() - 23. * scale),
+            Align2::LEFT_BOTTOM,
+            caption,
+            FontId::proportional(screenshots::caption_size(caption, points[0]) as f32 * scale),
+            Color32::from_rgb(38, 51, 43),
+        );
+        (header, points, scale)
     });
-    if let Some(texture) = previews.get((*page).min(previews.len().saturating_sub(1))) {
-        let image = if let Some((header,[w,_],scale))=&pdf_header {
-            let aspect=f64::from(texture.size_vec2().x/texture.size_vec2().y);
-            let width=(w-84.).min((header.body_top-42.).max(1.)*aspect);
-            let height=width/aspect;
-            let x=(w-width)*0.5;
-            let y=42.+(header.body_top-42.-height).max(0.)*0.5;
-            Rect::from_min_size(egui::pos2(paper.left()+x as f32*scale,paper.bottom()-(y+height)as f32*scale),egui::vec2(width as f32,height as f32)* *scale)
-        } else { paper };
+    if let Some(texture) = preview {
+        let image = if let Some((header, [w, _], scale)) = &pdf_header {
+            let aspect = f64::from(texture.size_vec2().x / texture.size_vec2().y);
+            let width = (w - 84.).min((header.body_top - 42.).max(1.) * aspect);
+            let height = width / aspect;
+            let x = (w - width) * 0.5;
+            let y = 42. + (header.body_top - 42. - height).max(0.) * 0.5;
+            Rect::from_min_size(
+                egui::pos2(
+                    paper.left() + x as f32 * scale,
+                    paper.bottom() - (y + height) as f32 * scale,
+                ),
+                egui::vec2(width as f32, height as f32) * *scale,
+            )
+        } else {
+            paper
+        };
         painter.image(
             texture.id(),
             image,
@@ -445,12 +502,19 @@ fn screenshot_preview(
             Color32::from_gray(100),
         );
     }
-    painter.rect_stroke(paper, 0., Stroke::new(1., Color32::from_gray(180)), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        paper,
+        0.,
+        Stroke::new(1., Color32::from_gray(180)),
+        egui::StrokeKind::Inside,
+    );
     if rendering {
-        egui::Spinner::new().color(Color32::from_gray(100)).paint_at(
-            ui,
-            Rect::from_center_size(viewport.center() - egui::vec2(0., 30.), Vec2::splat(22.)),
-        );
+        egui::Spinner::new()
+            .color(Color32::from_gray(100))
+            .paint_at(
+                ui,
+                Rect::from_center_size(viewport.center() - egui::vec2(0., 30.), Vec2::splat(22.)),
+            );
     }
 }
 
@@ -492,6 +556,7 @@ pub(crate) struct Capture {
     device: wgpu::Device,
     settings: Settings,
     page_size: [u32; 2],
+    sheet_offsets: Vec<[u32;2]>,
     views: Vec<Readback>,
     started: f64,
 }
@@ -512,12 +577,31 @@ impl Capture {
         export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>,
     ) -> Result<Self, String> {
+        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, 900.)
+    }
+
+    pub(super) fn drawing(
+        device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
+        settings: &Settings, export: bool, denominator: Option<u16>,
+    ) -> Result<Self, String> {
+        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator, 900.)
+    }
+
+    pub(super) fn thumbnail(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document, settings: &Settings, denominator: Option<u16>) -> Result<Self,String> {
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,320.)
+    }
+
+    fn build(
+        device: &wgpu::Device, queue: &wgpu::Queue, parent: &egui::Context,
+        doc: std::borrow::Cow<'_, Document>, settings: &Settings, export: bool,
+        retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview_extent: f64,
+    ) -> Result<Self, String> {
         if export {
             settings.validate()?;
         }
         let mut page_size = settings.pixels();
         if !export {
-            let scale = 900. / page_size[0].max(page_size[1]) as f64;
+            let scale = preview_extent / page_size[0].max(page_size[1]) as f64;
             page_size = page_size.map(|v| (v as f64 * scale).round().max(1.) as u32);
         }
         let [cols, rows] = settings.grid();
@@ -541,33 +625,96 @@ impl Capture {
         renderer::install_resources(device, format, &mut renderer);
         let ctx = egui::Context::default();
         apply(&ctx);
-        ctx.set_visuals(parent.global_style().visuals.clone());
+        // Drawings are ink on white paper, including when the editor is dark.
+        let drawing = matches!(&doc, std::borrow::Cow::Owned(_));
+        let dark = !drawing && parent.global_style().visuals.dark_mode;
+        ctx.set_visuals(if drawing { egui::Visuals::light() } else { parent.global_style().visuals.clone() });
         let scale = (page_size[0] as f32 / settings.pixels()[0] as f32
             * settings.dpi.clamp(72, 300) as f32
             / 96.)
             .max(0.1);
         ctx.set_pixels_per_point(scale);
         let current = doc.camera.clone();
-        let (mut retained, points) = match retained {
-            Some((scene, points)) => (Some(scene), points),
-            None => (None, screenshots::visible_points(&doc.model)),
+        let units = doc.display.units;
+        let (mut retained, points, bounds) = match retained {
+            Some((scene, points)) => (Some(scene), points, None),
+            None => {
+                let mut entities = renderer::EntityCache::default();
+                entities.update(&doc.model);
+                let (points, bounds) = screenshots::capture_points(&doc.model,&entities);
+                if drawing && points.is_empty() && doc.model.reference_images.is_empty() {
+                    return Err(tr!("interchange.there_is_no_visible_geometry_to_export").into());
+                }
+                (None, points, bounds.filter(|_| drawing && doc.display.dimensions))
+            }
         };
-        let mut app = retained.is_none().then(|| BenchUpApp::with_document(
-            capture_document(doc, parent.global_style().visuals.dark_mode), None, true,
-        ));
+        let paper_mm_per_pixel = denominator.map(|_| {
+            let paper = settings.paper_mm().map(|mm| mm * 72. / 25.4);
+            let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
+            screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
+        });
+        // Four-view drawings reserve the right-hand column for the axonometric view
+        // and the visible parts schedule. Render each camera at its final print size.
+        let shop_sheet=drawing && settings.landscape && settings.selected()==[1,2,5,7];
+        let parts=if shop_sheet { drawings::sheet_parts(&doc.model,units) } else {Vec::new()};
+        let mut sheet_offsets=Vec::new();
+        let mut app = retained.is_none().then(|| {
+            let source = match doc {
+                std::borrow::Cow::Borrowed(doc) => capture_document(doc, dark),
+                std::borrow::Cow::Owned(mut drawing) => {
+                    drawing.display = capture_display(&drawing, dark);
+                    drawing
+                }
+            };
+            BenchUpApp::with_document(source, None, true)
+        });
         let mut views = Vec::new();
         for view in settings.selected() {
+            let size = if shop_sheet {
+                let [w, h] = page_size;
+                let column = w * 55 / 100;
+                let split = column * 65 / 100;
+                let middle = h / 2;
+                let (offset, size) = match view {
+                    1 => ([0, 0], [split, middle]),
+                    2 => ([0, middle], [split, h - middle]),
+                    5 => ([split, middle], [column - split, h - middle]),
+                    _ => ([column, 0], [w - column, h]),
+                };
+                sheet_offsets.push(offset);
+                size
+            } else {size};
             let logical = egui::vec2(size[0] as f32, size[1] as f32) / scale;
             let rect = Rect::from_min_size(Pos2::ZERO, logical);
             // Leave a title and a margin around every view, including sheets.
-            let scene =
-                Rect::from_min_max(rect.min + egui::vec2(16., 36.), rect.max - Vec2::splat(16.));
-            let camera = screenshots::fitted_camera(
+            let measured = bounds.filter(|_| view != 7);
+            let scene = if shop_sheet && view==7 {
+                Rect::from_min_max(rect.min+egui::vec2(16.,36.),egui::pos2(rect.right()-16.,rect.top()+rect.height()*0.60))
+            } else if shop_sheet {
+                let horizontal = (logical.x * 0.12).min(85.);
+                let (top, bottom) = if view == 1 {
+                    (rect.top() + rect.height() * 0.35, rect.bottom() - 36.)
+                } else {
+                    (rect.top() + 34., rect.bottom() - rect.height() * 0.30)
+                };
+                Rect::from_min_max(egui::pos2(rect.left() + 18., top), egui::pos2(rect.right() - horizontal, bottom))
+            } else if measured.is_some() {
+                Rect::from_min_max(rect.min + egui::vec2(20., 40.), rect.max - egui::vec2((logical.x*0.23).min(130.), 52.))
+            } else {
+                Rect::from_min_max(rect.min + egui::vec2(16.,36.), rect.max - Vec2::splat(16.))
+            };
+            let mut camera = screenshots::fitted_camera(
                 &points,
                 &current,
                 view,
                 [scene.width().max(1.) as u32, scene.height().max(1.) as u32],
             );
+            // Match the orthographic height to the physical printed image. Vary
+            // field of view to preserve the fitted eye depth on deep assemblies.
+            if let Some((denominator, mm)) = denominator.zip(paper_mm_per_pixel) {
+                let height_m = f64::from(scene.height() * scale) * mm * f64::from(denominator.max(1)) / 1000.;
+                camera.fov = 2. * (height_m / (2. * camera.distance)).atan();
+            }
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
@@ -579,6 +726,10 @@ impl Capture {
                     } else if let Some(app) = &mut app {
                         app.doc.camera = camera.clone();
                         app.paint_scene_with_background(ui, scene, false, false, None);
+                    }
+                    if shop_sheet && view==7 {drawings::paint_parts(ui,rect,&parts);}
+                    if let Some(bounds) = measured {
+                        drawings::paint_extents(ui,scene,&camera,bounds,units);
                     }
                     ui.painter().text(
                         egui::pos2(16., 16.),
@@ -694,10 +845,20 @@ impl Capture {
             device: device.clone(),
             settings: settings.clone(),
             page_size,
+            sheet_offsets,
             views,
             started: parent.input(|i| i.time),
         })
     }
+    pub(super) fn poll_sheet(&mut self, ctx: &egui::Context) -> Result<Option<RgbaImage>, String> {
+        Ok(self.poll(ctx)?.map(|views| {
+            if self.sheet_offsets.is_empty(){return screenshots::compose(&self.settings,&views,self.page_size).remove(0);}
+            let mut page=RgbaImage::new(self.page_size[0],self.page_size[1]);
+            for (image,[x,y]) in views.iter().zip(&self.sheet_offsets){ image::imageops::replace(&mut page,image,i64::from(*x),i64::from(*y)); }
+            page
+        }))
+    }
+
     pub(crate) fn poll(&mut self, ctx: &egui::Context) -> Result<Option<Vec<RgbaImage>>, String> {
         #[cfg(not(target_arch = "wasm32"))]
         self.device

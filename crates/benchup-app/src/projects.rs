@@ -46,6 +46,7 @@ pub(super) enum Operation {
     CutReport(CutReport),
     Screenshot,
     EstimatePdf,
+    DrawingsPdf,
 }
 
 pub(super) struct Project {
@@ -272,6 +273,7 @@ impl BenchUpApp {
         self.set_tool(Tool::Select);
         egui::DragAndDrop::clear_payload(ctx);
         storage::invalidate_selection_source();
+        self.drawings.reset_document();
         self.doc = doc;
         self.doc_epoch += 1;
         self.view_transition = None;
@@ -740,6 +742,7 @@ impl BenchUpApp {
                     (Operation::CutReport(CutReport::WorkshopLabels), false) => {
                         tr!("projects.workshop_labels_pdf_saved_and_opened")
                     }
+                    (Operation::DrawingsPdf, _) => tr!("drawings.exported"),
                     (Operation::EstimatePdf, true) => tr!("projects.estimates_pdf_opened"),
                     (Operation::EstimatePdf, false) => tr!("projects.estimates_pdf_saved"),
                     (Operation::Screenshot, true) => tr!("projects.screenshot_download_started"),
@@ -829,8 +832,12 @@ impl BenchUpApp {
                                 Operation::CutReport(CutReport::CuttingPlan) => tr!("projects.preparing_cutting_plan_pdf"),
                                 Operation::CutReport(CutReport::WorkshopLabels) => tr!("projects.preparing_workshop_labels_pdf"),
                                 Operation::Screenshot => tr!("projects.exporting_screenshot"),
+                                Operation::DrawingsPdf => tr!("project_files.preparing_pdf"),
                                 Operation::EstimatePdf => tr!("projects.preparing_estimates_pdf"),
                             });
+                            if let Some((page,total)) = self.drawings.export_progress() {
+                                ui.text_weak(format!("{page} / {total}"));
+                            }
                         });
                     });
                     modal.footer(|ui| {

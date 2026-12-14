@@ -68,6 +68,8 @@ pub(super) struct InspectorPreferences {
     docking: Option<docking::DockLayout<InspectorSection>>,
     left_width: f32,
     left_docking: Option<docking::DockLayout<InspectorSection>>,
+    drawings: drawings::Preferences,
+    drawings_sidebar: SidebarDocking<drawings::Section>,
     /// The Cut list stage's own sidebar layout, separate from Design's.
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
     joinery_sidebar: SidebarDocking<joinery_stage::JoinerySection>,
@@ -164,6 +166,8 @@ impl Default for InspectorPreferences {
             docking: None,
             left_width: 300.,
             left_docking: None,
+            drawings: Default::default(),
+            drawings_sidebar: Default::default(),
             cut_list_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             component_filter: String::new(),
@@ -245,6 +249,25 @@ mod guide_preference_tests {
         fn set_string(&mut self, key: &str, value: String) { self.values.insert(key.into(), value); }
         fn remove_string(&mut self, key: &str) { self.values.remove(key); }
         fn flush(&mut self) { self.flushed = true; }
+    }
+
+    #[test]
+    fn drawings_preferences_persist_without_model_edit() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.drawings, drawings::Preferences::default());
+        app.main_section = MainSection::Drawings;
+        let prefs = serde_json::from_str(r#"{"paper":"Letter","landscape":false,"zoom":200,"units":"inches","fraction":"fractional"}"#).unwrap();
+        app.drawings.preferences = prefs;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.main_section, MainSection::Drawings);
+        assert_eq!(restored.drawings.preferences, app.drawings.preferences);
     }
 
     #[test]
@@ -1279,6 +1302,8 @@ impl BenchUpApp {
             &self.inspector_order,
         );
         self.inspector_order = self.inspector_layout.order();
+        self.drawings.preferences = preferences.drawings.clone();
+        self.drawings_sidebar = SidebarLayout::restore_stage(&preferences.drawings_sidebar);
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
         self.joinery_sidebar = SidebarLayout::restore_stage(&preferences.joinery_sidebar);
         for position in preferences.scroll_positions.values_mut() {
@@ -1531,6 +1556,8 @@ impl BenchUpApp {
             docking: layout.dock.clone(),
             left_width: self.left_inspector_width,
             left_docking: layout.left_dock.clone(),
+            drawings: self.drawings.preferences.clone(),
+            drawings_sidebar: self.drawings_sidebar.saved(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
             joinery_sidebar: self.joinery_sidebar.saved(),
             component_filter: self.component_filter.clone(),

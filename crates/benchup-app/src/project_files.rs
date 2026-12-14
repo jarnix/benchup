@@ -784,9 +784,20 @@ pub(crate) fn save_pdf_contents(name: &str, report: Option<CutReport>, contents:
         }
         None => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
     };
+    save_named_pdf(title, &file_name, contents)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn download_pdf(name: &str, bytes: &[u8]) -> Result<Outcome, String> {
+    download_bytes(&exchange_name(name, "pdf"), bytes, "application/pdf")
+        .map(|_| Outcome::Exported).map_err(browser_save_error)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_named_pdf(title: &str, file_name: &str, contents: &[u8]) -> Result<Outcome, String> {
     let Some(path) = rfd::FileDialog::new().set_title(title)
         .add_filter(tr!("project_files.pdf_document"), &["pdf"])
-        .set_file_name(exchange_name(&file_name, "pdf")).save_file()
+        .set_file_name(exchange_name(file_name, "pdf")).save_file()
     else { return Ok(Outcome::Cancelled) };
     let path = extension_path(path, "pdf")?;
     write(&path, contents)?;
