@@ -10,6 +10,7 @@ use sidebar::{DockSection, InspectorSide, SectionContents};
 pub(super) enum Section {
     Steps,
     Workshop,
+    // Retained for layouts saved before report actions moved to the footer.
     Reports,
     Stock,
 }
@@ -36,6 +37,9 @@ impl DockSection for Section {
             Self::Reports => tr!("plan.reports"),
             Self::Stock => tr!("cutting_view.stock_to_buy"),
         }
+    }
+    fn visible(self, _: ()) -> bool {
+        self != Self::Reports
     }
     fn default_open(self) -> bool {
         true
@@ -715,6 +719,49 @@ impl Panels<'_> {
 }
 
 impl SectionContents<Section> for Panels<'_> {
+    fn has_footer(&self, side: InspectorSide) -> bool {
+        side == InspectorSide::Right
+    }
+
+    fn section_footer(&mut self, ui: &mut egui::Ui, _: InspectorSide) {
+        let enabled = !self.app.project.blocked();
+        let layout = egui::Layout::top_down_justified(egui::Align::Center);
+        ui.with_layout(layout, |ui| {
+            self.print |= primary_button(
+                ui,
+                tr!("plan.print"),
+                enabled && self.ready && !self.steps.is_empty(),
+            )
+            .clicked();
+        });
+        let ctx = ui.ctx().clone();
+        ui.columns(2, |columns| {
+            let has_cuts = self.steps.iter().any(|step| step.kind == PlanStep::Cut);
+            if columns[0]
+                .with_layout(layout, |ui| {
+                    ui.add_enabled(
+                        enabled && has_cuts,
+                        egui::Button::new(tr!("projects.workshop_labels")),
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                self.app
+                    .export_cut_report(&ctx, CutReport::WorkshopLabels, false);
+            }
+            if columns[1]
+                .with_layout(layout, |ui| {
+                    ui.add_enabled(enabled, egui::Button::new(tr!("app.main_section.cut_list")))
+                })
+                .inner
+                .clicked()
+            {
+                self.app.main_section = MainSection::CutList;
+            }
+        });
+    }
+
     fn section_count(&self, section: Section) -> Option<usize> {
         (section == Section::Steps).then_some(self.steps.len())
     }
@@ -801,27 +848,7 @@ impl SectionContents<Section> for Panels<'_> {
                     );
                 }
             }
-            Section::Reports => {
-                self.print |= ui
-                    .add_enabled(
-                        !self.steps.is_empty() && self.ready,
-                        egui::Button::new(tr!("plan.print")),
-                    )
-                    .clicked();
-                if ui
-                    .add_enabled(
-                        self.steps.iter().any(|s| s.kind == PlanStep::Cut),
-                        egui::Button::new(tr!("projects.workshop_labels")),
-                    )
-                    .clicked()
-                {
-                    self.app
-                        .export_cut_report(ui.ctx(), CutReport::WorkshopLabels, false);
-                }
-                if ui.button(tr!("app.main_section.cut_list")).clicked() {
-                    self.app.main_section = MainSection::CutList;
-                }
-            }
+            Section::Reports => {}
         }
     }
 }
@@ -920,14 +947,16 @@ impl BenchUpApp {
             )
             .show(ui, |ui| {
                 workshop_controls::controls(ui);
-                panels.toolbar(ui);
                 let key = "plan/content";
                 let area = sidebar::restored_scroll_area(
                     ui,
                     key,
-                    egui::ScrollArea::vertical().id_salt(key),
+                    egui::ScrollArea::vertical()
+                        .id_salt(key)
+                        .auto_shrink([false, false]),
                 );
                 let out = area.show(ui, |ui| {
+                    panels.toolbar(ui);
                     let padding = ((ui.available_width() - 960.) * 0.5).max(16.);
                     ui.horizontal_top(|ui| {
                         ui.add_space((padding - ui.spacing().item_spacing.x).max(0.));
