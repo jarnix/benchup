@@ -11,10 +11,10 @@ struct Template {
     preview: &'static [u8],
 }
 
-fn templates() -> [Template; 5] {
+fn project_cards() -> [Option<Template>; 12] {
     macro_rules! furniture {
         ($file:literal, $name:tt, $note:tt, $size:expr, $count:literal, $level:tt) => {
-            Template {
+            Some(Template {
                 name: tr!($name),
                 note: tr!($note),
                 size_mm: $size,
@@ -22,10 +22,11 @@ fn templates() -> [Template; 5] {
                 level: tr!($level),
                 project: include_bytes!(concat!("../../../assets/start/", $file, ".bup")),
                 preview: include_bytes!(concat!("../../../assets/start/", $file, ".png")),
-            }
+            })
         };
     }
     [
+        None, // Blank project
         furniture!(
             "hall-bench",
             "start.hall",
@@ -64,6 +65,54 @@ fn templates() -> [Template; 5] {
             "start.box_note",
             [300, 200, 140],
             6,
+            "start.beginner"
+        ),
+        furniture!(
+            "armchair",
+            "start.armchair",
+            "start.armchair_note",
+            [620, 575, 840],
+            19,
+            "start.intermediate"
+        ),
+        furniture!(
+            "step-stool",
+            "start.step_stool",
+            "start.step_stool_note",
+            [440, 455, 390],
+            11,
+            "start.beginner"
+        ),
+        furniture!(
+            "trellis-planter",
+            "start.planter",
+            "start.planter_note",
+            [800, 380, 1100],
+            35,
+            "start.intermediate"
+        ),
+        furniture!(
+            "tool-tote",
+            "start.tool_tote",
+            "start.tool_tote_note",
+            [460, 220, 250],
+            11,
+            "start.beginner"
+        ),
+        furniture!(
+            "bed-frame",
+            "start.bed_frame",
+            "start.bed_frame_note",
+            [1540, 2140, 920],
+            31,
+            "start.intermediate"
+        ),
+        furniture!(
+            "coat-rack",
+            "start.coat_rack",
+            "start.coat_rack_note",
+            [760, 180, 234],
+            14,
             "start.beginner"
         ),
     ]
@@ -458,22 +507,22 @@ impl BenchUpApp {
             });
         });
         ui.add_space(6.);
-        let templates = templates();
+        let cards = project_cards();
         let gap = 12.;
         let cols = (((ui.available_width() + gap) / (152. + gap)).floor() as usize).clamp(1, 6);
         let width = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
-        for row in (0..6).step_by(cols) {
+        for (row, items) in cards.chunks(cols).enumerate() {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for i in row..(row + cols).min(6) {
+                for (column, item) in items.iter().enumerate() {
                     if card(
                         ui,
-                        i,
-                        templates.get(i),
+                        row * cols + column,
+                        item.as_ref(),
                         self.general_settings.default_units.length,
                         width,
                     ) {
-                        self.choose_template(templates.get(i), ui.ctx());
+                        self.choose_template(item.as_ref(), ui.ctx());
                     }
                 }
             });
@@ -598,7 +647,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.general_settings.default_units.length = LengthUnit::Inches;
-        for template in templates() {
+        let cards = project_cards();
+        assert!(cards[0].is_none(), "Blank project must be the first card");
+        assert_eq!(cards.iter().flatten().count(), 11);
+        for template in cards.into_iter().flatten() {
             app.project.start_open = true;
             app.choose_template(Some(&template), &ctx);
             assert!(app.project.error.is_none(), "{:?}", app.project.error);
@@ -607,8 +659,22 @@ mod tests {
             assert_eq!(app.doc.name, template.name);
             assert_eq!(app.doc.display.units.length, LengthUnit::Inches);
             assert_eq!(app.doc.model.objects.len(), template.parts);
-            assert!(!app.doc.model.connections.is_empty());
-            assert!(app.doc.model.validate().is_ok());
+            let model = &app.doc.model;
+            let (min, max) = model.bounds().unwrap();
+            assert_eq!(
+                ((max - min) * 1000.).round().to_array(),
+                template.size_mm.map(f64::from),
+                "{}",
+                template.name
+            );
+            for object in model.objects.values() {
+                assert!(model.object_stock_material(object).is_some());
+                assert!(model.entity_tags.contains_key(&object.id));
+            }
+            assert!(!model.connections.is_empty());
+            assert!(model.validate().is_ok());
+            let review = benchup_tools::review::check(model);
+            assert_eq!(review["errors"], 0, "{}: {review}", template.name);
             assert!(app.doc.history.is_empty());
         }
     }
@@ -633,8 +699,9 @@ fn project_start_opens_dropped_projects_and_imports_dropped_models() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
+    let example = project_cards().into_iter().flatten().next().unwrap();
     for (name, bytes) in [
-        ("saved.bup", templates()[0].project),
+        ("saved.bup", example.project),
         (
             "shape.obj",
             b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n" as &[u8],
@@ -651,7 +718,7 @@ fn project_start_opens_dropped_projects_and_imports_dropped_models() {
         .unwrap()
         .unwrap();
         match result {
-            Outcome::Opened(doc, Some(_), _) => assert_eq!(doc.model.objects.len(), 12),
+            Outcome::Opened(doc, Some(_), _) => assert_eq!(doc.model.objects.len(), example.parts),
             Outcome::Imported { model, .. } => assert_eq!(model.faces.len(), 1),
             other => panic!("Unexpected drop outcome {other:?}"),
         }

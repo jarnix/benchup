@@ -2646,5 +2646,17 @@
   "projects.project_changed_on_disk": "Otro programa modificó {name}. Puedes volver a cargar el proyecto y descartar los cambios sin guardar, o conservarlos.",
   "projects.project_changed_on_disk_title": "El proyecto cambió en el disco",
   "projects.project_reloaded_from_disk": "Se volvió a cargar el proyecto desde el disco",
-  "projects.reload_from_disk": "Volver a cargar desde el disco"
+  "projects.reload_from_disk": "Volver a cargar desde el disco",
+  "start.armchair": "Sillón",
+  "start.armchair_note": "Asiento de roble y brazos de nogal",
+  "start.step_stool": "Banco escalera",
+  "start.step_stool_note": "Dos peldaños de roble",
+  "start.planter": "Jardinera con celosía",
+  "start.planter_note": "Listones y celosía de cedro",
+  "start.tool_tote": "Caja de herramientas",
+  "start.tool_tote_note": "Divisiones y asa de nogal",
+  "start.bed_frame": "Base de cama",
+  "start.bed_frame_note": "Listones y cabecera de nogal",
+  "start.coat_rack": "Perchero de pared",
+  "start.coat_rack_note": "Repisa y cinco ganchos"
 }

@@ -2650,5 +2650,17 @@
   "shaping.upper": "Haut",
   "shaping.no_matches": "Aucun fraisage ne correspond à la recherche.",
   "shaping.method": "Méthode de fabrication",
-  "shaping.edge_count": "{count} arêtes"
+  "shaping.edge_count": "{count} arêtes",
+  "start.armchair": "Fauteuil",
+  "start.armchair_note": "Assise en chêne, accoudoirs en noyer",
+  "start.step_stool": "Marchepied",
+  "start.step_stool_note": "Deux marches en chêne",
+  "start.planter": "Jardinière à treillis",
+  "start.planter_note": "Lattes et treillis en cèdre",
+  "start.tool_tote": "Caisse à outils",
+  "start.tool_tote_note": "Cloisons et poignée en noyer",
+  "start.bed_frame": "Cadre de lit",
+  "start.bed_frame_note": "Lattes et tête de lit en noyer",
+  "start.coat_rack": "Portemanteau mural",
+  "start.coat_rack_note": "Tablette et cinq patères"
 }

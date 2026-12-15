@@ -2650,5 +2650,17 @@
   "shaping.upper": "Superior",
   "shaping.no_matches": "Nenhuma fresagem corresponde à busca.",
   "shaping.method": "Como fazer",
-  "shaping.edge_count": "{count} arestas"
+  "shaping.edge_count": "{count} arestas",
+  "start.armchair": "Poltrona",
+  "start.armchair_note": "Assento de carvalho e braços de nogueira",
+  "start.step_stool": "Banqueta escada",
+  "start.step_stool_note": "Dois degraus de carvalho",
+  "start.planter": "Floreira com treliça",
+  "start.planter_note": "Ripas e treliça de cedro",
+  "start.tool_tote": "Caixa de ferramentas",
+  "start.tool_tote_note": "Divisórias e alça de nogueira",
+  "start.bed_frame": "Estrutura de cama",
+  "start.bed_frame_note": "Ripas e cabeceira de nogueira",
+  "start.coat_rack": "Cabideiro de parede",
+  "start.coat_rack_note": "Prateleira e cinco ganchos"
 }

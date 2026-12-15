@@ -2650,5 +2650,17 @@
   "shaping.upper": "Upper",
   "shaping.no_matches": "No matching routings.",
   "shaping.method": "How you’ll make it",
-  "shaping.edge_count": "{count} edges"
+  "shaping.edge_count": "{count} edges",
+  "start.armchair": "Armchair",
+  "start.armchair_note": "Oak seat, walnut arms",
+  "start.step_stool": "Step stool",
+  "start.step_stool_note": "Two oak treads",
+  "start.planter": "Trellis planter",
+  "start.planter_note": "Cedar slats and lattice",
+  "start.tool_tote": "Tool tote",
+  "start.tool_tote_note": "Dividers and walnut grip",
+  "start.bed_frame": "Bed frame",
+  "start.bed_frame_note": "Slats and walnut headboard",
+  "start.coat_rack": "Wall coat rack",
+  "start.coat_rack_note": "Shelf and five pegs"
 }

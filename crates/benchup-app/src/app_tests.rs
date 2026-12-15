@@ -9472,18 +9472,51 @@ fn project_start_cards_and_units_work_at_two_window_widths() {
         h.size.x = width;
         h.app.request_project(projects::Action::New, &h.ctx);
         let frame = h.frame(vec![], egui::Modifiers::NONE);
-        for label in ["BenchUp", "Start a project", "Bookshelf", tr!("projects.recent_projects")] {
+        for label in ["BenchUp", "Start a project", "Bookshelf", tr!("start.blank")] {
             assert!(find_text_position(&frame,label).is_some(), "{width}: {label}");
         }
         assert!(find_text_position(&frame,"Design").is_none());
         let unit = find_text_position(&frame,"Inches (in)").unwrap();
         h.click(unit);
         assert_eq!(h.app.general_settings.default_units.length, benchup_core::LengthUnit::Inches);
-        let card = accessible_control_position(&mut h,"Hall bench");
+        // On narrow windows the last row and recent projects are below the fold.
+        if width == 800. {
+            h.frame(
+                vec![
+                    egui::Event::PointerMoved(egui::pos2(400., 450.)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        delta: egui::vec2(0., -10000.),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        for label in [
+            tr!("start.armchair"),
+            tr!("start.step_stool"),
+            tr!("start.planter"),
+            tr!("start.tool_tote"),
+            tr!("start.bed_frame"),
+            tr!("start.coat_rack"),
+            tr!("projects.recent_projects"),
+        ] {
+            assert!(find_text_position(&frame, label).is_some(), "{width}: {label}");
+        }
+        let (name, parts) = if width == 800. {
+            (tr!("start.coat_rack"), 14)
+        } else {
+            (tr!("start.hall"), 12)
+        };
+        let card = accessible_control_position(&mut h, name);
         h.click(card);
         assert!(!h.app.project.start_open);
-        assert_eq!(h.app.doc.name,"Hall bench");
-        assert_eq!(h.app.doc.model.objects.len(),12);
+        assert_eq!(h.app.doc.name, name);
+        assert_eq!(h.app.doc.model.objects.len(), parts);
     }
 }
 

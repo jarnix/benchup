@@ -2646,5 +2646,17 @@
   "projects.project_changed_on_disk": "Một chương trình khác đã thay đổi {name}. Bạn có thể tải lại và bỏ các thay đổi chưa lưu hoặc giữ các thay đổi của mình.",
   "projects.project_changed_on_disk_title": "Dự án trên đĩa đã thay đổi",
   "projects.project_reloaded_from_disk": "Đã tải lại dự án từ đĩa",
-  "projects.reload_from_disk": "Tải lại từ đĩa"
+  "projects.reload_from_disk": "Tải lại từ đĩa",
+  "start.armchair": "Ghế bành",
+  "start.armchair_note": "Mặt ghế gỗ sồi, tay vịn gỗ óc chó",
+  "start.step_stool": "Ghế thang",
+  "start.step_stool_note": "Hai bậc bằng gỗ sồi",
+  "start.planter": "Bồn cây có giàn leo",
+  "start.planter_note": "Nan và giàn leo bằng gỗ tuyết tùng",
+  "start.tool_tote": "Khay đựng dụng cụ",
+  "start.tool_tote_note": "Vách ngăn và tay cầm gỗ óc chó",
+  "start.bed_frame": "Khung giường",
+  "start.bed_frame_note": "Nan giường và đầu giường gỗ óc chó",
+  "start.coat_rack": "Giá treo áo gắn tường",
+  "start.coat_rack_note": "Kệ và năm móc treo"
 }

@@ -2646,5 +2646,17 @@
   "joinery.insert_count": "Numero di inserti",
   "joinery.insert_width": "Larghezza inserto",
   "joinery.pocket_layout_note": "Le mortase si incontrano al centro del volume condiviso. La larghezza si misura trasversalmente alla giunzione e lo spessore lungo l’asse restante. Gli inserti sono pezzi separati e vanno creati a parte.",
-  "joinery.slot_thickness": "Spessore della scanalatura"
+  "joinery.slot_thickness": "Spessore della scanalatura",
+  "start.armchair": "Poltrona",
+  "start.armchair_note": "Seduta in rovere, braccioli in noce",
+  "start.step_stool": "Sgabello a scaletta",
+  "start.step_stool_note": "Due gradini in rovere",
+  "start.planter": "Fioriera con griglia",
+  "start.planter_note": "Doghe e griglia in cedro",
+  "start.tool_tote": "Cassetta degli attrezzi",
+  "start.tool_tote_note": "Divisori e manico in noce",
+  "start.bed_frame": "Struttura letto",
+  "start.bed_frame_note": "Doghe e testiera in noce",
+  "start.coat_rack": "Appendiabiti a parete",
+  "start.coat_rack_note": "Ripiano e cinque ganci"
 }

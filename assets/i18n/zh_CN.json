@@ -2650,5 +2650,17 @@
   "shaping.upper": "上侧",
   "shaping.no_matches": "没有匹配的铣削记录。",
   "shaping.method": "加工方法",
-  "shaping.edge_count": "{count} 条边"
+  "shaping.edge_count": "{count} 条边",
+  "start.armchair": "扶手椅",
+  "start.armchair_note": "橡木座面，胡桃木扶手",
+  "start.step_stool": "踏脚凳",
+  "start.step_stool_note": "两级橡木踏板",
+  "start.planter": "带爬藤架的花箱",
+  "start.planter_note": "雪松木板条和格架",
+  "start.tool_tote": "手提工具箱",
+  "start.tool_tote_note": "分隔板和胡桃木提手",
+  "start.bed_frame": "床架",
+  "start.bed_frame_note": "排骨架和胡桃木床头板",
+  "start.coat_rack": "壁挂衣帽架",
+  "start.coat_rack_note": "搁板和五个挂钩"
 }
