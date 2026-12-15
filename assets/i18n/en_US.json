@@ -34,6 +34,32 @@
   "joinery.peg_exceeds": "The 8 mm peg does not fit within the tenon.",
   "joinery.explode": "Explode",
   "joinery.diameter": "Diameter",
+  "drawings.no_sheets": "No drawing sheets. Use Add sheet to create one.",
+  "drawings.letter": "Letter",
+  "drawings.tabloid": "Tabloid",
+  "drawings.this_sheet": "This sheet",
+  "drawings.title_block": "Title block",
+  "drawings.parts_schedule": "Bill of materials",
+  "drawings.previous": "Previous sheet",
+  "drawings.next": "Next sheet",
+  "drawings.from_cut_list": "Add sheets from cut list",
+  "drawings.assembly": "Assembly",
+  "drawings.set": "Drawing set",
+  "drawings.missing": "Missing part",
+  "drawings.include": "Include in PDF",
+  "drawings.add": "Add sheet",
+  "drawings.exploded": "Exploded view",
+  "drawings.explode_needs_parts": "An exploded view needs at least two visible parts.",
+  "drawings.no_parts": "Group a part in Design to add its sheet.",
+  "drawings.designer": "Designer",
+  "drawings.client": "Client",
+  "drawings.revision": "Revision",
+  "drawings.excluded": "Excluded from PDF",
+  "drawings.exported": "Drawing set exported.",
+  "drawings.zoom": "Zoom",
+  "drawings.fit": "Fit",
+  "drawings.units": "Drawing units",
+  "drawings.project_units": "Project units",
   "sketch.tool": "Sketch",
   "sketch.instructions": "Choose wood stock and click two opposite corners. Then choose a side for the thickness.",
   "sketch.thickness_status": "Move the pointer to choose the thickness direction, then click to create the board.",
@@ -360,25 +386,15 @@
     "other": "{count} dimensions"
   },
   "app.selection_edges": {
-    "one": "{count} edge",
-    "other": "{count} edges"
   },
   "app.selection_entities": {
-    "one": "{count} entity",
-    "other": "{count} entities"
   },
   "app.selection_faces": {
-    "one": "{count} face",
-    "other": "{count} faces"
   },
   "app.selection_guides": {
-    "one": "{count} guide",
-    "other": "{count} guides"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
-    "one": "{count} text label",
-    "other": "{count} text labels"
   },
   "app.settings": "Settings…",
   "app.side_lengths": "Side lengths",
@@ -463,8 +479,6 @@
   "common.none": "None",
   "common.open": "Open…",
   "common.pieces": {
-    "one": "{count} piece",
-    "other": "{count} pieces"
   },
   "common.redo": "Redo",
   "common.remove": "Remove",
@@ -491,8 +505,6 @@
   "context_menu.paste": "Paste",
   "context_menu.paste_in_place": "Paste in Place",
   "context_menu.removed_redundant_vertices": {
-    "one": "Removed {count} redundant vertex",
-    "other": "Removed {count} redundant vertices"
   },
   "context_menu.rename": "Rename…",
   "context_menu.rename_2": "Rename",
@@ -817,8 +829,6 @@
   "cutting_plan.approx_nominal": "Approx. {stock} nominal",
   "cutting_plan.board": "BOARD",
   "cutting_plan.boards_required": {
-    "one": "Stock required: {count} board | Saw kerf: {kerf}",
-    "other": "Stock required: {count} boards | Saw kerf: {kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "CHECK SHAPE - bounding blank only",
   "cutting_plan.cm": "{} cm",
@@ -839,12 +849,8 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | Net cut area: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "No visible three-dimensional parts with assigned stock materials found. Assign a material from the stock pricing table in Entity Info. Model each board as a separate group/component or disconnected solid. Select a board or assembly, or use the whole project.",
   "cutting_plan.omitted_items": {
-    "one": "Omitted: {count} item without assigned stock material or usable thickness.",
-    "other": "Omitted: {count} items without assigned stock material or usable thickness."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} piece, {width} × {length} - choose larger stock",
-    "other": "{mark}: {count} pieces, {width} × {length} - choose larger stock"
   },
   "cutting_plan.page_number": "Page {page} / {count}",
   "cutting_plan.qty": "QTY",
@@ -852,15 +858,11 @@
   "cutting_plan.section_t_x_w": "SECTION (T × W)",
   "cutting_plan.selected_parts_visible_only": "Selected parts (visible only)",
   "cutting_plan.sizes": {
-    "one": "{count} size",
-    "other": "{count} sizes"
   },
   "cutting_plan.stock": "STOCK",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Stock count covers fitting cuts only; oversized cuts are listed separately.",
   "cutting_plan.stock_page_heading": "{} {} of {}",
   "cutting_plan.stock_required": {
-    "one": "Stock required: {count} sheet | Saw kerf: {kerf}",
-    "other": "Stock required: {count} sheets | Saw kerf: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} × {} | Kerf: {} | Gray: offcut / kerf",
   "cutting_plan.the_project_name_is_too_long_to_fit": "The project name is too long to fit above the workshop labels.",
@@ -880,16 +882,12 @@
   "cutting_view.net_area": "Net cut area",
   "cutting_view.net_area_total": "Total net cut area",
   "cutting_view.oversized_piece": {
-    "one": "{mark}: {count} piece, {size} - choose larger stock",
-    "other": "{mark}: {count} pieces, {size} - choose larger stock"
   },
   "cutting_view.parts": "Parts",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pieces",
   "cutting_view.quantity": "Qty",
   "cutting_view.sheet_count": {
-    "one": "{count} sheet",
-    "other": "{count} sheets"
   },
   "cutting_view.sheets": "Sheets",
   "cutting_view.size": "Size",
@@ -987,8 +985,6 @@
   "fasteners.hardware_list_preview_dimensions": "Hardware list (preview dimensions)",
   "fasteners.hardware_mm": "Hardware: {} × {}, Ø {:.1} mm",
   "fasteners.invalid_connections": {
-    "one": "{count} invalid connection: quantities are incomplete. Resolve errors before purchasing.",
-    "other": "{count} invalid connections: quantities are incomplete. Resolve errors before purchasing."
   },
   "fasteners.invalid_fastener_connection": "⚠ Invalid fastener connection",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Kreg screw selector (thicknesses and materials)",
@@ -1003,8 +999,6 @@
   "fasteners.preview_before_creating": "Preview before creating",
   "fasteners.preview_diameter": "Preview diameter",
   "fasteners.preview_fasteners": {
-    "one": "Preview: {count} fastener",
-    "other": "Preview: {count} fasteners"
   },
   "fasteners.quantity": "Quantity",
   "fasteners.reverse_direction": "Reverse direction",
@@ -1168,12 +1162,8 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "Tail and pin widths must fit the joint and produce 1–64 tails.",
   "joinery.tail_width": "Tail width",
   "joinery.tails_fit_across_this_joint": {
-    "one": "{count} tail fits across this joint.",
-    "other": "{count} tails fit across this joint."
   },
   "joinery.tails_in_the_saved_layout": {
-    "one": "{count} tail in the saved layout.",
-    "other": "{count} tails in the saved layout."
   },
   "joinery.tenon_height_of_overlap": "Tenon height (% of overlap)",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "The boards or permissions changed. Review the updated joint preview before applying.",
@@ -1277,8 +1267,6 @@
   "outliner.component_placement_help": "Choose a component, then click in the model to place a linked instance.",
   "outliner.dimension": "Dimension",
   "outliner.drag_move_objects": {
-    "one": "Move {count} object",
-    "other": "Move {count} objects"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "Draw geometry or import a model to see its objects here.",
   "outliner.edge": "Edge",
@@ -1646,8 +1634,6 @@
   "sharing.access_is_awaiting_approval": "Access is awaiting approval",
   "sharing.access_none": "none",
   "sharing.access_notifications": {
-    "one": "Access notification ({count})",
-    "other": "Access notifications ({count})"
   },
   "sharing.access_owner": "owner",
   "sharing.access_pending": "pending",
@@ -1844,8 +1830,6 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "Click to place the component · Escape to cancel",
   "sidebar.color_by_tag": "Color by tag",
   "sidebar.component_instances": {
-    "one": "{count} instance",
-    "other": "{count} instances"
   },
   "sidebar.components": "Components",
   "sidebar.current": " · Current",
@@ -1949,8 +1933,6 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "The bundled BenchUp icon must be a valid PNG",
   "stock_settings.add_wood_stock": "+ Add wood stock",
   "stock_settings.assigned_objects": {
-    "one": "{project}{current} · {count} assigned object",
-    "other": "{project}{current} · {count} assigned objects"
   },
   "stock_settings.currency": "Currency",
   "stock_settings.current_project": " (current project)",
@@ -2065,8 +2047,6 @@
   "time_estimates.apply_materials_to_children": "Apply materials to children",
   "time_estimates.apply_to_all_children": "Apply to all children",
   "time_estimates.assigned_items_omitted": {
-    "one": "{count} assigned item omitted: no usable thickness.",
-    "other": "{count} assigned items omitted: no usable thickness."
   },
   "time_estimates.between_coats": "Between coats",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "Between coats applies to varnish only. Enable varnish with at least 2 coats.",
@@ -2078,8 +2058,6 @@
   "time_estimates.container": "\nContainer: {} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
-    "one": "{count:.0} container",
-    "other": "{count:.0} containers"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "Copy each selected object's stock material, sanding and finishing settings to all descendant groups and components. Nested selected objects keep their own settings.",
   "time_estimates.cost_estimate": "Cost estimate",
@@ -2089,12 +2067,8 @@
   "time_estimates.coverage_m2_per_container_per_coat": "; coverage {coverage} m² per container per coat",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "Coverage missing: set m² per container per coat in Settings → Material.",
   "time_estimates.cuts_excluded_label": {
-    "one": "{count} cut does not fit · Excluded from cost",
-    "other": "{count} cuts do not fit · Excluded from cost"
   },
   "time_estimates.cuts_excluded_note": {
-    "one": "\n{count} cut does not fit - Excluded from cost.",
-    "other": "\n{count} cuts do not fit - Excluded from cost."
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "Default allowance is {} minutes per joint.",
   "time_estimates.different_wait_after_final_coat": "Different wait after final coat",
@@ -2104,8 +2078,6 @@
   "time_estimates.estimate": "Estimate",
   "time_estimates.estimate_incomplete": "Estimate incomplete",
   "time_estimates.estimate_incomplete_items_omitted": {
-    "one": "Estimate incomplete: {count} assigned item omitted: no usable thickness.",
-    "other": "Estimate incomplete: {count} assigned items omitted: no usable thickness."
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "Estimate incomplete: the priced subtotal excludes items with missing prices/coverage and cuts that do not fit. Review all item warnings.",
   "time_estimates.exceeds_estimate_range": "Exceeds estimate range",
@@ -2142,8 +2114,6 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "No visible surfaces with assigned wood materials.",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "No visible surfaces with assigned wood materials in the current scope.",
   "time_estimates.objects": {
-    "one": "{title} ({count} object)",
-    "other": "{title} ({count} objects)"
   },
   "time_estimates.partial": " (partial)",
   "time_estimates.partial_2": "{} {} (partial)",
@@ -2176,8 +2146,6 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Some cuts need larger stock. Their cost is excluded.",
   "time_estimates.stain": "Stain",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} sheet has no price. Add prices in Settings → Material.",
-    "other": "{count} sheets have no price. Add prices in Settings → Material."
   },
   "time_estimates.task": "Task",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "The selected product is no longer in Settings → Material. Choose a replacement or clear it.",
@@ -2501,12 +2469,8 @@
   "design.grain_across": "Across",
   "design.grain_along_length": "Along length",
   "design.identical_parts": {
-    "one": "{count} identical part",
-    "other": "{count} identical parts"
   },
   "design.part_count": {
-    "one": "{count} part",
-    "other": "{count} parts"
   },
   "design.project_materials": "Project materials",
   "design.shape": "Shape",
@@ -2525,8 +2489,6 @@
   "design.no_project_materials": "No materials in this project.",
   "design.piece_unit": "piece",
   "design.unassigned_parts": {
-    "one": "{count} part has no material and is left out of the estimate and cut list.",
-    "other": "{count} parts have no material and are left out of the estimate and cut list."
   },
   "design.unused": "Unused",
   "design.use_as_brush": "Use as brush",
@@ -2579,31 +2541,6 @@
   "start.format_dxf": "DXF",
   "design.materials_missing_from_settings": "Some project materials are missing from Settings.",
   "design.add_materials_to_settings": "Add all to Settings",
-  "drawings.assembly": "Assembly",
-  "drawings.revision": "Revision",
-  "drawings.previous": "Previous sheet",
-  "drawings.title_block": "Title block",
-  "drawings.zoom": "Zoom",
-  "drawings.from_cut_list": "Add sheets from cut list",
-  "drawings.fit": "Fit",
-  "drawings.next": "Next sheet",
-  "drawings.add": "Add sheet",
-  "drawings.parts_schedule": "Bill of materials",
-  "drawings.letter": "Letter",
-  "drawings.project_units": "Project units",
-  "drawings.set": "Drawing set",
-  "drawings.client": "Client",
-  "drawings.excluded": "Excluded from PDF",
-  "drawings.exploded": "Exploded view",
-  "drawings.tabloid": "Tabloid",
-  "drawings.exported": "Drawing set exported.",
-  "drawings.units": "Drawing units",
-  "drawings.explode_needs_parts": "An exploded view needs at least two visible parts.",
-  "drawings.no_parts": "Group a part in Design to add its sheet.",
-  "drawings.designer": "Designer",
-  "drawings.this_sheet": "This sheet",
-  "drawings.missing": "Missing part",
-  "drawings.include": "Include in PDF",
   "plan.tape": "Tape measure",
   "plan.cut": "Cut and label parts",
   "plan.guided_help": "Align the guide rail with each cut line from the layout. Label each blank with its cut list mark.",

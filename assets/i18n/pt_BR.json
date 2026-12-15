@@ -34,6 +34,32 @@
   "joinery.peg_exceeds": "O pino de 8 mm não cabe na espiga.",
   "joinery.explode": "Explodir",
   "joinery.diameter": "Diâmetro",
+  "drawings.no_sheets": "Nenhuma folha de desenho. Use Adicionar folha para criar uma.",
+  "drawings.letter": "Carta",
+  "drawings.tabloid": "Tabloide",
+  "drawings.this_sheet": "Esta folha",
+  "drawings.title_block": "Carimbo",
+  "drawings.parts_schedule": "Lista de materiais",
+  "drawings.previous": "Folha anterior",
+  "drawings.next": "Próxima folha",
+  "drawings.from_cut_list": "Adicionar folhas da lista de corte",
+  "drawings.assembly": "Montagem",
+  "drawings.set": "Conjunto de desenhos",
+  "drawings.missing": "Peça ausente",
+  "drawings.include": "Incluir no PDF",
+  "drawings.add": "Adicionar folha",
+  "drawings.exploded": "Vista explodida",
+  "drawings.explode_needs_parts": "A vista explodida requer pelo menos duas peças visíveis.",
+  "drawings.no_parts": "Agrupe uma peça em Design para adicionar a folha dela.",
+  "drawings.designer": "Projetista",
+  "drawings.client": "Cliente",
+  "drawings.revision": "Revisão",
+  "drawings.excluded": "Excluída do PDF",
+  "drawings.exported": "Conjunto de desenhos exportado.",
+  "drawings.zoom": "Zoom",
+  "drawings.fit": "Ajustar",
+  "drawings.units": "Unidades do desenho",
+  "drawings.project_units": "Unidades do projeto",
   "sketch.tool": "Esboço",
   "sketch.instructions": "Selecione uma peça de madeira e clique em dois cantos opostos. Em seguida, escolha o lado em que deseja aplicar a espessura.",
   "sketch.thickness_status": "Mova o ponteiro para escolher a direção da espessura e clique para criar a tábua.",
@@ -360,25 +386,15 @@
     "other": "{count} cotas"
   },
   "app.selection_edges": {
-    "one": "{count} aresta",
-    "other": "{count} arestas"
   },
   "app.selection_entities": {
-    "one": "{count} entidade",
-    "other": "{count} entidades"
   },
   "app.selection_faces": {
-    "one": "{count} face",
-    "other": "{count} faces"
   },
   "app.selection_guides": {
-    "one": "{count} guia",
-    "other": "{count} guias"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
-    "one": "{count} texto",
-    "other": "{count} textos"
   },
   "app.settings": "Configurações…",
   "app.side_lengths": "Comprimentos dos lados",
@@ -463,8 +479,6 @@
   "common.none": "Nenhum",
   "common.open": "Abrir…",
   "common.pieces": {
-    "one": "{count} peça",
-    "other": "{count} peças"
   },
   "common.redo": "Refazer",
   "common.remove": "Remover",
@@ -491,8 +505,6 @@
   "context_menu.paste": "Colar",
   "context_menu.paste_in_place": "Colar no lugar",
   "context_menu.removed_redundant_vertices": {
-    "one": "{count} vértice redundante removido",
-    "other": "{count} vértices redundantes removidos"
   },
   "context_menu.rename": "Renomear…",
   "context_menu.rename_2": "Renomear",
@@ -817,8 +829,6 @@
   "cutting_plan.approx_nominal": "Aprox. {stock} nominal",
   "cutting_plan.board": "TÁBUA",
   "cutting_plan.boards_required": {
-    "one": "Matéria-prima necessária: {count} tábua | Espessura da serra: {kerf}",
-    "other": "Matéria-prima necessária: {count} tábuas | Espessura da serra: {kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "VERIFICAR FORMATO - apenas o bloco envolvente",
   "cutting_plan.cm": "{} cm",
@@ -839,12 +849,8 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | Área líquida de corte: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Nenhuma peça tridimensional visível com material de matéria-prima atribuído foi encontrada. Atribua um material da tabela de preços de matéria-prima em Informações da entidade. Modele cada tábua como um grupo/componente separado ou um sólido desconectado. Selecione uma tábua ou montagem, ou use o projeto inteiro.",
   "cutting_plan.omitted_items": {
-    "one": "Omitido: {count} item sem material de matéria-prima atribuído ou espessura utilizável.",
-    "other": "Omitidos: {count} itens sem material de matéria-prima atribuído ou espessura utilizável."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} peça, {width} × {length} - escolha uma matéria-prima maior",
-    "other": "{mark}: {count} peças, {width} × {length} - escolha uma matéria-prima maior"
   },
   "cutting_plan.page_number": "Página {page} / {count}",
   "cutting_plan.qty": "QTD",
@@ -852,15 +858,11 @@
   "cutting_plan.section_t_x_w": "SEÇÃO (E × L)",
   "cutting_plan.selected_parts_visible_only": "Peças selecionadas (somente visíveis)",
   "cutting_plan.sizes": {
-    "one": "{count} medida",
-    "other": "{count} medidas"
   },
   "cutting_plan.stock": "MATÉRIA-PRIMA",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "A contagem de matéria-prima considera só os cortes que cabem; cortes grandes demais são listados à parte.",
   "cutting_plan.stock_page_heading": "{} {} de {}",
   "cutting_plan.stock_required": {
-    "one": "Matéria-prima necessária: {count} chapa | Espessura da serra: {kerf}",
-    "other": "Matéria-prima necessária: {count} chapas | Espessura da serra: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} × {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "O nome do projeto é longo demais para caber acima das etiquetas de oficina.",
@@ -880,16 +882,12 @@
   "cutting_view.net_area": "Área líquida de corte",
   "cutting_view.net_area_total": "Área líquida de corte total",
   "cutting_view.oversized_piece": {
-    "one": "{mark}: {count} peça, {size} - escolha uma matéria-prima maior",
-    "other": "{mark}: {count} peças, {size} - escolha uma matéria-prima maior"
   },
   "cutting_view.parts": "Peças",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Peças",
   "cutting_view.quantity": "Qtd.",
   "cutting_view.sheet_count": {
-    "one": "{count} chapa",
-    "other": "{count} chapas"
   },
   "cutting_view.sheets": "Chapas",
   "cutting_view.size": "Medida",
@@ -983,8 +981,6 @@
   "fasteners.hardware_list_preview_dimensions": "Lista de ferragens (medidas da pré-visualização)",
   "fasteners.hardware_mm": "Ferragens: {} × {}, Ø {:.1} mm",
   "fasteners.invalid_connections": {
-    "one": "{count} conexão inválida: as quantidades estão incompletas. Resolva os erros antes de comprar.",
-    "other": "{count} conexões inválidas: as quantidades estão incompletas. Resolva os erros antes de comprar."
   },
   "fasteners.invalid_fastener_connection": "⚠ Conexão de fixador inválida",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Seletor de parafusos Kreg (espessuras e materiais)",
@@ -999,8 +995,6 @@
   "fasteners.preview_before_creating": "Pré-visualizar antes de criar",
   "fasteners.preview_diameter": "Diâmetro da pré-visualização",
   "fasteners.preview_fasteners": {
-    "one": "Pré-visualização: {count} fixador",
-    "other": "Pré-visualização: {count} fixadores"
   },
   "fasteners.quantity": "Quantidade",
   "fasteners.reverse_direction": "Inverter direção",
@@ -1164,12 +1158,8 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "As larguras de rabo e pino precisam caber no encaixe e gerar 1–64 rabos.",
   "joinery.tail_width": "Largura do rabo",
   "joinery.tails_fit_across_this_joint": {
-    "one": "{count} rabo cabe neste encaixe.",
-    "other": "{count} rabos cabem neste encaixe."
   },
   "joinery.tails_in_the_saved_layout": {
-    "one": "{count} rabo na disposição salva.",
-    "other": "{count} rabos na disposição salva."
   },
   "joinery.tenon_height_of_overlap": "Altura da espiga (% da sobreposição)",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "As tábuas ou permissões mudaram. Revise a prévia atualizada do encaixe antes de aplicar.",
@@ -1273,8 +1263,6 @@
   "outliner.component_placement_help": "Escolha um componente e clique no modelo para posicionar uma instância vinculada.",
   "outliner.dimension": "Cota",
   "outliner.drag_move_objects": {
-    "one": "Mover {count} objeto",
-    "other": "Mover {count} objetos"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "Desenhe geometria ou importe um modelo para ver os objetos aqui.",
   "outliner.edge": "Aresta",
@@ -1642,8 +1630,6 @@
   "sharing.access_is_awaiting_approval": "O acesso aguarda aprovação",
   "sharing.access_none": "nenhum",
   "sharing.access_notifications": {
-    "one": "Notificação de acesso ({count})",
-    "other": "Notificações de acesso ({count})"
   },
   "sharing.access_owner": "proprietário",
   "sharing.access_pending": "pendente",
@@ -1840,8 +1826,6 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "Clique para posicionar o componente · Esc para cancelar",
   "sidebar.color_by_tag": "Cor por tag",
   "sidebar.component_instances": {
-    "one": "{count} instância",
-    "other": "{count} instâncias"
   },
   "sidebar.components": "Componentes",
   "sidebar.current": " · Atual",
@@ -1945,8 +1929,6 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "O ícone do BenchUp incluído no aplicativo precisa ser um PNG válido",
   "stock_settings.add_wood_stock": "+ Adicionar matéria-prima de madeira",
   "stock_settings.assigned_objects": {
-    "one": "{project}{current} · {count} objeto atribuído",
-    "other": "{project}{current} · {count} objetos atribuídos"
   },
   "stock_settings.currency": "Moeda",
   "stock_settings.current_project": " (projeto atual)",
@@ -2061,8 +2043,6 @@
   "time_estimates.apply_materials_to_children": "Aplicar materiais aos itens internos",
   "time_estimates.apply_to_all_children": "Aplicar a todos os itens internos",
   "time_estimates.assigned_items_omitted": {
-    "one": "{count} item atribuído omitido: sem espessura utilizável.",
-    "other": "{count} itens atribuídos omitidos: sem espessura utilizável."
   },
   "time_estimates.between_coats": "Entre demãos",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "Entre demãos se aplica só ao verniz. Ative o verniz com pelo menos 2 demãos.",
@@ -2074,8 +2054,6 @@
   "time_estimates.container": "\nEmbalagem: {} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
-    "one": "{count:.0} embalagem",
-    "other": "{count:.0} embalagens"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "Copia a matéria-prima, o lixamento e o acabamento de cada objeto selecionado para todos os grupos e componentes internos. Objetos selecionados aninhados mantêm suas próprias configurações.",
   "time_estimates.cost_estimate": "Estimativa de custo",
@@ -2085,12 +2063,8 @@
   "time_estimates.coverage_m2_per_container_per_coat": "; rendimento {coverage} m² por embalagem por demão",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "Rendimento ausente: defina os m² por embalagem por demão em Configurações → Material.",
   "time_estimates.cuts_excluded_label": {
-    "one": "{count} corte não cabe · Excluído do custo",
-    "other": "{count} cortes não cabem · Excluídos do custo"
   },
   "time_estimates.cuts_excluded_note": {
-    "one": "\n{count} corte não cabe - excluído do custo.",
-    "other": "\n{count} cortes não cabem - excluídos do custo."
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "A margem padrão é de {} minutos por encaixe.",
   "time_estimates.different_wait_after_final_coat": "Espera diferente após a última demão",
@@ -2100,8 +2074,6 @@
   "time_estimates.estimate": "Estimativa",
   "time_estimates.estimate_incomplete": "Estimativa incompleta",
   "time_estimates.estimate_incomplete_items_omitted": {
-    "one": "Estimativa incompleta: {count} item atribuído omitido: sem espessura utilizável.",
-    "other": "Estimativa incompleta: {count} itens atribuídos omitidos: sem espessura utilizável."
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "Estimativa incompleta: o subtotal com preço exclui itens sem preço/rendimento e cortes que não cabem. Revise todos os avisos dos itens.",
   "time_estimates.exceeds_estimate_range": "Excede o limite da estimativa",
@@ -2138,8 +2110,6 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "Nenhuma superfície visível com materiais de madeira atribuídos.",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "Nenhuma superfície visível com materiais de madeira atribuídos no escopo atual.",
   "time_estimates.objects": {
-    "one": "{title} ({count} objeto)",
-    "other": "{title} ({count} objetos)"
   },
   "time_estimates.partial": " (parcial)",
   "time_estimates.partial_2": "{} {} (parcial)",
@@ -2172,8 +2142,6 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Alguns cortes precisam de matéria-prima maior. O custo deles foi excluído.",
   "time_estimates.stain": "Tingidor",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} chapa está sem preço. Adicione preços em Configurações → Material.",
-    "other": "{count} chapas estão sem preço. Adicione preços em Configurações → Material."
   },
   "time_estimates.task": "Tarefa",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "O produto selecionado não está mais em Configurações → Material. Escolha um substituto ou limpe o campo.",
@@ -2501,12 +2469,8 @@
   "design.grain_across": "Transversal",
   "design.grain_along_length": "No comprimento",
   "design.identical_parts": {
-    "one": "{count} peça idêntica",
-    "other": "{count} peças idênticas"
   },
   "design.part_count": {
-    "one": "{count} peça",
-    "other": "{count} peças"
   },
   "design.project_materials": "Materiais do projeto",
   "design.shape": "Forma",
@@ -2525,8 +2489,6 @@
   "design.no_project_materials": "Este projeto não tem materiais.",
   "design.piece_unit": "peça",
   "design.unassigned_parts": {
-    "one": "{count} peça está sem material e fica fora da estimativa e da lista de corte.",
-    "other": "{count} peças estão sem material e ficam fora da estimativa e da lista de corte."
   },
   "design.unused": "Sem uso",
   "design.use_as_brush": "Usar como pincel",
@@ -2579,31 +2541,6 @@
   "start.format_dxf": "DXF",
   "design.materials_missing_from_settings": "Alguns materiais do projeto não estão nas configurações.",
   "design.add_materials_to_settings": "Adicionar todos às configurações",
-  "drawings.assembly": "Montagem",
-  "drawings.revision": "Revisão",
-  "drawings.previous": "Folha anterior",
-  "drawings.title_block": "Carimbo",
-  "drawings.zoom": "Zoom",
-  "drawings.from_cut_list": "Adicionar folhas da lista de corte",
-  "drawings.fit": "Ajustar",
-  "drawings.next": "Próxima folha",
-  "drawings.add": "Adicionar folha",
-  "drawings.parts_schedule": "Lista de materiais",
-  "drawings.letter": "Carta",
-  "drawings.project_units": "Unidades do projeto",
-  "drawings.set": "Conjunto de desenhos",
-  "drawings.client": "Cliente",
-  "drawings.excluded": "Excluída do PDF",
-  "drawings.exploded": "Vista explodida",
-  "drawings.tabloid": "Tabloide",
-  "drawings.exported": "Conjunto de desenhos exportado.",
-  "drawings.units": "Unidades do desenho",
-  "drawings.explode_needs_parts": "A vista explodida requer pelo menos duas peças visíveis.",
-  "drawings.no_parts": "Agrupe uma peça em Design para adicionar a folha dela.",
-  "drawings.designer": "Projetista",
-  "drawings.this_sheet": "Esta folha",
-  "drawings.missing": "Peça ausente",
-  "drawings.include": "Incluir no PDF",
   "plan.tape": "Trena",
   "plan.cut": "Cortar e identificar as peças",
   "plan.guided_help": "Alinhe o trilho a cada linha do plano de corte e identifique cada peça com o código da lista.",

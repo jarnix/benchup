@@ -34,6 +34,32 @@
   "joinery.peg_exceeds": "8 毫米木销超出榫头范围。",
   "joinery.explode": "分解",
   "joinery.diameter": "直径",
+  "drawings.no_sheets": "暂无图纸。使用添加图纸按钮创建一张。",
+  "drawings.letter": "信纸",
+  "drawings.tabloid": "小报",
+  "drawings.this_sheet": "当前图纸",
+  "drawings.title_block": "标题栏",
+  "drawings.parts_schedule": "材料清单",
+  "drawings.previous": "上一张图纸",
+  "drawings.next": "下一张图纸",
+  "drawings.from_cut_list": "从下料清单添加图纸",
+  "drawings.assembly": "装配图",
+  "drawings.set": "图纸集",
+  "drawings.missing": "零件缺失",
+  "drawings.include": "包含在 PDF 中",
+  "drawings.add": "添加图纸",
+  "drawings.exploded": "爆炸视图",
+  "drawings.explode_needs_parts": "爆炸视图至少需要两个可见零件。",
+  "drawings.no_parts": "在设计阶段将零件编组后即可添加其图纸。",
+  "drawings.designer": "设计者",
+  "drawings.client": "客户",
+  "drawings.revision": "修订版",
+  "drawings.excluded": "不包含在 PDF 中",
+  "drawings.exported": "图纸集已导出。",
+  "drawings.zoom": "缩放",
+  "drawings.fit": "适应窗口",
+  "drawings.units": "图纸单位",
+  "drawings.project_units": "项目单位",
   "sketch.tool": "草图",
   "sketch.instructions": "选择木料并单击两个对角点，然后选择加厚的一侧。",
   "sketch.thickness_status": "移动指针选择厚度方向，然后单击以创建木板。",
@@ -360,25 +386,15 @@
     "other": "{count} 个尺寸标注"
   },
   "app.selection_edges": {
-    "one": "{count} 条边线",
-    "other": "{count} 条边线"
   },
   "app.selection_entities": {
-    "one": "{count} 个图元",
-    "other": "{count} 个图元"
   },
   "app.selection_faces": {
-    "one": "{count} 个面",
-    "other": "{count} 个面"
   },
   "app.selection_guides": {
-    "one": "{count} 条参考线",
-    "other": "{count} 条参考线"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
-    "one": "{count} 个文本标签",
-    "other": "{count} 个文本标签"
   },
   "app.settings": "设置…",
   "app.side_lengths": "边长",
@@ -463,8 +479,6 @@
   "common.none": "无",
   "common.open": "打开…",
   "common.pieces": {
-    "one": "{count} 个部件",
-    "other": "{count} 个部件"
   },
   "common.redo": "重做",
   "common.remove": "移除",
@@ -491,8 +505,6 @@
   "context_menu.paste": "粘贴",
   "context_menu.paste_in_place": "原位粘贴",
   "context_menu.removed_redundant_vertices": {
-    "one": "已移除 {count} 个多余顶点",
-    "other": "已移除 {count} 个多余顶点"
   },
   "context_menu.rename": "重命名…",
   "context_menu.rename_2": "重命名",
@@ -817,8 +829,6 @@
   "cutting_plan.approx_nominal": "约 {stock} 标称",
   "cutting_plan.board": "板材",
   "cutting_plan.boards_required": {
-    "one": "所需原料：{count} 块板材 | 锯缝：{kerf}",
-    "other": "所需原料：{count} 块板材 | 锯缝：{kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "核对形状 - 仅按包围坯料",
   "cutting_plan.cm": "{} cm",
@@ -839,12 +849,8 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | 净下料面积：{area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "未找到已指定原料材质的可见三维部件。请在“图元信息”的原料价格表中指定材质。请将每块板材建模为独立的组/组件或不连通的实体。可选择一块板材或装配组，也可使用整个项目。",
   "cutting_plan.omitted_items": {
-    "one": "已省略：{count} 个项目未指定原料材质或没有可用厚度。",
-    "other": "已省略：{count} 个项目未指定原料材质或没有可用厚度。"
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}：{count} 个部件，{width} × {length} - 请选择更大的原料",
-    "other": "{mark}：{count} 个部件，{width} × {length} - 请选择更大的原料"
   },
   "cutting_plan.page_number": "第 {page} 页 / 共 {count} 页",
   "cutting_plan.qty": "数量",
@@ -852,15 +858,11 @@
   "cutting_plan.section_t_x_w": "截面（厚度 × 宽度）",
   "cutting_plan.selected_parts_visible_only": "所选部件（仅可见者）",
   "cutting_plan.sizes": {
-    "one": "{count} 种尺寸",
-    "other": "{count} 种尺寸"
   },
   "cutting_plan.stock": "原料",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "原料数量仅覆盖适配的下料；超尺寸下料另行列出。",
   "cutting_plan.stock_page_heading": "{} {} / {}",
   "cutting_plan.stock_required": {
-    "one": "所需原料：{count} 张板材 | 锯缝：{kerf}",
-    "other": "所需原料：{count} 张板材 | 锯缝：{kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "原料：{} × {} | 锯缝：{} | 灰色：余料 / 锯缝",
   "cutting_plan.the_project_name_is_too_long_to_fit": "项目名称过长，无法放在车间标签上方。",
@@ -880,16 +882,12 @@
   "cutting_view.net_area": "净切割面积",
   "cutting_view.net_area_total": "总净切割面积",
   "cutting_view.oversized_piece": {
-    "one": "{mark}：{count} 个部件，{size} - 请选择更大的原料",
-    "other": "{mark}：{count} 个部件，{size} - 请选择更大的原料"
   },
   "cutting_view.parts": "部件",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "部件",
   "cutting_view.quantity": "数量",
   "cutting_view.sheet_count": {
-    "one": "{count} 张板材",
-    "other": "{count} 张板材"
   },
   "cutting_view.sheets": "板材",
   "cutting_view.size": "尺寸",
@@ -987,8 +985,6 @@
   "fasteners.hardware_list_preview_dimensions": "五金清单（预览尺寸）",
   "fasteners.hardware_mm": "五金件：{} × {}，Ø {:.1} mm",
   "fasteners.invalid_connections": {
-    "one": "{count} 个无效连接：数量不完整。采购前请先解决错误。",
-    "other": "{count} 个无效连接：数量不完整。采购前请先解决错误。"
   },
   "fasteners.invalid_fastener_connection": "⚠ 紧固件连接无效",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Kreg 螺丝选型器（厚度与材料）",
@@ -1003,8 +999,6 @@
   "fasteners.preview_before_creating": "创建前预览",
   "fasteners.preview_diameter": "预览直径",
   "fasteners.preview_fasteners": {
-    "one": "预览：{count} 颗紧固件",
-    "other": "预览：{count} 颗紧固件"
   },
   "fasteners.quantity": "数量",
   "fasteners.reverse_direction": "反向",
@@ -1168,12 +1162,8 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "榫尾和榫齿宽度必须适配接合，且榫尾数量须为 1–64。",
   "joinery.tail_width": "榫尾宽度",
   "joinery.tails_fit_across_this_joint": {
-    "one": "此接合可容纳 {count} 个榫尾。",
-    "other": "此接合可容纳 {count} 个榫尾。"
   },
   "joinery.tails_in_the_saved_layout": {
-    "one": "已保存的布局中有 {count} 个榫尾。",
-    "other": "已保存的布局中有 {count} 个榫尾。"
   },
   "joinery.tenon_height_of_overlap": "榫头高度（占重叠区域的 %）",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "板材或权限已发生变化。应用前请查看更新后的接合预览。",
@@ -1277,8 +1267,6 @@
   "outliner.component_placement_help": "选择一个组件，然后在模型中单击以放置一个关联实例。",
   "outliner.dimension": "尺寸标注",
   "outliner.drag_move_objects": {
-    "one": "移动 {count} 个对象",
-    "other": "移动 {count} 个对象"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "绘制几何体或导入模型后，其对象将显示在此处。",
   "outliner.edge": "边线",
@@ -1646,8 +1634,6 @@
   "sharing.access_is_awaiting_approval": "访问权限等待批准中",
   "sharing.access_none": "无",
   "sharing.access_notifications": {
-    "one": "访问权限通知（{count}）",
-    "other": "访问权限通知（{count}）"
   },
   "sharing.access_owner": "所有者",
   "sharing.access_pending": "待处理",
@@ -1844,8 +1830,6 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "单击放置组件 · 按 Esc 取消",
   "sidebar.color_by_tag": "按标记着色",
   "sidebar.component_instances": {
-    "one": "{count} 个实例",
-    "other": "{count} 个实例"
   },
   "sidebar.components": "组件",
   "sidebar.current": " · 当前",
@@ -1949,8 +1933,6 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "内置的 BenchUp 图标必须是有效的 PNG",
   "stock_settings.add_wood_stock": "+ 添加木料",
   "stock_settings.assigned_objects": {
-    "one": "{project}{current} · {count} 个已指定对象",
-    "other": "{project}{current} · {count} 个已指定对象"
   },
   "stock_settings.currency": "货币",
   "stock_settings.current_project": "（当前项目）",
@@ -2065,8 +2047,6 @@
   "time_estimates.apply_materials_to_children": "将材质应用到子项",
   "time_estimates.apply_to_all_children": "应用到所有子项",
   "time_estimates.assigned_items_omitted": {
-    "one": "已省略 {count} 个已指定项目：没有可用厚度。",
-    "other": "已省略 {count} 个已指定项目：没有可用厚度。"
   },
   "time_estimates.between_coats": "涂层之间",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "“涂层之间”仅适用于清漆。请启用清漆并设置至少 2 遍。",
@@ -2078,8 +2058,6 @@
   "time_estimates.container": "\n容器：{} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
-    "one": "{count:.0} 桶",
-    "other": "{count:.0} 桶"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "将每个所选对象的原料材质、打磨和涂装设置复制到其所有下级组和组件。嵌套的所选对象保留自身设置。",
   "time_estimates.cost_estimate": "成本估算",
@@ -2089,12 +2067,8 @@
   "time_estimates.coverage_m2_per_container_per_coat": "；覆盖面积 {coverage} m²（每桶每遍）",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "缺少覆盖面积：请在“设置 → 材质”中设置每桶每遍的 m² 数。",
   "time_estimates.cuts_excluded_label": {
-    "one": "{count} 处下料不适合 · 不计入成本",
-    "other": "{count} 处下料不适合 · 不计入成本"
   },
   "time_estimates.cuts_excluded_note": {
-    "one": "\n{count} 处下料不适合 - 不计入成本。",
-    "other": "\n{count} 处下料不适合 - 不计入成本。"
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "默认余量为每个接合 {} 分钟。",
   "time_estimates.different_wait_after_final_coat": "最后一遍之后的等待时间不同",
@@ -2104,8 +2078,6 @@
   "time_estimates.estimate": "估算",
   "time_estimates.estimate_incomplete": "估算不完整",
   "time_estimates.estimate_incomplete_items_omitted": {
-    "one": "估算不完整：已省略 {count} 个已指定项目 - 没有可用厚度。",
-    "other": "估算不完整：已省略 {count} 个已指定项目 - 没有可用厚度。"
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "估算不完整：已计价小计不含缺少价格/覆盖面积的项目，以及不适合的下料。请查看所有项目警告。",
   "time_estimates.exceeds_estimate_range": "超出估算范围",
@@ -2142,8 +2114,6 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "没有已指定木材材质的可见表面。",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "当前范围内没有已指定木材材质的可见表面。",
   "time_estimates.objects": {
-    "one": "{title}（{count} 个对象）",
-    "other": "{title}（{count} 个对象）"
   },
   "time_estimates.partial": "（部分）",
   "time_estimates.partial_2": "{} {}（部分）",
@@ -2176,8 +2146,6 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "部分下料需要更大的原料。其成本未计入。",
   "time_estimates.stain": "着色剂",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} 张板材没有价格。请在“设置 → 材质”中添加价格。",
-    "other": "{count} 张板材没有价格。请在“设置 → 材质”中添加价格。"
   },
   "time_estimates.task": "任务",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "所选产品已不在“设置 → 材质”中。请更换产品或清除该选择。",
@@ -2501,12 +2469,8 @@
   "design.grain_across": "横向",
   "design.grain_along_length": "沿长度方向",
   "design.identical_parts": {
-    "one": "{count} 个相同零件",
-    "other": "{count} 个相同零件"
   },
   "design.part_count": {
-    "one": "{count} 个零件",
-    "other": "{count} 个零件"
   },
   "design.project_materials": "项目材料",
   "design.shape": "形状",
@@ -2525,8 +2489,6 @@
   "design.no_project_materials": "此项目中没有材料。",
   "design.piece_unit": "件",
   "design.unassigned_parts": {
-    "one": "{count} 个零件未分配材料，未计入估算和切割清单。",
-    "other": "{count} 个零件未分配材料，未计入估算和切割清单。"
   },
   "design.unused": "未使用",
   "design.use_as_brush": "用作画笔",
@@ -2579,31 +2541,6 @@
   "start.format_dxf": "DXF",
   "design.materials_missing_from_settings": "部分项目材料尚未添加到设置中。",
   "design.add_materials_to_settings": "全部添加到设置",
-  "drawings.assembly": "装配图",
-  "drawings.revision": "修订版",
-  "drawings.previous": "上一张图纸",
-  "drawings.title_block": "标题栏",
-  "drawings.zoom": "缩放",
-  "drawings.from_cut_list": "从下料清单添加图纸",
-  "drawings.fit": "适应窗口",
-  "drawings.next": "下一张图纸",
-  "drawings.add": "添加图纸",
-  "drawings.parts_schedule": "材料清单",
-  "drawings.letter": "信纸",
-  "drawings.project_units": "项目单位",
-  "drawings.set": "图纸集",
-  "drawings.client": "客户",
-  "drawings.excluded": "不包含在 PDF 中",
-  "drawings.exploded": "爆炸视图",
-  "drawings.tabloid": "小报",
-  "drawings.exported": "图纸集已导出。",
-  "drawings.units": "图纸单位",
-  "drawings.explode_needs_parts": "爆炸视图至少需要两个可见零件。",
-  "drawings.no_parts": "在设计阶段将零件编组后即可添加其图纸。",
-  "drawings.designer": "设计者",
-  "drawings.this_sheet": "当前图纸",
-  "drawings.missing": "零件缺失",
-  "drawings.include": "包含在 PDF 中",
   "plan.tape": "卷尺",
   "plan.cut": "下料并标记零件",
   "plan.guided_help": "将导轨对准排版图中的各条切割线，并在毛坯上标注下料编号。",
