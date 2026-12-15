@@ -386,15 +386,25 @@
     "other": "{count} kích thước"
   },
   "app.selection_edges": {
+    "one": "{count} cạnh",
+    "other": "{count} cạnh"
   },
   "app.selection_entities": {
+    "one": "{count} thực thể",
+    "other": "{count} thực thể"
   },
   "app.selection_faces": {
+    "one": "{count} mặt",
+    "other": "{count} mặt"
   },
   "app.selection_guides": {
+    "one": "{count} đường dẫn",
+    "other": "{count} đường dẫn"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
+    "one": "{count} nhãn văn bản",
+    "other": "{count} nhãn văn bản"
   },
   "app.settings": "Cài đặt…",
   "app.side_lengths": "Độ dài cạnh",
@@ -479,6 +489,8 @@
   "common.none": "Không có",
   "common.open": "Mở…",
   "common.pieces": {
+    "one": "{count} chi tiết",
+    "other": "{count} chi tiết"
   },
   "common.redo": "Làm lại",
   "common.remove": "Gỡ bỏ",
@@ -505,6 +517,8 @@
   "context_menu.paste": "Dán",
   "context_menu.paste_in_place": "Dán tại chỗ",
   "context_menu.removed_redundant_vertices": {
+    "one": "Đã xóa {count} đỉnh thẳng hàng dư thừa",
+    "other": "Đã xóa {count} đỉnh thẳng hàng dư thừa"
   },
   "context_menu.rename": "Đổi tên…",
   "context_menu.rename_2": "Đổi tên",
@@ -829,6 +843,8 @@
   "cutting_plan.approx_nominal": "Kích thước danh nghĩa xấp xỉ: {stock}",
   "cutting_plan.board": "VÁN",
   "cutting_plan.boards_required": {
+    "one": "Cần {count} tấm ván | Mạch cưa: {kerf}",
+    "other": "Cần {count} tấm ván | Mạch cưa: {kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "KIỂM TRA HÌNH DẠNG — chỉ tính theo bao phôi",
   "cutting_plan.cm": "{} cm",
@@ -849,8 +865,12 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | Diện tích cắt thực: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Không tìm thấy bộ phận 3D nào đang hiển thị và đã được gán vật liệu phôi. Hãy gán vật liệu trong bảng giá vật liệu thuộc Thông tin đối tượng. Mô hình hóa mỗi tấm ván thành một nhóm/thành phần riêng hoặc một khối đặc rời. Chọn tấm ván/cụm lắp ráp hoặc dùng toàn bộ dự án.",
   "cutting_plan.omitted_items": {
+    "one": "Bỏ qua {count} mục vì chưa gán vật liệu phôi hoặc độ dày không phù hợp.",
+    "other": "Bỏ qua {count} mục vì chưa gán vật liệu phôi hoặc độ dày không phù hợp."
   },
   "cutting_plan.oversized_cut": {
+    "one": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn",
+    "other": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn"
   },
   "cutting_plan.page_number": "Trang {page} / {count}",
   "cutting_plan.qty": "SL",
@@ -858,11 +878,15 @@
   "cutting_plan.section_t_x_w": "TIẾT DIỆN (DÀY × RỘNG)",
   "cutting_plan.selected_parts_visible_only": "Các bộ phận được chọn (chỉ hiển thị)",
   "cutting_plan.sizes": {
+    "one": "{count} kích thước",
+    "other": "{count} kích thước"
   },
   "cutting_plan.stock": "PHÔI",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Số lượng phôi chỉ tính các đường cắt vừa khổ; các đường cắt quá khổ được liệt kê riêng.",
   "cutting_plan.stock_page_heading": "{} {} của {}",
   "cutting_plan.stock_required": {
+    "one": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}",
+    "other": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Phôi: {} × {} | Mạch cưa: {} | Màu xám: phần thừa / mạch cưa",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Tên dự án quá dài để vừa với nhãn xưởng.",
@@ -882,12 +906,16 @@
   "cutting_view.net_area": "Diện tích cắt thực",
   "cutting_view.net_area_total": "Tổng diện tích cắt thực",
   "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} chi tiết, {size} · Chọn phôi lớn hơn",
+    "other": "{mark}: {count} chi tiết, {size} · Chọn phôi lớn hơn"
   },
   "cutting_view.parts": "Chi tiết",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Chi tiết",
   "cutting_view.quantity": "SL",
   "cutting_view.sheet_count": {
+    "one": "{count} tấm",
+    "other": "{count} tấm"
   },
   "cutting_view.sheets": "Tấm",
   "cutting_view.size": "Kích thước",
@@ -985,6 +1013,8 @@
   "fasteners.hardware_list_preview_dimensions": "Danh sách phụ kiện (kích thước xem trước)",
   "fasteners.hardware_mm": "Phụ kiện: {} x {}, Ø {:.1} mm",
   "fasteners.invalid_connections": {
+    "one": "{count} mối nối không hợp lệ: số lượng chưa đầy đủ. Hãy sửa lỗi trước khi mua.",
+    "other": "{count} mối nối không hợp lệ: số lượng chưa đầy đủ. Hãy sửa lỗi trước khi mua."
   },
   "fasteners.invalid_fastener_connection": "Mối nối phụ kiện không hợp lệ",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Bộ chọn vít Kreg (độ dày và vật liệu)",
@@ -999,6 +1029,8 @@
   "fasteners.preview_before_creating": "Xem trước khi tạo",
   "fasteners.preview_diameter": "Đường kính xem trước",
   "fasteners.preview_fasteners": {
+    "one": "Xem trước: {count} chi tiết liên kết",
+    "other": "Xem trước: {count} chi tiết liên kết"
   },
   "fasteners.quantity": "Số lượng",
   "fasteners.reverse_direction": "Đảo hướng",
@@ -1162,8 +1194,12 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "Chiều rộng đuôi mộng và chốt phải vừa với mối nối và tạo từ 1 đến 64 đuôi.",
   "joinery.tail_width": "Chiều rộng đuôi mộng",
   "joinery.tails_fit_across_this_joint": {
+    "one": "Có thể bố trí {count} đuôi mộng trên mối nối này.",
+    "other": "Có thể bố trí {count} đuôi mộng trên mối nối này."
   },
   "joinery.tails_in_the_saved_layout": {
+    "one": "{count} đuôi mộng trong bố cục đã lưu.",
+    "other": "{count} đuôi mộng trong bố cục đã lưu."
   },
   "joinery.tenon_height_of_overlap": "Chiều cao mộng (% phần chồng lấn)",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "Tấm ván hoặc quyền truy cập đã thay đổi. Hãy xem lại bản xem trước mối nối trước khi áp dụng.",
@@ -1267,6 +1303,8 @@
   "outliner.component_placement_help": "Chọn một thành phần, rồi nhấp vào mô hình để đặt một bản thể liên kết.",
   "outliner.dimension": "Kích thước",
   "outliner.drag_move_objects": {
+    "one": "Di chuyển {count} đối tượng",
+    "other": "Di chuyển {count} đối tượng"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "Vẽ hình học hoặc nhập mô hình để xem các đối tượng tại đây.",
   "outliner.edge": "Cạnh",
@@ -1629,6 +1667,8 @@
   "sharing.access_is_awaiting_approval": "Quyền truy cập đang chờ phê duyệt",
   "sharing.access_none": "không có quyền",
   "sharing.access_notifications": {
+    "one": "Thông báo truy cập ({count})",
+    "other": "Truy cập thông báo ({count})"
   },
   "sharing.access_owner": "chủ sở hữu",
   "sharing.access_pending": "đang chờ",
@@ -1825,6 +1865,8 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "Nhấp để đặt thành phần · Escape để hủy",
   "sidebar.color_by_tag": "Tô màu theo thẻ",
   "sidebar.component_instances": {
+    "one": "{count} bản thể",
+    "other": "{count} bản thể"
   },
   "sidebar.components": "Thành phần",
   "sidebar.current": " · Hiện tại",
@@ -1928,6 +1970,8 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "Biểu tượng BenchUp đi kèm phải là PNG",
   "stock_settings.add_wood_stock": "+ Thêm kho gỗ",
   "stock_settings.assigned_objects": {
+    "one": "{project}{current} · {count} đối tượng được giao",
+    "other": "{project}{current} · {count} đối tượng được giao"
   },
   "stock_settings.currency": "Tiền tệ",
   "stock_settings.current_project": " (dự án hiện tại)",
@@ -2042,6 +2086,8 @@
   "time_estimates.apply_materials_to_children": "Áp dụng vật liệu cho các đối tượng con",
   "time_estimates.apply_to_all_children": "Áp dụng cho tất cả đối tượng con",
   "time_estimates.assigned_items_omitted": {
+    "one": "{count}: không có độ dày sử dụng được.",
+    "other": "{count}: không có độ dày sử dụng được."
   },
   "time_estimates.between_coats": "Giữa các lớp",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "Thời gian chờ giữa các lớp chỉ áp dụng cho sơn bóng. Bật sơn bóng và đặt ít nhất 2 lớp.",
@@ -2053,6 +2099,8 @@
   "time_estimates.container": "\nĐơn vị đóng gói: {} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
+    "one": "{count:.0}",
+    "other": "{count:.0}"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "Sao chép cài đặt vật liệu phôi, chà nhám và hoàn thiện của từng đối tượng được chọn sang mọi nhóm và thành phần hậu duệ. Các đối tượng lồng nhau được chọn vẫn giữ cài đặt riêng.",
   "time_estimates.cost_estimate": "Dự toán chi phí",
@@ -2062,8 +2110,12 @@
   "time_estimates.coverage_m2_per_container_per_coat": "; độ phủ {coverage} m² cho mỗi đơn vị đóng gói, mỗi lớp",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "Chưa có độ phủ: hãy đặt diện tích m² cho mỗi đơn vị đóng gói, mỗi lớp trong Cài đặt → Vật liệu.",
   "time_estimates.cuts_excluded_label": {
+    "one": "{count} chi tiết không vừa phôi · Không tính vào chi phí",
+    "other": "{count} chi tiết không vừa phôi · Không tính vào chi phí"
   },
   "time_estimates.cuts_excluded_note": {
+    "one": "\n{count} chi tiết không vừa phôi — Không tính vào chi phí.",
+    "other": "\n{count} chi tiết không vừa phôi — Không tính vào chi phí."
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "Thời gian dự phòng mặc định là {} phút cho mỗi mối nối.",
   "time_estimates.different_wait_after_final_coat": "Thời gian chờ sau lớp cuối cùng khác nhau",
@@ -2073,6 +2125,8 @@
   "time_estimates.estimate": "Ước tính",
   "time_estimates.estimate_incomplete": "Ước tính chưa hoàn thành",
   "time_estimates.estimate_incomplete_items_omitted": {
+    "one": "Ước tính chưa đầy đủ: đã bỏ qua {count} mục được gán vì không có độ dày phù hợp.",
+    "other": "Ước tính chưa đầy đủ: đã bỏ qua {count} mục được gán vì không có độ dày phù hợp."
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "Ước tính chưa đầy đủ: tổng phụ đã tính giá không bao gồm mục thiếu giá/độ phủ và các chi tiết không vừa phôi. Hãy xem lại mọi cảnh báo về mục.",
   "time_estimates.exceeds_estimate_range": "Vượt quá phạm vi ước tính",
@@ -2109,6 +2163,8 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "Không có bề mặt đang hiển thị nào được gán vật liệu gỗ.",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "Không có bề mặt đang hiển thị nào được gán vật liệu gỗ trong phạm vi hiện tại.",
   "time_estimates.objects": {
+    "one": "{title} ({count} đối tượng)",
+    "other": "{title} ({count} đối tượng)"
   },
   "time_estimates.partial": " (một phần)",
   "time_estimates.partial_2": "{} {} (một phần)",
@@ -2141,6 +2197,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Một số chi tiết cần phôi lớn hơn nên chi phí của chúng không được tính.",
   "time_estimates.stain": "Nhuộm màu",
   "time_estimates.stock_pieces_without_price": {
+    "one": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu.",
+    "other": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu."
   },
   "time_estimates.task": "Công việc",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Sản phẩm đã chọn không còn trong Cài đặt → Vật liệu. Hãy chọn sản phẩm thay thế hoặc xóa lựa chọn.",
@@ -2450,8 +2508,12 @@
   "design.grain_across": "Theo chiều ngang",
   "design.grain_along_length": "Theo chiều dài",
   "design.identical_parts": {
+    "one": "{count} chi tiết giống hệt nhau",
+    "other": "{count} chi tiết giống hệt nhau"
   },
   "design.part_count": {
+    "one": "{count} chi tiết",
+    "other": "{count} chi tiết"
   },
   "design.project_materials": "Vật liệu dự án",
   "design.shape": "Hình dạng",
@@ -2470,6 +2532,8 @@
   "design.no_project_materials": "Dự án này chưa có vật liệu.",
   "design.piece_unit": "cái",
   "design.unassigned_parts": {
+    "one": "{count} chi tiết chưa có vật liệu nên không được tính trong dự toán và danh sách cắt.",
+    "other": "{count} chi tiết chưa có vật liệu nên không được tính trong dự toán và danh sách cắt."
   },
   "design.unused": "Chưa dùng",
   "design.use_as_brush": "Dùng làm cọ",
@@ -2567,5 +2631,20 @@
   "shaping.upper": "Trên",
   "shaping.no_matches": "Không tìm thấy đường phay phù hợp.",
   "shaping.method": "Phương pháp gia công",
-  "shaping.edge_count": "{count} cạnh"
+  "shaping.edge_count": "{count} cạnh",
+  "core.joinery.biscuit": "Lamello / mộng bánh quy",
+  "core.joinery.domino": "Domino / mộng rời",
+  "core.joinery.groove": "Rãnh",
+  "core.joinery.loose_tongue": "Rãnh và lưỡi ghép rời",
+  "core.joinery.pockets_do_not_fit": "Lỗ mộng phải nằm gọn trong chiều rộng mối ghép, chiều dày tấm gỗ và chiều sâu lắp mộng. Hãy giảm kích thước hoặc số lượng lỗ, hoặc chọn hướng khác.",
+  "joinery.depth_per_board": "Chiều sâu lỗ mộng trên mỗi tấm",
+  "joinery.insert_count": "Số lượng chi tiết chèn",
+  "joinery.insert_width": "Chiều rộng chi tiết chèn",
+  "joinery.pocket_layout_note": "Các lỗ mộng gặp nhau ở giữa phần thể tích chung. Chiều rộng được đo ngang qua mối ghép, còn chiều dày được đo theo trục còn lại. Các chi tiết chèn rời là những bộ phận riêng và cần được tạo riêng.",
+  "joinery.slot_thickness": "Độ dày rãnh",
+  "projects.keep_my_changes": "Giữ các thay đổi của tôi",
+  "projects.project_changed_on_disk": "Một chương trình khác đã thay đổi {name}. Bạn có thể tải lại và bỏ các thay đổi chưa lưu hoặc giữ các thay đổi của mình.",
+  "projects.project_changed_on_disk_title": "Dự án trên đĩa đã thay đổi",
+  "projects.project_reloaded_from_disk": "Đã tải lại dự án từ đĩa",
+  "projects.reload_from_disk": "Tải lại từ đĩa"
 }

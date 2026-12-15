@@ -386,15 +386,25 @@
     "other": "{count} quote"
   },
   "app.selection_edges": {
+    "one": "{count} spigolo",
+    "other": "{count} spigoli"
   },
   "app.selection_entities": {
+    "one": "{count} entità",
+    "other": "{count} entità"
   },
   "app.selection_faces": {
+    "one": "{count} faccia",
+    "other": "{count} facce"
   },
   "app.selection_guides": {
+    "one": "{count} guida",
+    "other": "{count} guide"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
+    "one": "{count} etichetta di testo",
+    "other": "{count} etichette di testo"
   },
   "app.settings": "Impostazioni…",
   "app.side_lengths": "Lunghezze dei lati",
@@ -479,6 +489,8 @@
   "common.none": "Nessuno",
   "common.open": "Apri…",
   "common.pieces": {
+    "one": "{count} pezzo",
+    "other": "{count} pezzi"
   },
   "common.redo": "Ripeti",
   "common.remove": "Rimuovi",
@@ -505,6 +517,8 @@
   "context_menu.paste": "Incolla",
   "context_menu.paste_in_place": "Incolla in posizione",
   "context_menu.removed_redundant_vertices": {
+    "one": "Rimosso {count} vertice ridondante",
+    "other": "Rimossi {count} vertici ridondanti"
   },
   "context_menu.rename": "Rinomina…",
   "context_menu.rename_2": "Rinomina",
@@ -829,6 +843,8 @@
   "cutting_plan.approx_nominal": "Circa {stock} nominali",
   "cutting_plan.board": "TAVOLA",
   "cutting_plan.boards_required": {
+    "one": "Grezzo necessario: {count} tavola | Spessore lama: {kerf}",
+    "other": "Grezzo necessario: {count} tavole | Spessore lama: {kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "VERIFICA FORMA - solo grezzo di ingombro",
   "cutting_plan.cm": "{} cm",
@@ -849,8 +865,12 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | Area di taglio netta: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Nessun pezzo tridimensionale visibile con materiali grezzi assegnati. Assegna un materiale dalla tabella dei prezzi del grezzo in Info entità. Modella ogni tavola come gruppo/componente separato o come solido scollegato. Seleziona una tavola o un assieme, oppure usa l'intero progetto.",
   "cutting_plan.omitted_items": {
+    "one": "Omesso: {count} elemento senza materiale grezzo assegnato o spessore utilizzabile.",
+    "other": "Omessi: {count} elementi senza materiale grezzo assegnato o spessore utilizzabile."
   },
   "cutting_plan.oversized_cut": {
+    "one": "{mark}: {count} pezzo, {width} × {length} - scegli un grezzo più grande",
+    "other": "{mark}: {count} pezzi, {width} × {length} - scegli un grezzo più grande"
   },
   "cutting_plan.page_number": "Pagina {page} / {count}",
   "cutting_plan.qty": "Q.TÀ",
@@ -858,11 +878,15 @@
   "cutting_plan.section_t_x_w": "SEZIONE (S × L)",
   "cutting_plan.selected_parts_visible_only": "Pezzi selezionati (solo visibili)",
   "cutting_plan.sizes": {
+    "one": "{count} misura",
+    "other": "{count} misure"
   },
   "cutting_plan.stock": "GREZZO",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Il conteggio del grezzo copre solo i tagli che entrano; i tagli fuori misura sono elencati separatamente.",
   "cutting_plan.stock_page_heading": "{} {} di {}",
   "cutting_plan.stock_required": {
+    "one": "Grezzo necessario: {count} pannello | Spessore lama: {kerf}",
+    "other": "Grezzo necessario: {count} pannelli | Spessore lama: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Grezzo: {} × {} | Spessore lama: {} | Grigio: sfrido / spessore lama",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Il nome del progetto è troppo lungo per stare sopra le etichette del laboratorio.",
@@ -882,12 +906,16 @@
   "cutting_view.net_area": "Area netta di taglio",
   "cutting_view.net_area_total": "Area netta di taglio totale",
   "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} pezzo, {size} - scegli un grezzo più grande",
+    "other": "{mark}: {count} pezzi, {size} - scegli un grezzo più grande"
   },
   "cutting_view.parts": "Pezzi",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pezzi",
   "cutting_view.quantity": "Qtà",
   "cutting_view.sheet_count": {
+    "one": "{count} pannello",
+    "other": "{count} pannelli"
   },
   "cutting_view.sheets": "Pannelli",
   "cutting_view.size": "Misura",
@@ -985,6 +1013,8 @@
   "fasteners.hardware_list_preview_dimensions": "Elenco ferramenta (dimensioni di anteprima)",
   "fasteners.hardware_mm": "Ferramenta: {} × {}, Ø {:.1} mm",
   "fasteners.invalid_connections": {
+    "one": "{count} collegamento non valido: le quantità sono incomplete. Risolvi gli errori prima di acquistare.",
+    "other": "{count} collegamenti non validi: le quantità sono incomplete. Risolvi gli errori prima di acquistare."
   },
   "fasteners.invalid_fastener_connection": "⚠ Collegamento di fissaggio non valido",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Selettore viti Kreg (spessori e materiali)",
@@ -999,6 +1029,8 @@
   "fasteners.preview_before_creating": "Anteprima prima della creazione",
   "fasteners.preview_diameter": "Diametro di anteprima",
   "fasteners.preview_fasteners": {
+    "one": "Anteprima: {count} elemento di fissaggio",
+    "other": "Anteprima: {count} elementi di fissaggio"
   },
   "fasteners.quantity": "Quantità",
   "fasteners.reverse_direction": "Inverti direzione",
@@ -1162,8 +1194,12 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "Le larghezze di code e pin devono adattarsi al giunto e produrre da 1 a 64 code.",
   "joinery.tail_width": "Larghezza della coda",
   "joinery.tails_fit_across_this_joint": {
+    "one": "{count} coda si adatta a questo giunto.",
+    "other": "{count} code si adattano a questo giunto."
   },
   "joinery.tails_in_the_saved_layout": {
+    "one": "{count} coda nel layout salvato.",
+    "other": "{count} code nel layout salvato."
   },
   "joinery.tenon_height_of_overlap": "Altezza del tenone (% della sovrapposizione)",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "Le tavole o i permessi sono cambiati. Controlla l'anteprima aggiornata del giunto prima di applicare.",
@@ -1267,6 +1303,8 @@
   "outliner.component_placement_help": "Scegli un componente, poi fai clic nel modello per posizionare un’istanza collegata.",
   "outliner.dimension": "Quota",
   "outliner.drag_move_objects": {
+    "one": "Sposta {count} oggetto",
+    "other": "Sposta {count} oggetti"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "Disegna geometria o importa un modello per vederne qui gli oggetti.",
   "outliner.edge": "Spigolo",
@@ -1634,6 +1672,8 @@
   "sharing.access_is_awaiting_approval": "L'accesso è in attesa di approvazione",
   "sharing.access_none": "nessuno",
   "sharing.access_notifications": {
+    "one": "Notifica di accesso ({count})",
+    "other": "Notifiche di accesso ({count})"
   },
   "sharing.access_owner": "proprietario",
   "sharing.access_pending": "in attesa",
@@ -1830,6 +1870,8 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "Fai clic per posizionare il componente · Esc per annullare",
   "sidebar.color_by_tag": "Colora per tag",
   "sidebar.component_instances": {
+    "one": "{count} istanza",
+    "other": "{count} istanze"
   },
   "sidebar.components": "Componenti",
   "sidebar.current": " · Corrente",
@@ -1933,6 +1975,8 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "L'icona BenchUp inclusa deve essere un PNG valido",
   "stock_settings.add_wood_stock": "+ Aggiungi legname grezzo",
   "stock_settings.assigned_objects": {
+    "one": "{project}{current} · {count} oggetto assegnato",
+    "other": "{project}{current} · {count} oggetti assegnati"
   },
   "stock_settings.currency": "Valuta",
   "stock_settings.current_project": " (progetto corrente)",
@@ -2047,6 +2091,8 @@
   "time_estimates.apply_materials_to_children": "Applica i materiali agli elementi figli",
   "time_estimates.apply_to_all_children": "Applica a tutti gli elementi figli",
   "time_estimates.assigned_items_omitted": {
+    "one": "{count} elemento assegnato omesso: nessuno spessore utilizzabile.",
+    "other": "{count} elementi assegnati omessi: nessuno spessore utilizzabile."
   },
   "time_estimates.between_coats": "Tra una mano e l'altra",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "«Tra una mano e l'altra» si applica solo alla vernice. Abilita la vernice con almeno 2 mani.",
@@ -2058,6 +2104,8 @@
   "time_estimates.container": "\nConfezione: {} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
+    "one": "{count:.0} confezione",
+    "other": "{count:.0} confezioni"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "Copia le impostazioni di materiale grezzo, carteggiatura e finitura di ogni oggetto selezionato su tutti i gruppi e componenti discendenti. Gli oggetti selezionati annidati mantengono le proprie impostazioni.",
   "time_estimates.cost_estimate": "Stima dei costi",
@@ -2067,8 +2115,12 @@
   "time_estimates.coverage_m2_per_container_per_coat": "; resa {coverage} m² per confezione per mano",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "Resa mancante: imposta i m² per confezione per mano in Impostazioni → Materiale.",
   "time_estimates.cuts_excluded_label": {
+    "one": "{count} taglio non entra · Escluso dal costo",
+    "other": "{count} tagli non entrano · Esclusi dal costo"
   },
   "time_estimates.cuts_excluded_note": {
+    "one": "\n{count} taglio non entra - Escluso dal costo.",
+    "other": "\n{count} tagli non entrano - Esclusi dal costo."
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "La tolleranza predefinita è di {} minuti per giunto.",
   "time_estimates.different_wait_after_final_coat": "Attesa diversa dopo l'ultima mano",
@@ -2078,6 +2130,8 @@
   "time_estimates.estimate": "Stima",
   "time_estimates.estimate_incomplete": "Stima incompleta",
   "time_estimates.estimate_incomplete_items_omitted": {
+    "one": "Stima incompleta: {count} elemento assegnato omesso: nessuno spessore utilizzabile.",
+    "other": "Stima incompleta: {count} elementi assegnati omessi: nessuno spessore utilizzabile."
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "Stima incompleta: il subtotale con prezzo esclude gli elementi con prezzi/resa mancanti e i tagli che non entrano. Controlla tutti gli avvisi sugli elementi.",
   "time_estimates.exceeds_estimate_range": "Supera l'intervallo di stima",
@@ -2114,6 +2168,8 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "Nessuna superficie visibile con materiali in legno assegnati.",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "Nessuna superficie visibile con materiali in legno assegnati nell'ambito corrente.",
   "time_estimates.objects": {
+    "one": "{title} ({count} oggetto)",
+    "other": "{title} ({count} oggetti)"
   },
   "time_estimates.partial": " (parziale)",
   "time_estimates.partial_2": "{} {} (parziale)",
@@ -2146,6 +2202,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Alcuni tagli richiedono un grezzo più grande. Il loro costo è escluso.",
   "time_estimates.stain": "Tinta",
   "time_estimates.stock_pieces_without_price": {
+    "one": "{count} pannello non ha prezzo. Aggiungi i prezzi in Impostazioni → Materiale.",
+    "other": "{count} pannelli non hanno prezzo. Aggiungi i prezzi in Impostazioni → Materiale."
   },
   "time_estimates.task": "Attività",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Il prodotto selezionato non è più in Impostazioni → Materiale. Scegli un sostituto o cancellalo.",
@@ -2455,8 +2513,12 @@
   "design.grain_across": "Trasversale",
   "design.grain_along_length": "Lungo la lunghezza",
   "design.identical_parts": {
+    "one": "{count} parte identica",
+    "other": "{count} parti identiche"
   },
   "design.part_count": {
+    "one": "{count} pezzo",
+    "other": "{count} pezzi"
   },
   "design.project_materials": "Materiali del progetto",
   "design.shape": "Forma",
@@ -2475,6 +2537,8 @@
   "design.no_project_materials": "Questo progetto non contiene materiali.",
   "design.piece_unit": "pezzo",
   "design.unassigned_parts": {
+    "one": "{count} pezzo senza materiale è escluso dalla stima e dall’elenco di taglio.",
+    "other": "{count} pezzi senza materiale sono esclusi dalla stima e dall’elenco di taglio."
   },
   "design.unused": "Inutilizzato",
   "design.use_as_brush": "Usa come pennello",
@@ -2572,5 +2636,15 @@
   "shaping.upper": "Superiore",
   "shaping.no_matches": "Nessuna fresatura corrisponde alla ricerca.",
   "shaping.method": "Metodo di lavorazione",
-  "shaping.edge_count": "{count} spigoli"
+  "shaping.edge_count": "{count} spigoli",
+  "core.joinery.biscuit": "Lamello / biscotto",
+  "core.joinery.domino": "Domino / tenone riportato",
+  "core.joinery.groove": "Scanalatura",
+  "core.joinery.loose_tongue": "Scanalatura con linguetta riportata",
+  "core.joinery.pockets_do_not_fit": "Le mortase devono rientrare nella larghezza della giunzione, nello spessore della tavola e nella profondità di inserimento. Riduci le dimensioni o il numero di mortase, oppure scegli un altro orientamento.",
+  "joinery.depth_per_board": "Profondità della mortasa per tavola",
+  "joinery.insert_count": "Numero di inserti",
+  "joinery.insert_width": "Larghezza inserto",
+  "joinery.pocket_layout_note": "Le mortase si incontrano al centro del volume condiviso. La larghezza si misura trasversalmente alla giunzione e lo spessore lungo l’asse restante. Gli inserti sono pezzi separati e vanno creati a parte.",
+  "joinery.slot_thickness": "Spessore della scanalatura"
 }

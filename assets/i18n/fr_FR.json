@@ -386,15 +386,25 @@
     "other": "{count} cotes"
   },
   "app.selection_edges": {
+    "one": "{count} arête",
+    "other": "{count} arêtes"
   },
   "app.selection_entities": {
+    "one": "{count} entité",
+    "other": "{count} entités"
   },
   "app.selection_faces": {
+    "one": "{count} face",
+    "other": "{count} faces"
   },
   "app.selection_guides": {
+    "one": "{count} repère",
+    "other": "{count} repères"
   },
   "app.selection_separator": " · ",
   "app.selection_text_labels": {
+    "one": "{count} texte",
+    "other": "{count} textes"
   },
   "app.settings": "Réglages…",
   "app.side_lengths": "Longueurs des côtés",
@@ -479,6 +489,8 @@
   "common.none": "Aucun",
   "common.open": "Ouvrir…",
   "common.pieces": {
+    "one": "{count} pièce",
+    "other": "{count} pièces"
   },
   "common.redo": "Rétablir",
   "common.remove": "Retirer",
@@ -505,6 +517,8 @@
   "context_menu.paste": "Coller",
   "context_menu.paste_in_place": "Coller sur place",
   "context_menu.removed_redundant_vertices": {
+    "one": "{count} sommet redondant supprimé",
+    "other": "{count} sommets redondants supprimés"
   },
   "context_menu.rename": "Renommer…",
   "context_menu.rename_2": "Renommer",
@@ -829,6 +843,8 @@
   "cutting_plan.approx_nominal": "Env. {stock} nominal",
   "cutting_plan.board": "PLANCHE",
   "cutting_plan.boards_required": {
+    "one": "Bois brut nécessaire : {count} planche | Trait de scie : {kerf}",
+    "other": "Bois brut nécessaire : {count} planches | Trait de scie : {kerf}"
   },
   "cutting_plan.check_shape_bounding_blank_only": "VÉRIFIER LA FORME - ébauche englobante uniquement",
   "cutting_plan.cm": "{} cm",
@@ -849,8 +865,12 @@
   "cutting_plan.net_cut_area_m2": "{pieces} | Surface nette débitée : {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Aucune pièce 3D visible avec un matériau de débit attribué. Attribuez un matériau depuis la table de prix des débits dans Infos sur l'entité. Modélisez chaque planche comme un groupe/composant séparé ou un solide disjoint. Sélectionnez une planche ou un ensemble, ou utilisez le projet entier.",
   "cutting_plan.omitted_items": {
+    "one": "Omis : {count} élément sans matériau brut attribué ni épaisseur utilisable.",
+    "other": "Omis : {count} éléments sans matériau brut attribué ni épaisseur utilisable."
   },
   "cutting_plan.oversized_cut": {
+    "one": "{mark} : {count} pièce, {width} × {length} - choisir un brut plus grand",
+    "other": "{mark} : {count} pièces, {width} × {length} - choisir un brut plus grand"
   },
   "cutting_plan.page_number": "Page {page} / {count}",
   "cutting_plan.qty": "QTÉ",
@@ -858,11 +878,15 @@
   "cutting_plan.section_t_x_w": "SECTION (É × L)",
   "cutting_plan.selected_parts_visible_only": "Pièces sélectionnées (visibles uniquement)",
   "cutting_plan.sizes": {
+    "one": "{count} format",
+    "other": "{count} formats"
   },
   "cutting_plan.stock": "BRUT",
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Le nombre de bruts ne couvre que les pièces qui y tiennent ; les pièces trop grandes sont listées à part.",
   "cutting_plan.stock_page_heading": "{} {} sur {}",
   "cutting_plan.stock_required": {
+    "one": "Brut nécessaire : {count} panneau | Trait de scie : {kerf}",
+    "other": "Brut nécessaire : {count} panneaux | Trait de scie : {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Brut : {} × {} | Trait de scie : {} | Gris : chute / trait de scie",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Le nom du projet est trop long pour tenir au-dessus des étiquettes d'atelier.",
@@ -882,12 +906,16 @@
   "cutting_view.net_area": "Surface nette découpée",
   "cutting_view.net_area_total": "Surface nette découpée totale",
   "cutting_view.oversized_piece": {
+    "one": "{mark} : {count} pièce, {size} - choisir un brut plus grand",
+    "other": "{mark} : {count} pièces, {size} - choisir un brut plus grand"
   },
   "cutting_view.parts": "Pièces",
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Pièces",
   "cutting_view.quantity": "Qté",
   "cutting_view.sheet_count": {
+    "one": "{count} panneau",
+    "other": "{count} panneaux"
   },
   "cutting_view.sheets": "Panneaux",
   "cutting_view.size": "Format",
@@ -985,6 +1013,8 @@
   "fasteners.hardware_list_preview_dimensions": "Liste de quincaillerie (cotes d'aperçu)",
   "fasteners.hardware_mm": "Quincaillerie : {} × {}, Ø {:.1} mm",
   "fasteners.invalid_connections": {
+    "one": "{count} liaison invalide : quantités incomplètes. Corrigez les erreurs avant tout achat.",
+    "other": "{count} liaisons invalides : quantités incomplètes. Corrigez les erreurs avant tout achat."
   },
   "fasteners.invalid_fastener_connection": "⚠ Liaison de fixation invalide",
   "fasteners.kreg_screw_selector_thicknesses_and_materials": "Sélecteur de vis Kreg (épaisseurs et matériaux)",
@@ -999,6 +1029,8 @@
   "fasteners.preview_before_creating": "Aperçu avant création",
   "fasteners.preview_diameter": "Diamètre d'aperçu",
   "fasteners.preview_fasteners": {
+    "one": "Aperçu : {count} fixation",
+    "other": "Aperçu : {count} fixations"
   },
   "fasteners.quantity": "Quantité",
   "fasteners.reverse_direction": "Inverser le sens",
@@ -1162,8 +1194,12 @@
   "joinery.tail_and_pin_widths_must_fit_the_joint": "Les largeurs de queues et de tenons doivent tenir dans l'assemblage et donner de 1 à 64 queues.",
   "joinery.tail_width": "Largeur des queues",
   "joinery.tails_fit_across_this_joint": {
+    "one": "{count} queue tient dans cet assemblage.",
+    "other": "{count} queues tiennent dans cet assemblage."
   },
   "joinery.tails_in_the_saved_layout": {
+    "one": "{count} queue dans la disposition enregistrée.",
+    "other": "{count} queues dans la disposition enregistrée."
   },
   "joinery.tenon_height_of_overlap": "Hauteur du tenon (% du recouvrement)",
   "joinery.the_boards_or_permissions_changed_review_the_updated": "Les planches ou les autorisations ont changé. Vérifiez l'aperçu mis à jour de l'assemblage avant de l'appliquer.",
@@ -1267,6 +1303,8 @@
   "outliner.component_placement_help": "Choisissez un composant, puis cliquez dans le modèle pour y placer une instance liée.",
   "outliner.dimension": "Cote",
   "outliner.drag_move_objects": {
+    "one": "Déplacer {count} objet",
+    "other": "Déplacer {count} objets"
   },
   "outliner.draw_geometry_or_import_a_model_to_see": "Dessinez de la géométrie ou importez un modèle pour voir ses objets ici.",
   "outliner.edge": "Arête",
@@ -1634,6 +1672,8 @@
   "sharing.access_is_awaiting_approval": "Accès en attente d'approbation",
   "sharing.access_none": "aucun",
   "sharing.access_notifications": {
+    "one": "Notification d'accès ({count})",
+    "other": "Notifications d'accès ({count})"
   },
   "sharing.access_owner": "propriétaire",
   "sharing.access_pending": "en attente",
@@ -1830,6 +1870,8 @@
   "sidebar.click_to_place_the_component_escape_to_cancel": "Cliquez pour placer le composant · Échap pour annuler",
   "sidebar.color_by_tag": "Couleur par étiquette",
   "sidebar.component_instances": {
+    "one": "{count} instance",
+    "other": "{count} instances"
   },
   "sidebar.components": "Composants",
   "sidebar.current": " · Actuel",
@@ -1933,6 +1975,8 @@
   "startup.the_bundled_benchup_icon_must_be_a_valid": "L'icône BenchUp intégrée doit être un PNG valide",
   "stock_settings.add_wood_stock": "+ Ajouter du bois",
   "stock_settings.assigned_objects": {
+    "one": "{project}{current} · {count} objet attribué",
+    "other": "{project}{current} · {count} objets attribués"
   },
   "stock_settings.currency": "Devise",
   "stock_settings.current_project": " (projet actuel)",
@@ -2047,6 +2091,8 @@
   "time_estimates.apply_materials_to_children": "Appliquer les matériaux aux enfants",
   "time_estimates.apply_to_all_children": "Appliquer à tous les enfants",
   "time_estimates.assigned_items_omitted": {
+    "one": "{count} élément attribué omis : aucune épaisseur exploitable.",
+    "other": "{count} éléments attribués omis : aucune épaisseur exploitable."
   },
   "time_estimates.between_coats": "Entre les couches",
   "time_estimates.between_coats_applies_to_varnish_only_enable_varnish": "Entre les couches s'applique uniquement au vernis. Activez le vernis avec au moins 2 couches.",
@@ -2058,6 +2104,8 @@
   "time_estimates.container": "\nContenant : {} {}",
   "time_estimates.container_count": "{value:.0}",
   "time_estimates.containers": {
+    "one": "{count:.0} contenant",
+    "other": "{count:.0} contenants"
   },
   "time_estimates.copy_each_selected_object_s_stock_material_sanding": "Copie le matériau brut, les réglages de ponçage et de finition de chaque objet sélectionné vers tous les groupes et composants descendants. Les objets sélectionnés imbriqués conservent leurs propres réglages.",
   "time_estimates.cost_estimate": "Estimation des coûts",
@@ -2067,8 +2115,12 @@
   "time_estimates.coverage_m2_per_container_per_coat": " ; rendement {coverage} m² par contenant et par couche",
   "time_estimates.coverage_missing_set_m2_per_container_per_coat": "Rendement manquant : indiquez les m² par contenant et par couche dans Paramètres → Matériau.",
   "time_estimates.cuts_excluded_label": {
+    "one": "{count} pièce ne rentre pas · Exclue du coût",
+    "other": "{count} pièces ne rentrent pas · Exclues du coût"
   },
   "time_estimates.cuts_excluded_note": {
+    "one": "\n{count} pièce ne rentre pas - Exclue du coût.",
+    "other": "\n{count} pièces ne rentrent pas - Exclues du coût."
   },
   "time_estimates.default_allowance_is_minutes_per_joint": "Temps alloué par défaut : {} minutes par assemblage.",
   "time_estimates.different_wait_after_final_coat": "Attente différente après la dernière couche",
@@ -2078,6 +2130,8 @@
   "time_estimates.estimate": "Estimation",
   "time_estimates.estimate_incomplete": "Estimation incomplète",
   "time_estimates.estimate_incomplete_items_omitted": {
+    "one": "Estimation incomplète : {count} élément attribué omis : aucune épaisseur exploitable.",
+    "other": "Estimation incomplète : {count} éléments attribués omis : aucune épaisseur exploitable."
   },
   "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with": "Estimation incomplète : le sous-total chiffré exclut les éléments sans prix ou sans rendement ainsi que les pièces qui ne rentrent pas. Vérifiez tous les avertissements.",
   "time_estimates.exceeds_estimate_range": "Dépasse la plage d'estimation",
@@ -2114,6 +2168,8 @@
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials": "Aucune surface visible avec un matériau bois attribué.",
   "time_estimates.no_visible_surfaces_with_assigned_wood_materials_in": "Aucune surface visible avec un matériau bois attribué dans la portée actuelle.",
   "time_estimates.objects": {
+    "one": "{title} ({count} objet)",
+    "other": "{title} ({count} objets)"
   },
   "time_estimates.partial": " (partiel)",
   "time_estimates.partial_2": "{} {} (partiel)",
@@ -2146,6 +2202,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Certaines pièces nécessitent un brut plus grand. Leur coût est exclu.",
   "time_estimates.stain": "Teinte",
   "time_estimates.stock_pieces_without_price": {
+    "one": "{count} panneau n'a pas de prix. Ajoutez les prix dans Paramètres → Matériau.",
+    "other": "{count} panneaux n'ont pas de prix. Ajoutez les prix dans Paramètres → Matériau."
   },
   "time_estimates.task": "Tâche",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Le produit sélectionné n'est plus dans Paramètres → Matériau. Choisissez un remplacement ou effacez-le.",
@@ -2469,8 +2527,12 @@
   "design.grain_across": "En travers",
   "design.grain_along_length": "Dans la longueur",
   "design.identical_parts": {
+    "one": "{count} pièce identique",
+    "other": "{count} pièces identiques"
   },
   "design.part_count": {
+    "one": "{count} pièce",
+    "other": "{count} pièces"
   },
   "design.project_materials": "Matériaux du projet",
   "design.shape": "Forme",
@@ -2489,6 +2551,8 @@
   "design.no_project_materials": "Ce projet ne contient aucun matériau.",
   "design.piece_unit": "pièce",
   "design.unassigned_parts": {
+    "one": "{count} pièce sans matériau est exclue de l’estimation et de la liste de débit.",
+    "other": "{count} pièces sans matériau sont exclues de l’estimation et de la liste de débit."
   },
   "design.unused": "Inutilisé",
   "design.use_as_brush": "Utiliser comme pinceau",
