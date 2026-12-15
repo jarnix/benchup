@@ -691,6 +691,55 @@ impl Default for DrawingSet {
     }
 }
 
+/// The viewport controls that follow a modeling stage. Units, snapping and
+/// other general display preferences stay on the document.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SectionView {
+    pub camera: Camera,
+    pub orbit_focus: Option<DVec3>,
+    pub orbit_origin: crate::camera::OrbitOrigin,
+    pub face_style: crate::FaceStyle,
+    pub grain_direction: bool,
+    pub x_ray: bool,
+    pub color_by_tag: bool,
+    pub joinery_preview: bool,
+    pub joinery_exploded: bool,
+}
+
+impl SectionView {
+    pub fn capture(doc: &Document, orbit_origin: crate::camera::OrbitOrigin) -> Self {
+        Self {
+            camera: doc.camera.clone(),
+            orbit_focus: doc.orbit_focus,
+            orbit_origin,
+            face_style: doc.display.face_style,
+            grain_direction: doc.display.grain_direction,
+            x_ray: doc.display.x_ray,
+            color_by_tag: doc.display.color_by_tag,
+            joinery_preview: doc.display.joinery_preview,
+            joinery_exploded: doc.display.joinery_exploded,
+        }
+    }
+
+    pub fn restore_display(&self, display: &mut crate::DisplaySettings) {
+        display.face_style = self.face_style;
+        display.grain_direction = self.grain_direction;
+        display.x_ray = self.x_ray;
+        display.color_by_tag = self.color_by_tag;
+        display.joinery_preview = self.joinery_preview;
+        display.joinery_exploded = self.joinery_exploded;
+    }
+}
+
+/// A stage's local selection, including the group being edited.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SectionSelection {
+    pub selected: BTreeSet<u64>,
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<SectionView>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     #[serde(default)]
@@ -720,6 +769,8 @@ pub struct Document {
     pub selection: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_context: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
+    pub section_selections: BTreeMap<String, SectionSelection>,
     #[serde(default = "enabled")]
     pub snap_to_geometry: bool,
     #[serde(default = "enabled")]
@@ -745,6 +796,7 @@ impl Default for Document {
             orbit_focus: None,
             selection: BTreeSet::new(),
             selection_context: None,
+            section_selections: BTreeMap::new(),
             snap_to_geometry: true,
             snap_to_axes: true,
             display: crate::DisplaySettings::default(),
@@ -768,6 +820,7 @@ impl Document {
             orbit_focus: self.orbit_focus,
             selection: self.selection.clone(),
             selection_context: self.selection_context,
+            section_selections: self.section_selections.clone(),
             snap_to_geometry: self.snap_to_geometry,
             snap_to_axes: self.snap_to_axes,
             display: self.display.clone(),

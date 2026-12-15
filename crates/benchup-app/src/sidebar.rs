@@ -27,29 +27,7 @@ const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 const PREFERENCE_KEY: &str = "benchup.inspector.v1";
 const OUTLINER_SEARCH_ID: &str = "outliner_search";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum OrbitOrigin {
-    #[default]
-    VisibleModel,
-    Selection,
-    World,
-    View,
-    Focused,
-}
-
-impl OrbitOrigin {
-    pub(super) const ALL: [Self; 5] = [Self::VisibleModel, Self::Selection, Self::World, Self::View, Self::Focused];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::VisibleModel => tr!("orbit.visible_model_center"),
-            Self::Selection => tr!("orbit.selection_center"),
-            Self::World => tr!("orbit.world_origin"),
-            Self::View => tr!("orbit.view_center"),
-            Self::Focused => tr!("orbit.focused"),
-        }
-    }
-}
+pub(super) use benchup_core::camera::OrbitOrigin;
 
 // Persist the whole settings object: new DisplaySettings fields automatically
 // participate, while serde defaults keep older preferences compatible.
