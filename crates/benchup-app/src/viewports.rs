@@ -225,21 +225,21 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
-        let (view_bar, rail) = if self.main_section == MainSection::Joinery {
-            let views = self.quick_view_bar(ui, rect);
+        let views = self.quick_view_bar(ui, rect);
+        let (views, rail) = if self.main_section == MainSection::Joinery {
             let overlays = self.stage_view_controls(ui, rect, views);
             self.update_joint_separation(&ctx);
             overlays
         } else {
-            let views = self.quick_view_bar(ui, rect);
-            if self.main_section == MainSection::Shaping {
-                self.shaping_section_card(ui, rect, views);
-            }
             self.sync_material_tools();
-            let rail = self.tool_rail(ui, rect);
-            let surface = self.surface_view_bar(ui, rect, views);
-            (surface.map_or(views, |bar| views.union(bar)), rail)
+            (views, self.tool_rail(ui, rect))
         };
+        let view_bar = self.viewport_options_bar(ui, rect, views)
+            .map_or(views, |bar| views.union(bar));
+        if self.main_section == MainSection::Shaping {
+            // On narrow panes the orbit and surface controls wrap below the views.
+            self.shaping_section_card(ui, rect, view_bar);
+        }
         let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
         if self.view_transition.is_some() && response.enabled() {
@@ -522,6 +522,7 @@ impl BenchUpApp {
         interactive: bool,
         colors: Palette,
     ) {
+        let palette = ControlPalette::for_ui(ui);
         let button_width =
             (controls.width() - (columns - 1) as f32 * AXIS_LOCK_GAP) / columns as f32;
         for (index, (axis, label, shortcut, tooltip)) in [
@@ -582,22 +583,9 @@ impl BenchUpApp {
                 egui::WidgetInfo::selected(egui::Role::Button, enabled, active, tooltip)
             });
             let color = axis.map_or(colors.ink, |axis| self.axis_color(axis));
-            let fill = if active {
-                colors
-                    .surface
-                    .lerp_to_gamma(color, if response.hovered() { 0.24 } else { 0.16 })
-            } else if enabled && response.hovered() {
-                colors.hovered
-            } else {
-                colors.surface
-            };
-            let border = if active {
-                color
-            } else if response.has_focus() {
-                colors.ink
-            } else {
-                colors.border
-            };
+            // Keep the axis hue in the label and keycap. Use the same neutral
+            // selection and keyboard focus as the other tool controls.
+            let (fill, outline) = palette.choice(response.widget_state(), active);
             let ink = if available {
                 color.lerp_to_gamma(colors.ink, 0.35)
             } else {
@@ -619,9 +607,9 @@ impl BenchUpApp {
             );
             ui.painter().rect(
                 button,
-                6,
+                8,
                 fill,
-                Stroke::new(1., border),
+                outline,
                 egui::StrokeKind::Inside,
             );
             ui.painter().galley(

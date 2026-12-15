@@ -254,7 +254,7 @@ mod guide_preference_tests {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.drawings, drawings::Preferences::default());
         app.main_section = MainSection::Drawings;
-        let prefs = serde_json::from_str(r#"{"paper":"Letter","landscape":false,"zoom":200,"units":"inches","fraction":"fractional"}"#).unwrap();
+        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"units":"inches","fraction":"fractional"}"#).unwrap();
         app.drawings.preferences = prefs;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -263,6 +263,45 @@ mod guide_preference_tests {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, MainSection::Drawings);
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
+    }
+
+    #[test]
+    fn section_views_restore_from_project_before_unrelated_camera_defaults() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.doc.camera.distance = 45.;
+        app.doc.display.grain_direction = false;
+        let design = SectionView::capture(&app.doc, app.orbit_origin);
+        app.switch_main_section(MainSection::Shaping, &ctx);
+        app.doc.camera.target = DVec3::new(1., 2., 3.);
+        app.doc.camera.distance = 3.;
+        app.doc.camera.fov = 0.8;
+        app.doc.camera.projection = Projection::Parallel;
+        app.doc.camera.set_standard_view(benchup_core::StandardView::Right);
+        app.doc.display.x_ray = true;
+        app.orbit_origin = OrbitOrigin::Focused;
+        app.doc.orbit_focus = Some(DVec3::Z);
+        let shaping = SectionView::capture(&app.doc, app.orbit_origin);
+        let mut storage = Storage::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let bytes = crate::project_files::encode(&serde_json::to_string(&app.doc).unwrap()).unwrap();
+        let doc = crate::project_files::decode(&bytes).unwrap();
+        let mut restored = BenchUpApp::with_document(doc, None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(restored.main_section, MainSection::Shaping);
+        assert_eq!(SectionView::capture(&restored.doc, restored.orbit_origin), shaping);
+        restored.switch_main_section(MainSection::Design, &ctx);
+        assert_eq!(SectionView::capture(&restored.doc, restored.orbit_origin), design);
+
+        let mut other = Document::default();
+        other.camera.distance = 72.;
+        restored.replace_project(other, None, &ctx);
+        restored.switch_main_section(MainSection::Shaping, &ctx);
+        assert_eq!(restored.doc.camera.distance, 72.);
+        assert_eq!(restored.doc.orbit_focus, None);
+        assert!(!restored.doc.display.x_ray);
     }
 
     #[test]
@@ -279,7 +318,7 @@ mod guide_preference_tests {
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         assert_eq!(app.main_section, MainSection::Design);
-        for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Drawings, MainSection::CutList, MainSection::Plan, MainSection::Design] {
+        for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Drawings, MainSection::CutList, MainSection::Estimate, MainSection::Plan, MainSection::Design] {
             app.main_section = section;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -302,7 +341,7 @@ mod guide_preference_tests {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.plan_options, plan_stage::Preferences::default());
         app.plan_options = serde_json::from_value(serde_json::json!({
-            "step": "cut", "tools_view": true, "guided_cut": true, "ideal_tools": false, "available": ["measure", "track_saw"]
+            "step": "cut", "step_filter": "saw", "tools_view": true, "guided_cut": true, "ideal_tools": false, "available": ["measure", "track_saw"]
         })).unwrap();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -1279,20 +1318,21 @@ pub(super) fn set_section_open(ctx: &egui::Context, key: &str, open: bool) {
 impl BenchUpApp {
     pub(super) fn request_outliner_search(&mut self, ctx: &egui::Context) {
         self.inspector = true;
-        if self.main_section == MainSection::Joinery {
-            set_section_open(ctx, joinery_stage::JoinerySection::Joints.key(), true);
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("joinery_stage/search")));
-            ctx.request_repaint();
-            return;
-        }
-        self.focus_outliner_search = true;
-        let key = match self.main_section {
-            MainSection::Shaping => shaping_stage::ShapingSection::Outliner.key(),
-            MainSection::CutList => cut_list_stage::CutListSection::Parts.key(),
-            _ => InspectorSection::Outliner.key(),
+        let (key, search_id) = match self.main_section {
+            MainSection::Joinery => (joinery_stage::JoinerySection::Joints.key(), "joinery_stage/search"),
+            MainSection::Shaping => (
+                shaping_stage::ShapingSection::Routes.key(),
+                shaping_stage::ROUTES_SEARCH_ID,
+            ),
+            MainSection::CutList => (cut_list_stage::CutListSection::Parts.key(), OUTLINER_SEARCH_ID),
+            MainSection::Plan => (plan_stage::Section::Steps.key(), plan_stage::SEARCH_ID),
+            MainSection::Drawings => (drawings::Section::Sheets.key(), drawings::SEARCH_ID),
+            MainSection::Estimate => (estimate_stage::Section::Parts.key(), OUTLINER_SEARCH_ID),
+            _ => (InspectorSection::Outliner.key(), OUTLINER_SEARCH_ID),
         };
+        self.focus_outliner_search = search_id == OUTLINER_SEARCH_ID;
         set_section_open(ctx, key, true);
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique(OUTLINER_SEARCH_ID)));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique(search_id)));
         ctx.request_repaint();
     }
 
@@ -1342,11 +1382,7 @@ impl BenchUpApp {
         self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
-        self.main_section = if preferences.main_section.enabled() {
-            preferences.main_section
-        } else {
-            MainSection::default()
-        };
+        self.main_section = preferences.main_section;
         if first_launch {
             self.general_settings.language = detect_language().into();
         }
@@ -1512,6 +1548,12 @@ impl BenchUpApp {
         {
             self.doc.display = display.clone();
         }
+        if let Some(camera) = &preferences.camera {
+            camera.restore(&mut self.doc.camera);
+        }
+        // Legacy preferences provide defaults. A saved project view takes
+        // precedence, including the orientation and projection.
+        self.restore_initial_section_selection();
         if self.doc.display.face_style == FaceStyle::Materials {
             self.sync_material_tools();
             self.lock = preferences.tools.axis_lock;
@@ -1519,10 +1561,7 @@ impl BenchUpApp {
                 .filter(|axis| self.lock.is_some_and(|first| first != *axis));
         }
         if self.main_section == MainSection::Joinery {
-            self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
-        }
-        if let Some(camera) = &preferences.camera {
-            camera.restore(&mut self.doc.camera);
+            self.resume_joinery_view(ctx);
         }
         if self.tool == Tool::Walk {
             self.walk.original_camera = Some(self.doc.camera.clone());
@@ -1553,6 +1592,12 @@ impl BenchUpApp {
     }
 
     fn current_inspector_preferences(&self, ctx: &egui::Context) -> InspectorPreferences {
+        // A joint close-up or Shaping preview must not become a global default.
+        let design = self.design_view_defaults();
+        let mut display = self.doc.display.clone();
+        if let Some(view) = design {
+            view.restore_display(&mut display);
+        }
         // Capture the default docks even before the inspector first renders.
         let initial_layout;
         let layout = if self.inspector_layout.left_dock.is_some() {
@@ -1636,8 +1681,8 @@ impl BenchUpApp {
             sketch_stock_lock_overrides: self.sketch_stock_lock_overrides.clone(),
             wood_type_filters: self.wood_type_filters.clone(),
             last_seen_release_notes: self.release_notes.last_seen_version.clone(),
-            display: Some(self.doc.display.clone()),
-            camera: Some(CameraPreferences::capture(&self.doc.camera)),
+            display: Some(display),
+            camera: Some(CameraPreferences::capture(design.map_or(&self.doc.camera, |view| &view.camera))),
             screenshot: self.screenshot.settings.clone(),
             project_start_open: self.project.start_open,
             start_units_chosen: self.project.start_units_chosen,
@@ -1702,10 +1747,18 @@ impl BenchUpApp {
         {
             self.save_inspector_preferences(storage);
         }
-        // Preserve selection changes immediately, even without a model edit.
-        if self.sync_selection() {
-            if self.dirty_since.is_some() || self.storage_recovery {self.persist();}
-            else {match storage::save_selection(&self.doc) {Ok(())=>self.save_error=None,Err(error)=>self.save_error=Some(error)}}
+        // The token-bound selection overlay also carries section views. A
+        // camera-only change needn't serialize the geometry on every frame.
+        let selection_changed = self.sync_selection();
+        // Coalesce continuous navigation until the gesture ends. Section
+        // switches, explicit saves and shutdown always capture immediately.
+        let moving = self.navigating() || self.space_mouse.pivot.is_some()
+            || (self.tool == Tool::Walk && self.dirty_since.is_some());
+        let view_changed = (selection_changed || !moving) && self.sync_section_view();
+        if selection_changed && (self.dirty_since.is_some() || self.storage_recovery) {
+            self.persist();
+        } else if selection_changed || view_changed {
+            self.save_error = storage::save_selection(&self.doc).err();
         }
     }
 }
@@ -1733,7 +1786,7 @@ pub(super) enum InspectorSection {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct SectionVisibility {
-    face_style: FaceStyle,
+
     show_router: bool,
 }
 
@@ -1932,6 +1985,13 @@ mod preference_tests {
     fn joinery_preferences_save_without_model_edit_and_restore_legacy_defaults() {
         let defaults: InspectorPreferences=serde_json::from_str("{}").unwrap();
         assert_eq!(defaults.joinery,joinery::Preferences::default());
+        // Saved inspector data from the retired standalone editor may still include `open`.
+        let legacy: InspectorPreferences = serde_json::from_str(
+            r#"{"joinery":{"open":true,"reverse":true,"search":"rail"}}"#,
+        ).unwrap();
+        assert!(legacy.joinery.reverse);
+        assert_eq!(legacy.joinery.search, "rail");
+        assert_eq!(legacy.main_section, MainSection::Design);
         assert_eq!(defaults.joinery.settings.dovetail_pin_width, 0.005);
         assert_eq!(defaults.joinery.settings.pocket_width, 0.03);
         assert_eq!(defaults.joinery.settings.pocket_thickness, 0.004);
@@ -1948,6 +2008,8 @@ mod preference_tests {
         let mut app=BenchUpApp::with_document(Document::default(),None,true);
         assert!(defaults.joinery.search.is_empty());
         app.joinery.search = "apron".into();
+        app.joinery.contacts_search = "seat".into();
+        app.joinery.selected_joints_search = "rail".into();
         app.joinery.apply_matching = true;
         app.joinery.orbit = true;
         app.joinery.settings.kind=benchup_core::joinery::JointKind::Domino;
@@ -1968,7 +2030,6 @@ mod preference_tests {
         app.joinery.settings.trim=benchup_core::joinery::TrimBoard::Second;
         app.joinery.settings.trim_axis=Some(1);
         app.joinery.settings.keep_end=benchup_core::joinery::KeepEnd::Upper;
-        app.joinery.open=true;
         app.joinery.reverse=true;
         app.doc.display.joinery_preview=false;
         app.doc.display.joinery_exploded=true;
@@ -2043,15 +2104,16 @@ mod preference_tests {
 
     #[test]
     fn connection_sidebar_sections_restore_without_model_edits() {
-        for key in ["connections/wood_joinery", "connections/fasteners"] {
+        for key in [joinery_stage::JoinerySection::Editor.key(), "connections/fasteners"] {
             for open in [false, true] {
                 let ctx = egui::Context::default();
                 let mut storage = SavedPreferences::default();
                 let mut app = BenchUpApp::with_document(Document::default(), None, true);
                 set_section_open(&ctx, key, open);
                 let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                    if key == "connections/wood_joinery" {
-                        app.wood_joinery_sidebar(ui);
+                    if key == joinery_stage::JoinerySection::Editor.key() {
+                        app.switch_main_section(MainSection::Joinery, ui.ctx());
+                        app.joinery_stage_sidebars(ui);
                     } else {
                         app.automatic_fasteners_sidebar(ui);
                     }
@@ -6571,7 +6633,7 @@ fn inspector_section_sized<R>(
         },
         count,
         compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"
-            | "joinery_stage/more_joint_types" | "joinery_stage/clearance_and_trim" | "joinery_stage/board_pickers"),
+            | "joinery_stage/clearance_and_trim" | "joinery_stage/board_pickers"),
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
@@ -6758,8 +6820,8 @@ impl BenchUpApp {
         };
         let anchor = points.fold(first, |lo, point| lo.min(point));
         let clipboard = GeometryClipboard { model, anchor };
-        if self.main_section == MainSection::CutList {
-            self.main_section = MainSection::Design;
+        if matches!(self.main_section, MainSection::CutList | MainSection::Estimate) {
+            self.switch_section_selection(MainSection::Design, true);
         }
         self.set_tool(Tool::Move);
         self.paste_preview = Some(PastePreview {

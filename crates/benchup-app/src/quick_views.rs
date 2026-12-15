@@ -126,6 +126,7 @@ fn cube_icon(color: Color32) -> egui::Atom<'static> {
     })
 }
 
+#[cfg(test)]
 fn materials_icon(color: Color32) -> egui::Atom<'static> {
     egui::Atom::paint(Vec2::splat(18.), move |ui, args| {
         icons::line_icon(ui.painter(), args.rect.center(), "material_drop", color);
@@ -134,6 +135,15 @@ fn materials_icon(color: Color32) -> egui::Atom<'static> {
 
 impl BenchUpApp {
     pub(in crate::app) fn transition_to_view(&mut self, camera: Camera, ctx: &egui::Context) {
+        if self.doc.camera == camera {
+            return;
+        }
+        self.transition_to_section_view(camera, ctx);
+        self.camera_changed(ctx);
+    }
+
+    // Section navigation is persisted with the selection, without dirtying the project.
+    pub(in crate::app) fn transition_to_section_view(&mut self, camera: Camera, ctx: &egui::Context) {
         if self.doc.camera == camera {
             return;
         }
@@ -162,7 +172,6 @@ impl BenchUpApp {
         self.hover = None;
         self.flip_hover = None;
         self.snap = None;
-        self.camera_changed(ctx);
         ctx.request_repaint();
     }
 
@@ -199,8 +208,8 @@ impl BenchUpApp {
             ),
         ];
         let gap = 6.;
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        let camera = &self.doc.camera;
+        let layout = egui::Layout::left_to_right(egui::Align::Center)
+            .with_main_wrap(self.main_section == MainSection::Joinery);
         let mut requested_view = None;
         let bar = egui::Area::new(egui::Id::unique("viewport-quick-views"))
             .order(egui::Order::Foreground)
@@ -219,7 +228,7 @@ impl BenchUpApp {
                             if view_button(
                                 ui,
                                 label,
-                                view.selected(camera),
+                                view.selected(&self.doc.camera),
                                 matches!(view, QuickView::ThreeD).then_some(cube_icon),
                             )
                             .clicked()
@@ -228,6 +237,9 @@ impl BenchUpApp {
                             }
                         }
                     });
+                    if self.main_section == MainSection::Joinery {
+                        self.joinery_quick_controls(ui);
+                    }
                 });
             });
         if let Some(view) = requested_view {
@@ -238,12 +250,19 @@ impl BenchUpApp {
         bar.response.rect
     }
 
-    pub(super) fn surface_view_bar(
+    pub(super) fn viewport_options_bar(
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
         views: Rect,
     ) -> Option<Rect> {
+        // Joinery already has its own surface controls beside the camera
+        // buttons. A selected joint also owns its orbit pivot.
+        let joinery = self.main_section == MainSection::Joinery;
+        if joinery && (self.tool != Tool::Orbit || !self.selected.is_empty()) {
+            self.setting_orbit_focus = false;
+            return None;
+        }
         let inset = rect.shrink(8.);
         if inset.width() < 80. || inset.height() < 100. {
             return None;
@@ -253,7 +272,11 @@ impl BenchUpApp {
             (SurfaceView::Grain, tr!("design.grain")),
             (SurfaceView::XRay, tr!("sidebar.x_ray")),
         ];
-        let surface_width = view_strip_width(ui, modes.map(|(_, label)| label));
+        let surface_width = if joinery {
+            0.
+        } else {
+            view_strip_width(ui, modes.map(|(_, label)| label))
+        };
         let gap = 6.;
         let stock_width = (inset.width() - surface_width - gap).clamp(80., 225.);
         let contextual_width = match self.tool {
@@ -264,12 +287,8 @@ impl BenchUpApp {
             Tool::Sketch => stock_width,
             _ => 0.,
         };
-        let needed = surface_width
-            + if contextual_width > 0. {
-                gap + contextual_width
-            } else {
-                0.
-            };
+        let needed = surface_width + contextual_width
+            + if surface_width > 0. && contextual_width > 0. { gap } else { 0. };
         let top = if inset.right() - views.right() >= needed + 8. {
             inset.top()
         } else {
@@ -291,6 +310,9 @@ impl BenchUpApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().button_padding = egui::vec2(8., 3.);
                     self.viewport_navigation_options(ui, stock_width);
+                    if joinery {
+                        return;
+                    }
                     view_strip(ui, |ui| {
                         let display = &mut self.doc.display;
                         for (mode, label) in modes {

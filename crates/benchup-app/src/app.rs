@@ -14,6 +14,7 @@ use benchup_core::History;
 #[cfg(test)]
 use benchup_core::infer_move_with_snapping;
 use benchup_core::inference::AxisConstraint;
+use benchup_core::document::SectionView;
 use benchup_core::{
     Axis, AxisGuide, Camera, DVec2, DVec3, Document, Inference, Model, ObjectKind, Snap, Tool,
     selection,
@@ -234,8 +235,16 @@ impl MainSection {
         }
     }
 
-    fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::Joinery | Self::Shaping | Self::CutList | Self::Drawings | Self::Plan)
+    fn selection_key(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Joinery => "joinery",
+            Self::Shaping => "shaping",
+            Self::CutList => "cut_list",
+            Self::Estimate => "estimate",
+            Self::Plan => "plan",
+            Self::Drawings => "drawings",
+        }
     }
 
     fn has_modeling_tools(self) -> bool {
@@ -488,6 +497,7 @@ pub struct BenchUpApp {
     doc_epoch: u64,
     project: projects::Project,
     main_section: MainSection,
+    section_selection_dirty: bool,
     pending_theme: Option<egui::Theme>,
     screenshot: screenshot_dialog::ScreenshotDialog,
     screenshot_gpu: Option<(eframe::wgpu::Device, eframe::wgpu::Queue)>,
@@ -732,6 +742,7 @@ impl BenchUpApp {
                 ..Default::default()
             },
             main_section: MainSection::default(),
+            section_selection_dirty: false,
             pending_theme: None,
             screenshot: screenshot_dialog::ScreenshotDialog::default(),
             screenshot_gpu: None,
@@ -951,8 +962,12 @@ impl BenchUpApp {
         ctx.request_repaint_after(Duration::from_secs(5));
     }
     fn set_tool(&mut self, tool: Tool) {
-        if self.main_section == MainSection::Joinery && matches!(tool, Tool::Select | Tool::Orbit) {
-            self.joinery.orbit = tool == Tool::Orbit;
+        if matches!(tool, Tool::Select | Tool::Orbit) {
+            match self.main_section {
+                MainSection::Joinery => self.joinery.orbit = tool == Tool::Orbit,
+                MainSection::Shaping => self.router.shaping_orbit = tool == Tool::Orbit,
+                _ => {}
+            }
         }
         self.selection_click = None;
         let original_camera = (tool == Tool::Walk).then(|| {
@@ -980,12 +995,13 @@ impl BenchUpApp {
             self.inspector = true;
             self.router_editor.reveal = true;
             self.fasteners.open = false;
-            self.joinery.open = false;
         } else if self.tool == Tool::Router || self.router_editor.active {
             self.router_editor = Default::default();
         }
         self.tool = tool;
-        if let Some(group) = self.rail_groups.iter_mut().find(|g| g.members.contains(&tool)) {
+        if !self.main_section.has_navigation_rail()
+            && let Some(group) = self.rail_groups.iter_mut().find(|g| g.members.contains(&tool))
+        {
             group.choice = tool;
         }
         if self.tool_before_materials.is_some()
@@ -1302,6 +1318,7 @@ impl BenchUpApp {
         // Show a three-meter vertical span at the origin, leaving room to
         // work around a typical 1.5 m outdoor bench.
         const WORK_AREA_HEIGHT: f64 = 3.;
+        self.switch_section_selection(MainSection::Design, false);
         let fov = self.doc.camera.fov;
         let mut doc = Document {
             snap_to_geometry: self.doc.snap_to_geometry,
@@ -1318,7 +1335,6 @@ impl BenchUpApp {
         doc.display.units = self.general_settings.default_units;
         doc.display.face_style = benchup_core::FaceStyle::Materials;
         self.replace_project(doc, None, ctx);
-        self.main_section = MainSection::Design;
         self.inspector = true;
         for section in [InspectorSection::EntityInfo, InspectorSection::Joints] {
             sidebar::set_section_open(ctx, section.id(), true);
@@ -2779,7 +2795,6 @@ impl BenchUpApp {
             return;
         }
         if !self.project.start_open
-            && (self.main_section.has_modeling_tools() || self.main_section == MainSection::CutList)
             && self.object_creation.is_none()
             && self.object_rename.is_none()
             && self.text_editor.is_none()
@@ -2819,10 +2834,19 @@ impl BenchUpApp {
                 }
             }
         }
+        // Section navigation is available in planning stages too.
+        if !self.project.start_open && let Some(section) = self.main_section_shortcut(ctx) {
+            self.switch_main_section(section, ctx);
+            return;
+        }
         if self.project.start_open || !self.main_section.has_modeling_tools() {
             if ctx.input(|input| input.key_pressed(Key::F1)) {
                 self.help = true;
             }
+            return;
+        }
+        // Let the menu or its child picker handle Escape before cancelling a drawing.
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.viewport_menu_open(ctx) {
             return;
         }
         if self.component_library_open
@@ -2846,18 +2870,6 @@ impl BenchUpApp {
                 } else {
                     self.set_tool(Tool::Select);
                 }
-                return;
-            }
-            if self.joinery.open && self.object_creation.is_none()
-                && self.object_rename.is_none()
-                && self.text_editor.is_none()
-            {
-                self.joinery.open = false;
-                self.joinery_dialog = Default::default();
-                ctx.memory_mut(|memory| {
-                    if let Some(id) = memory.focused() { memory.surrender_focus(id); }
-                });
-                ctx.request_repaint();
                 return;
             }
             if (self.tool == Tool::Router || self.router_editor.active)
@@ -3176,7 +3188,7 @@ impl BenchUpApp {
             },
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-        if response.hovered() && enabled {
+        if enabled && (response.hovered() || response.has_focus()) {
             ui.painter().rect_filled(
                 rect,
                 5,
@@ -3186,6 +3198,9 @@ impl BenchUpApp {
                     ui.visuals().widgets.hovered.weak_bg_fill
                 },
             );
+        }
+        if enabled {
+            ControlPalette::for_ui(ui).paint_focus(ui, &response, 5);
         }
         icons::line_icon(
             ui.painter(),
@@ -3283,7 +3298,6 @@ impl BenchUpApp {
                         .min_size(button_size)
                         .corner_radius(8)
                         .frame_when_inactive(false)
-                        .stroke(Stroke::NONE)
                         // Dragging from the menu button must not move the window.
                         .sense(Sense::click_and_drag()),
                 )
@@ -3560,6 +3574,7 @@ impl BenchUpApp {
 
         let painter = ui.painter().clone();
         let dark = ui.visuals().dark_mode;
+        let controls = ControlPalette::for_ui(ui);
         let mut groups = [
             MainSection::NUMBERED.as_slice(),
             MainSection::PLANNING.as_slice(),
@@ -3580,12 +3595,7 @@ impl BenchUpApp {
         let compact_width = |count: usize| GROUP_PADDING * 2. + COMPACT_BUTTON_WIDTH * count as f32;
         if compact_width(groups[0].len()) + GROUP_GAP + compact_width(groups[1].len()) > gap.width()
         {
-            for group in &mut groups {
-                group.retain(|(section, _)| section.enabled());
-            }
-            if compact_width(groups[0].len()) + compact_width(groups[1].len()) + GROUP_GAP > gap.width() {
-                groups[1].clear();
-            }
+            groups[1].clear();
             if compact_width(groups[0].len()) > gap.width() {
                 groups[0].truncate(1);
             }
@@ -3634,7 +3644,7 @@ impl BenchUpApp {
         }
         let total_width = widths.iter().sum::<f32>() + group_gap;
         let mut left = gap.center().x - total_width / 2.;
-        let border = Stroke::new(1., colors.border);
+        let border = Stroke::new(1., controls.border);
         let mut buttons = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         for (index, entries) in groups.into_iter().enumerate() {
             if entries.is_empty() {
@@ -3642,11 +3652,6 @@ impl BenchUpApp {
             }
             let numbered = index == 0;
             let height = if numbered { 42. } else { 40. };
-            let background = match (numbered, dark) {
-                (true, true) => colors.canvas,
-                (true, false) => colors.paper,
-                (false, _) => colors.surface,
-            };
             let group = Rect::from_min_size(
                 egui::pos2(left, gap.center().y - height / 2.),
                 egui::vec2(widths[index], height),
@@ -3661,12 +3666,12 @@ impl BenchUpApp {
             }
             painter.rect(
                 group,
-                11,
-                background,
+                8,
+                controls.surface,
                 border,
                 egui::StrokeKind::Inside,
             );
-            // A press on a disabled control must not start a native title-bar drag.
+            // Presses between buttons must not start a native title-bar drag.
             ui.interact(
                 group,
                 ui.make_persistent_id(("main_section_group", numbered)),
@@ -3675,7 +3680,6 @@ impl BenchUpApp {
 
             let mut x = left + GROUP_PADDING;
             for (position, (button, label)) in entries.into_iter().enumerate() {
-                let enabled = button.enabled();
                 let selected = button == active;
                 let show_label = show_labels[index] || (selected && show_active_label);
                 let symbol = symbol_sizes[index];
@@ -3689,24 +3693,14 @@ impl BenchUpApp {
                     egui::vec2(width, height - 2. * GROUP_PADDING),
                 );
                 x = rect.right();
-                let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                if !enabled {
-                    button_ui.disable();
-                }
+                let button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 let response = button_ui.interact(
                     rect,
                     ui.make_persistent_id(("main_section", button)),
                     Sense::click_and_drag(),
                 );
                 if response.clicked() {
-                    if button == MainSection::Joinery && self.main_section != button {
-                        self.set_tool(if self.joinery.orbit { Tool::Orbit } else { Tool::Select });
-                    } else if button == MainSection::Shaping && self.main_section != button {
-                        self.set_tool(Tool::Select);
-                        self.inspector = true;
-                    }
-                    self.main_section = button;
-                    ui.ctx().request_repaint();
+                    self.switch_main_section(button, ui.ctx());
                 }
                 buttons.push((button, label, position, show_label, symbol, response));
             }
@@ -3714,13 +3708,8 @@ impl BenchUpApp {
         }
 
         for (button, _, _, _, _, response) in &buttons {
-            if *button != self.main_section && (response.hovered() || response.has_focus()) {
-                let fill = if response.hovered() {
-                    colors.hovered
-                } else {
-                    colors.surface
-                };
-                painter.rect(response.rect, 9, fill, border, egui::StrokeKind::Inside);
+            if *button != self.main_section && response.hovered() {
+                painter.rect_filled(response.rect, 6, controls.hover);
             }
         }
         if let Some((_, _, _, _, _, response)) =
@@ -3744,7 +3733,7 @@ impl BenchUpApp {
                     origin.y + edge(3, target.bottom() - origin.y),
                 ),
             );
-            painter.with_clip_rect(gap).rect_filled(indicator, 9, colors.selected);
+            painter.with_clip_rect(gap).rect_filled(indicator, 6, controls.subtle);
         }
         for (button, label, position, show_label, symbol, response) in buttons {
             let rect = response.rect;
@@ -3757,20 +3746,16 @@ impl BenchUpApp {
                     button.label(),
                 )
             });
-            if response.has_focus() {
-                painter.rect_stroke(rect, 9, Stroke::new(1., colors.muted), egui::StrokeKind::Inside);
-            }
+            controls.paint_focus(ui, &response, 6);
             let center = if show_label {
                 egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
             } else {
                 rect.center()
             };
-            let foreground = if selected {
-                colors.accent
-            } else if button.enabled() && (!dark || response.hovered()) {
-                colors.ink
+            let foreground = if selected || response.hovered() {
+                controls.ink
             } else {
-                colors.muted
+                controls.muted
             };
             if let Some(icon) = button.icon() {
                 icons::line_icon(&painter, center, icon, foreground);
@@ -3783,10 +3768,8 @@ impl BenchUpApp {
                     center.y - label.size().y / 2.,
                 );
                 painter.galley(pos, label, foreground);
-            } else if button.enabled() {
-                response.on_hover_text(button.label());
             } else {
-                response.on_disabled_hover_text(button.label());
+                response.on_hover_text(button.label());
             }
         }
     }
@@ -4002,6 +3985,8 @@ impl BenchUpApp {
             }
         } else if self.tool == Tool::PushPull && self.push_pull_new_faces {
             tr!("app.push_pull_new_faces_status")
+        } else if self.shaping_brush_profile().is_some() {
+            tr!("shaping.apply_profile")
         } else if self.tool == Tool::Rotate {
             self.rotation_status()
         } else if self.tool == Tool::Move {
@@ -4165,7 +4150,7 @@ impl BenchUpApp {
         })
     }
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
-        let colors = Palette::for_ui(ui);
+        let colors = ControlPalette::for_ui(ui);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.), Sense::click_and_drag());
         response.widget_info(|| {
@@ -4174,15 +4159,12 @@ impl BenchUpApp {
         if active || response.contains_pointer() || response.has_focus() {
             ui.painter().rect_filled(
                 rect,
-                5,
-                if active {
-                    colors.selected
-                } else {
-                    colors.hovered
-                },
+                6,
+                if active { colors.subtle } else { colors.hover },
             );
         }
-        let color = if active { colors.accent } else { colors.ink };
+        colors.paint_focus(ui, &response, 6);
+        let color = if active || response.hovered() { colors.ink } else { colors.muted };
         icons::rail_tool(
             ui.painter(),
             Rect::from_center_size(
@@ -4369,14 +4351,11 @@ impl BenchUpApp {
                 let display = formatted.strip_suffix(unit).unwrap_or(&formatted).trim_end();
                 let id = ui.make_persistent_id(("part_size_input", object_id, revision, column));
                 let colors = crate::theme::ControlPalette::for_ui(ui);
-                let focused = ui.memory(|memory| memory.has_focus(id));
+                let state = ui.read_response(id).map(|r| r.widget_state()).unwrap_or_default();
                 let value = egui::Frame::new()
                     .fill(colors.surface)
-                    .stroke(Stroke::new(
-                        1.,
-                        if focused { colors.focus } else { colors.border },
-                    ))
-                    .corner_radius(9)
+                    .stroke(colors.outline(state))
+                    .corner_radius(8)
                     .inner_margin(egui::Margin::symmetric(9, 6))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
@@ -4484,11 +4463,7 @@ impl BenchUpApp {
                 table.row(ui, "part_actions", |column, ui| {
                     let (label, icon, command) = actions[column];
                     let color = Palette::for_ui(ui).ink;
-                    let icon = egui::Atom::paint(Vec2::splat(16.), move |ui, args| {
-                        icons::sized_line_icon(ui.painter(), args.rect.center(), icon, color, 18.);
-                    });
-                    let button = egui::Button::new((icon, label))
-                        .gap(6.)
+                    let button = icons::labeled_button(icon, label, color)
                         .corner_radius(8)
                         .min_size(egui::vec2(ui.available_width(), button_height))
                         .truncate();
@@ -4813,16 +4788,15 @@ impl BenchUpApp {
             self.cancel_inspector_drag(ui.ctx());
         }
         let show_fasteners = fasteners::AVAILABLE && self.fasteners.open;
-        let show_connections = show_fasteners || self.joinery.open;
         let left_empty = self.inspector_layout.is_empty(InspectorSide::Left);
-        let right_empty = !show_connections
+        let right_empty = !show_fasteners
             && self.selected_part_id().is_none()
             && self.inspector_layout.is_empty(InspectorSide::Right);
         let dragging = self.inspector_layout.is_dragging();
         let show_left = !left_empty || dragging;
         let show_right = !right_empty || dragging;
         let width = ui.available_width();
-        if width >= 900. || (show_connections && width >= 3. * MIN_INSPECTOR_WIDTH) {
+        if width >= 900. || (show_fasteners && width >= 3. * MIN_INSPECTOR_WIDTH) {
             let minimum_width = |empty: bool| {
                 if !empty {
                     MIN_INSPECTOR_WIDTH
@@ -4989,8 +4963,6 @@ impl BenchUpApp {
         let action = part.and_then(|id| self.sidebar_part_actions(ui, id));
         if side == sidebar::InspectorSide::Right && fasteners::AVAILABLE && self.fasteners.open {
             self.automatic_fasteners_sidebar(ui);
-        } else if side == sidebar::InspectorSide::Right && self.joinery.open {
-            self.wood_joinery_sidebar(ui);
         } else {
             self.inspector_contents(ui, side);
         }
@@ -6457,6 +6429,9 @@ impl BenchUpApp {
         let view = camera.view(size);
         let p = ui.painter().with_clip_rect(rect);
         let mut themed_display = display_scene::effective_display(&self.doc.display, model, ui.visuals().dark_mode);
+        // Include the effective guide visibility in the retained scene key
+        // without changing the user's display preference when switching sections.
+        themed_display.wood_joinery = self.joint_indicators_visible();
         if joinery_parts.is_some() {
             if themed_display.face_style == benchup_core::FaceStyle::Wireframe {
                 themed_display.face_style = benchup_core::FaceStyle::Shaded;
@@ -6591,25 +6566,13 @@ impl BenchUpApp {
             .as_ref()
             .is_some_and(|key| self.scene_cache.repaint(key, &p, rect)))
         {
-            let mut emphasized_entities: BTreeSet<u64> = if let Some(parts) = &joinery_parts {
+            let emphasized_entities: BTreeSet<u64> = if let Some(parts) = &joinery_parts {
                 parts.iter().flat_map(|part| part.iter().copied()).collect()
             } else if emphasize_group {
                 model.expand_entities(&model.edit_context.into_iter().collect())
             } else {
                 BTreeSet::new()
             };
-            if stage_joint && self.joinery_dialog.separation == 0. && let Some(members) = self.joinery_edit_members() {
-                let cache_id = egui::Id::unique("joinery_adjoining_boards");
-                let stamp = (machining_revision.or(source_revision), members);
-                type Cached = ((Option<u64>,[u64;2]),BTreeSet<u64>);
-                let boards = ui.ctx().data(|d| d.get_temp::<Cached>(cache_id)).filter(|c| c.0 == stamp).map(|c|c.1)
-                    .unwrap_or_else(|| {
-                        let boards = joinery::adjoining_boards(&self.doc.model,members);
-                        ui.ctx().data_mut(|d| d.insert_temp(cache_id,(stamp,boards.clone())));
-                        boards
-                    });
-                emphasized_entities.extend(model.expand_entities(&boards));
-            }
             let selected_entities = if self.history_preview.is_some() {
                 BTreeSet::new()
             } else if let Some(edit) = self
@@ -7898,6 +7861,147 @@ impl BenchUpApp {
         }
     }
 
+    fn switch_main_section(&mut self, section: MainSection, ctx: &egui::Context) {
+        if !self.switch_section_selection(section, false) {
+            return;
+        }
+        match section {
+            MainSection::Joinery => self.resume_joinery_view(ctx),
+            MainSection::Shaping => {
+                self.set_tool(if self.router.shaping_orbit { Tool::Orbit } else { Tool::Select });
+                self.inspector = true;
+            }
+            _ => {}
+        }
+        ctx.request_repaint();
+    }
+
+    /// Explicit commands such as Duplicate need the source parts in the destination.
+    fn switch_section_selection(&mut self, section: MainSection, carry_selection: bool) -> bool {
+        if section == self.main_section {
+            return false;
+        }
+        let source = self.main_section;
+        self.sync_section_state();
+        if !self.doc.section_selections.contains_key(source.selection_key()) {
+            self.remember_section_selection();
+        }
+        self.main_section = section;
+        self.section_selection_dirty = true;
+        self.outliner_anchor = None;
+        self.selection_click = None;
+        self.hover = None;
+        self.snap = None;
+        self.view_transition = None;
+        self.touch_zoom = Default::default();
+        self.space_mouse.pivot = None;
+        self.space_mouse.last_time = None;
+        self.drawing_orbit_down = false;
+        self.drawing_orbit_pivot = None;
+        self.setting_orbit_focus = false;
+        self.gesture = None;
+        self.document_model_frame = None;
+        // Opening Cut List from Design for the first time scopes the report to its parts.
+        let initial_cut_scope = source == MainSection::Design && section == MainSection::CutList;
+        if !carry_selection && !self.restore_section_selection() && !initial_cut_scope {
+            self.selected.clear();
+            self.doc.model.edit_context = None;
+        }
+        if source == MainSection::Joinery || section == MainSection::Joinery {
+            self.joinery_dialog = Default::default();
+        }
+        self.restore_section_view();
+        true
+    }
+
+    fn remember_section_selection(&mut self) {
+        let saved = self.doc.section_selections
+            .entry(self.main_section.selection_key().into()).or_default();
+        saved.selected.clone_from(&self.doc.selection);
+        saved.context = self.doc.selection_context;
+    }
+
+    fn saved_section_view(&self, section: MainSection) -> Option<&SectionView> {
+        self.doc.section_selections.get(section.selection_key())?.view.as_ref()
+            .filter(|view| view.camera.valid() && view.orbit_focus.is_none_or(|p| p.is_finite()))
+    }
+
+    fn design_view_defaults(&self) -> Option<&SectionView> {
+        if self.main_section == MainSection::Design {
+            None
+        } else {
+            self.saved_section_view(MainSection::Design)
+        }
+    }
+
+    fn sync_section_view(&mut self) -> bool {
+        if self.project.start_open || self.storage_recovery || !self.main_section.has_modeling_tools() {
+            return false;
+        }
+        let view = SectionView::capture(&self.doc, self.orbit_origin);
+        let key = self.main_section.selection_key();
+        if self.saved_section_view(self.main_section) == Some(&view) {
+            return false;
+        }
+        let saved = self.doc.section_selections.entry(key.into()).or_insert_with(|| {
+            benchup_core::document::SectionSelection {
+                selected: self.doc.selection.clone(),
+                context: self.doc.selection_context,
+                view: None,
+            }
+        });
+        saved.view = Some(view);
+        true
+    }
+
+    fn restore_section_view(&mut self) {
+        if !self.main_section.has_modeling_tools() {
+            return;
+        }
+        // A project can open directly in Joinery. Keep its original framing
+        // as the starting point for unvisited stages before focusing a joint.
+        if self.main_section != MainSection::Design && self.saved_section_view(MainSection::Design).is_none() {
+            let view = SectionView::capture(&self.doc, self.orbit_origin);
+            self.doc.section_selections.entry(MainSection::Design.selection_key().into())
+                .or_default().view = Some(view);
+        }
+        if let Some(view) = self.saved_section_view(self.main_section)
+            .or_else(|| self.saved_section_view(MainSection::Design)).cloned()
+        {
+            view.restore_display(&mut self.doc.display);
+            self.doc.camera = view.camera;
+            self.doc.orbit_focus = view.orbit_focus;
+            self.orbit_origin = view.orbit_origin;
+        }
+    }
+
+    fn sync_section_state(&mut self) -> bool {
+        let selection_changed = self.sync_selection();
+        self.sync_section_view() || selection_changed
+    }
+
+    fn restore_initial_section_selection(&mut self) {
+        self.section_selection_dirty = false;
+        // Legacy projects store only the active selection, with no section keys.
+        if !self.doc.section_selections.is_empty() && !self.restore_section_selection() {
+            self.doc.selection.clear();
+            self.doc.selection_context = None;
+            self.doc.model.edit_context = None;
+            self.selected.clear();
+        }
+        self.restore_section_view();
+    }
+
+    fn restore_section_selection(&mut self) -> bool {
+        let Some(saved) = self.doc.section_selections.get(self.main_section.selection_key()) else {
+            return false;
+        };
+        self.doc.selection.clone_from(&saved.selected);
+        self.doc.selection_context = saved.context;
+        self.selected = Self::restore_document_selection(&mut self.doc);
+        true
+    }
+
     fn restore_document_selection(doc: &mut Document) -> BTreeSet<u64> {
         doc.selection_context = doc.selection_context.filter(|id| {
             doc.model.objects.contains_key(id)
@@ -7914,7 +8018,7 @@ impl BenchUpApp {
     /// Keep project-specific selection out of the reusable inspector preferences.
     fn sync_selection(&mut self) -> bool {
         let desired = self.shared_selection_to_remember().unwrap_or(&self.selected);
-        if self.doc.selection == *desired
+        if !self.section_selection_dirty && self.doc.selection == *desired
             && self.doc.selection_context == self.doc.model.edit_context
         {
             return false;
@@ -7926,15 +8030,19 @@ impl BenchUpApp {
                 self.doc.model.entity_in_context(*id) == Some(*id) && !self.doc.model.is_hidden(*id)
             })
             .collect();
-        let changed = self.doc.selection != selection
+        let changed = self.section_selection_dirty || self.doc.selection != selection
             || self.doc.selection_context != self.doc.model.edit_context;
         self.doc.selection = selection;
         self.doc.selection_context = self.doc.model.edit_context;
+        self.section_selection_dirty = false;
+        if changed && !self.doc.section_selections.is_empty() {
+            self.remember_section_selection();
+        }
         changed
     }
 
     fn persist_edit(&mut self) {
-        self.sync_selection();
+        self.sync_section_state();
         match storage::save_edits(&self.doc) {
             Ok(()) => {
                 self.dirty_since = None;
@@ -7950,7 +8058,7 @@ impl BenchUpApp {
         }
     }
     fn persist(&mut self) {
-        self.sync_selection();
+        self.sync_section_state();
         match storage::save(&self.doc) {
             Ok(()) => {
                 self.dirty_since = None;
@@ -8157,12 +8265,12 @@ impl eframe::App for BenchUpApp {
     }
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_inspector_preferences(storage);
-        if self.sync_selection() || self.dirty_since.is_some() {
+        if self.sync_section_state() || self.dirty_since.is_some() {
             self.persist();
         }
     }
     fn on_exit(&mut self) {
-        if self.sync_selection() || self.dirty_since.is_some() {
+        if self.sync_section_state() || self.dirty_since.is_some() {
             self.persist();
         }
         let ctx = egui::Context::default();

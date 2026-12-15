@@ -218,6 +218,67 @@ fn selection_restores_for_its_project_and_ignores_missing_or_hidden_entities() {
 }
 
 #[test]
+fn section_views_open_legacy_joinery_with_a_separate_starting_view_for_shaping() {
+    let ctx = egui::Context::default();
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.main_section = MainSection::Joinery;
+    let mut legacy = Document::default();
+    let edge = legacy.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    legacy.camera.target = DVec3::new(-2., 3., 6.);
+    legacy.camera.distance = 34.;
+    legacy.section_selections = serde_json::from_value(serde_json::json!({
+        "design": {"selected": [edge], "context": null},
+        "joinery": {"selected": [], "context": null}
+    })).unwrap();
+    let original = legacy.camera.clone();
+    app.replace_project(legacy, None, &ctx);
+    assert_eq!(app.doc.camera, original);
+    app.doc.camera.distance = 0.07;
+    app.doc.display.joinery_exploded = true;
+    app.switch_main_section(MainSection::Shaping, &ctx);
+    assert_eq!(app.doc.camera, original);
+    assert!(!app.doc.display.joinery_exploded);
+    app.switch_main_section(MainSection::Design, &ctx);
+    assert_eq!(app.selected, BTreeSet::from([edge]));
+    assert_eq!(app.doc.camera, original);
+    app.switch_main_section(MainSection::Joinery, &ctx);
+    assert_eq!(app.doc.camera.distance, 0.07);
+    assert!(app.doc.display.joinery_exploded);
+}
+
+#[test]
+fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
+    let ctx = egui::Context::default();
+    let mut doc = Document::default();
+    let sections: Vec<_> = MainSection::NUMBERED.into_iter().chain(MainSection::PLANNING)
+        .enumerate().map(|(i, section)| {
+            let start = DVec3::Y * i as f64;
+            (section, doc.model.add_edge(start, start + DVec3::X).unwrap())
+        }).collect();
+    let mut app = BenchUpApp::with_document(doc, None, true);
+    for &(section, id) in &sections {
+        app.switch_main_section(section, &ctx);
+        app.selected = BTreeSet::from([id]);
+    }
+    for &(section, id) in sections.iter().rev() {
+        app.switch_main_section(section, &ctx);
+        assert_eq!(app.selected, BTreeSet::from([id]), "{section:?}");
+    }
+    app.selected.clear();
+    app.doc.model.hidden.insert(sections[1].1);
+    app.doc.model.edges.remove(&sections[2].1);
+    for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Design] {
+        app.switch_main_section(section, &ctx);
+        assert!(app.selected.is_empty(), "{section:?}");
+    }
+    app.switch_main_section(MainSection::Plan, &ctx);
+    assert_eq!(app.selected, BTreeSet::from([sections[5].1]));
+    app.replace_project(Document::default(), None, &ctx);
+    assert!(app.doc.section_selections.is_empty());
+    assert!(app.selected.is_empty());
+}
+
+#[test]
 fn nested_selection_restores_its_editing_context_and_discards_invalid_contexts() {
     let mut doc = Document::default();
     let edge = doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
@@ -322,6 +383,33 @@ fn selection_changes_save_immediately_without_model_edits_or_preference_storage(
     let restarted = BenchUpApp::with_document(storage::load().unwrap().unwrap(), None, true);
     assert_eq!(restarted.doc.model.edit_context, Some(group));
     assert_eq!(restarted.selected, BTreeSet::from([child]));
+    app.switch_main_section(MainSection::Shaping, &ctx);
+    assert!(app.selected.is_empty());
+    assert_eq!(app.doc.model.edit_context, None);
+    app.selected.insert(b);
+    app.persist_inspector_changes(&ctx, None, false);
+    // A later camera or display-only change must update the recovery overlay
+    // even when both the selection and the model are unchanged.
+    app.doc.camera.target = DVec3::new(1., 2., 3.);
+    app.doc.camera.distance = 3.25;
+    app.doc.display.x_ray = true;
+    app.doc.orbit_focus = Some(DVec3::Y);
+    app.orbit_origin = sidebar::OrbitOrigin::Focused;
+    let shaping = SectionView::capture(&app.doc, app.orbit_origin);
+    app.persist_inspector_changes(&ctx, None, false);
+    let saved = storage::load().unwrap().unwrap();
+    assert_eq!(saved.selection, BTreeSet::from([b]));
+    let mut restored = BenchUpApp::with_document(saved, None, true);
+    restored.restore_initial_section_selection();
+    assert_eq!(restored.selected, BTreeSet::from([child]));
+    assert_eq!(restored.doc.model.edit_context, Some(group));
+    restored.switch_main_section(MainSection::Shaping, &ctx);
+    assert_eq!(SectionView::capture(&restored.doc, restored.orbit_origin), shaping);
+    assert_eq!(restored.selected, BTreeSet::from([b]));
+    assert_eq!(restored.doc.model.edit_context, None);
+    app.switch_main_section(MainSection::Design, &ctx);
+    assert_eq!(app.selected, BTreeSet::from([child]));
+    assert_eq!(app.doc.model.edit_context, Some(group));
     app.close_edit_context(&ctx);
     app.persist_inspector_changes(&ctx, None, false);
     assert_eq!(storage::load().unwrap().unwrap().selection_context, None);

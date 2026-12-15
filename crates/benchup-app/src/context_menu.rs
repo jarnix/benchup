@@ -6,7 +6,6 @@ use super::*;
 pub(super) enum ContextAction {
     Rename,
     AutomaticFasteners,
-    #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
     WoodJoinery,
     EditText,
     EditObject,
@@ -38,10 +37,10 @@ impl BenchUpApp {
     pub(super) fn context_action(&mut self, ctx: &egui::Context, action: ContextAction) {
         use ContextAction::*;
         // Placement needs a laid-out modeling viewport for picking and projection.
-        if self.main_section == MainSection::CutList
+        if matches!(self.main_section, MainSection::CutList | MainSection::Estimate)
             && matches!(action, Duplicate | Paste | AutomaticFasteners)
         {
-            self.main_section = MainSection::Design;
+            self.switch_section_selection(MainSection::Design, true);
             self.pending_viewport_action = Some(action);
             ctx.request_repaint();
             return;
@@ -255,7 +254,7 @@ impl BenchUpApp {
             |ui| {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(padding, 0))
-                    .show(ui, |ui| ui.checkbox(checked, label))
+                    .show(ui, |ui| ui.control_checkbox(checked, label))
                     .inner
             },
         );
@@ -396,6 +395,16 @@ impl BenchUpApp {
         item(ui, tr!("context_menu.ungroup"), editable && groups, ContextAction::Ungroup);
         item(ui, tr!("context_menu.explode"), editable && objects, ContextAction::Explode);
         ui.separator();
+        if matches!(self.main_section, MainSection::Design | MainSection::Shaping)
+            && let Some(members) = self.selected_fastener_pair(ui.ctx())
+        {
+            let label = self.saved_joint_for_pair(members).map_or_else(
+                || tr!("joinery.create_joinery").to_owned(),
+                |id| tr!("joinery.edit_wood_joint", id = id),
+            );
+            item(ui, &label, true, ContextAction::WoodJoinery);
+            ui.separator();
+        }
         if fasteners::AVAILABLE {
             let pair_editable = self.selected_fastener_pair(ui.ctx()).is_some();
             item(ui, tr!("context_menu.automatic_fasteners"), pair_editable, ContextAction::AutomaticFasteners);

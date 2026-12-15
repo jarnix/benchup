@@ -950,7 +950,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Joinery" | "Shaping" | "Cut list" | "Drawings" | "Plan"), "{label}");
+            assert!(!node.is_disabled(), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -965,6 +965,12 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             );
             let previous = h.app.main_section;
             h.click(center);
+            if label == "Estimate" {
+                assert_eq!(h.app.main_section, MainSection::Estimate);
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                text_position(&h.frame(vec![], egui::Modifiers::NONE), tr!("sidebar.time_cost_estimates"));
+                continue;
+            }
             if label == "Drawings" {
                 assert_eq!(h.app.main_section, MainSection::Drawings);
                 assert_eq!(h.app.viewport, Rect::NOTHING);
@@ -1001,7 +1007,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 assert_eq!(h.app.tool, tool);
                 let content = h.frame(vec![], egui::Modifiers::NONE);
                 text_position(&content, tr!("cutting_view.lead"));
-                text_position(&content, tr!("projects.generate_pdf"));
+                text_position(&content, tr!("common.export_pdf"));
                 let rotation = h.app.project.cutting_plan_layout.allow_rotation;
                 h.click(text_position(&content, tr!("projects.allow_rotating_pieces_90_degrees")));
                 assert_ne!(h.app.project.cutting_plan_layout.allow_rotation, rotation);
@@ -1039,11 +1045,66 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     h.click(text_position(&output,tr!("screenshots.front")));
     assert!(!h.app.doc.drawings.sheets[1].views[1]);
     assert!(h.app.doc.drawings.sheets[0].views[1]);
-    let output = h.frame(vec![],egui::Modifiers::NONE);
-    h.click(text_position(&output,tr!("common.remove")));
+    let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Walnut stile"));
+    h.click(remove);
     assert_eq!(h.app.doc.drawings.sheets.len(),1);
     assert!(h.app.project.modified);
     assert_eq!(h.app.doc.model.edges.len(),1);
+}
+
+#[test]
+fn shaping_tool_tiles_apply_the_chosen_profile_to_the_next_edge() {
+    for profile in router::SHAPING_PROFILES {
+        let mut h = Harness::new();
+        h.app.main_section = MainSection::Shaping;
+        ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(1., 1., 0.2));
+        h.app.doc.camera = Camera {
+            target: DVec3::new(0.5, 0.5, 0.1),
+            distance: 3.,
+            ..Default::default()
+        };
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        for tool in [Tool::Router, Tool::Arc, Tool::Freehand, Tool::Circle, Tool::PushPull] {
+            text_position(&output, tool.label());
+        }
+        h.click(text_position(&output, profile.label()));
+        assert_eq!(h.app.tool, Tool::Router);
+        assert!(h.app.router.brush);
+        assert_eq!(h.app.router.settings.profile, profile);
+        assert!(h.app.doc.history.is_empty());
+        h.click(h.at(DVec3::new(0.5, 0., 0.2)));
+        assert_eq!(h.app.tool, Tool::Select);
+        assert_eq!(h.app.doc.model.routes.len(), 1, "{profile:?}");
+        assert_eq!(h.app.doc.model.routes.values().next().unwrap().profile, profile);
+        assert_eq!(h.app.doc.history.position(), 1);
+    }
+}
+
+#[test]
+fn shaping_search_targets_routes_even_with_outliner_saved_open() {
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Shaping;
+    sidebar::set_section_open(&h.ctx, "shaping/outliner", true);
+    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.app.doc.model.routes.insert(edge, Default::default());
+    h.frame(vec![], egui::Modifiers::NONE);
+    let modifiers = egui::Modifiers::CTRL;
+    h.frame(
+        vec![egui::Event::Key {
+            key: Key::F,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+        modifiers,
+    );
+    let output = h.frame(vec![egui::Event::Text("test".into())], egui::Modifiers::NONE);
+    assert!(find_text_position(&output, tr!("sidebar.outliner")).is_none());
+    assert_eq!(h.app.shaping_filter, "test");
+    assert!(h.app.outliner_filter.is_empty());
+    assert!(!h.app.focus_outliner_search);
 }
 
 #[test]
@@ -1072,6 +1133,38 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
     assert!(!h.app.doc.model.routes.contains_key(&edge));
     h.app.navigate_history(&h.ctx, 0);
     assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Chamfer);
+}
+
+#[test]
+fn drawings_sheet_title_inclusion_and_trash_are_independent() {
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Drawings;
+    for title in ["Rear assembly", "Side assembly"] {
+        h.app.doc.drawings.sheets.push(benchup_core::DrawingSheet {
+            title: title.into(),
+            ..Default::default()
+        });
+    }
+    let include = accessible_control_position(&mut h, &format!("{} · Rear assembly", tr!("drawings.include")));
+    let trash = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Rear assembly"));
+    assert!(trash.x > include.x && (trash.y - include.y).abs() < 1.);
+    h.click(include);
+    assert!(!h.app.doc.drawings.sheets[1].included);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("screenshots.front")));
+    assert!(!h.app.doc.drawings.sheets[0].views[1]);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Rear assembly"));
+    assert!(!h.app.doc.drawings.sheets[1].included);
+    assert_eq!(h.app.doc.drawings.sheets.len(), 3);
+    let first = accessible_control_position(&mut h, &tr!("tag_menu.delete", tr!("drawings.assembly")));
+    h.click(first);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("screenshots.front")));
+    assert_eq!(h.app.doc.drawings.sheets.len(), 2);
+    assert_eq!(h.app.doc.drawings.sheets[0].title, "Rear assembly");
+    assert!(!h.app.doc.drawings.sheets[0].views[1]);
+    assert!(h.app.doc.drawings.sheets[1].views[1]);
 }
 
 #[test]
@@ -1116,7 +1209,7 @@ fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
-    let fill = Palette::for_painter(&h.ctx.layer_painter(egui::LayerId::background())).selected;
+    let fill = ControlPalette::new(h.ctx.global_style().visuals.dark_mode).subtle;
     let indicator = |output: egui::FullOutput| {
         let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
@@ -2750,6 +2843,110 @@ fn eraser_sweep_is_one_undo_step_and_ui_panels_never_draw() {
 }
 
 #[test]
+fn section_views_follow_number_keys_through_planning_without_sharing_modes_or_pivots() {
+    let mut h = Harness::new();
+    let view = |h: &Harness| SectionView::capture(&h.app.doc, h.app.orbit_origin);
+    h.app.doc.camera.target = DVec3::new(2., -3., 4.);
+    h.app.doc.camera.distance = 20.;
+    h.app.doc.camera.fov = 1.1;
+    h.app.doc.camera.projection = benchup_core::Projection::Parallel;
+    h.app.doc.orbit_focus = Some(DVec3::X);
+    h.app.orbit_origin = sidebar::OrbitOrigin::Focused;
+    h.app.doc.display.grain_direction = false;
+    let design = view(&h);
+
+    h.key(Key::Num2);
+    h.app.doc.camera = Camera {
+        target: DVec3::splat(0.2), distance: 0.25, yaw: 2.1, pitch: 0.3, ..Default::default()
+    };
+    h.app.doc.orbit_focus = None;
+    h.app.orbit_origin = sidebar::OrbitOrigin::View;
+    h.app.doc.display.x_ray = true;
+    h.app.doc.display.joinery_exploded = true;
+    h.app.doc.display.joinery_preview = false;
+    let joinery = view(&h);
+    h.app.switch_main_section(MainSection::Plan, &h.ctx);
+    h.key(Key::Num3);
+    assert_eq!(view(&h), design, "first visit starts from Design");
+    h.app.doc.camera.orbit(DVec2::new(-80., 60.));
+    h.app.doc.camera.distance = 6.;
+    h.app.doc.orbit_focus = Some(DVec3::Y);
+    h.app.doc.display.grain_direction = true;
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Monochrome;
+    let shaping = view(&h);
+    h.app.doc.display.units.length = benchup_core::LengthUnit::Inches;
+    h.app.doc.display.grid = false;
+    for stage in MainSection::PLANNING {
+        h.app.switch_main_section(stage, &h.ctx);
+        for (key, expected) in [(Key::Num2, &joinery), (Key::Num1, &design), (Key::Num3, &shaping)] {
+            h.key(key);
+            assert_eq!(&view(&h), expected);
+            assert_eq!(h.app.doc.display.units.length, benchup_core::LengthUnit::Inches);
+            assert!(!h.app.doc.display.grid);
+        }
+    }
+    assert!(!h.app.project.modified);
+    assert!(h.app.doc.history.is_empty());
+}
+
+#[test]
+fn numbered_section_shortcuts_use_the_top_bar_transitions() {
+    let mut h = Harness::new();
+    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.app.selected.insert(edge);
+    h.app.joinery.orbit = true;
+    h.key(Key::Num2);
+    assert_eq!(h.app.main_section, MainSection::Joinery);
+    assert_eq!(h.app.tool, Tool::Orbit);
+    assert!(h.app.selected.is_empty());
+
+    h.app.inspector = false;
+    h.app.router.shaping_orbit = false;
+    h.key(Key::Num3);
+    assert_eq!(h.app.main_section, MainSection::Shaping);
+    assert_eq!(h.app.tool, Tool::Select);
+    assert!(h.app.inspector);
+    h.key(Key::Num1);
+    assert_eq!(h.app.main_section, MainSection::Design);
+    assert_eq!(h.app.selected, BTreeSet::from([edge]));
+
+    for section in MainSection::PLANNING {
+        h.app.switch_main_section(section, &h.ctx);
+        h.key(Key::Num1);
+        assert_eq!(h.app.main_section, MainSection::Design, "{section:?}");
+    }
+    assert!(!h.app.project.modified);
+    assert!(h.app.doc.history.is_empty());
+}
+
+#[test]
+fn numbered_section_shortcuts_respect_modifiers_dialogs_start_and_existing_bindings() {
+    let mut h = Harness::new();
+    for modifiers in [egui::Modifiers::CTRL, egui::Modifiers::COMMAND, egui::Modifiers::ALT, egui::Modifiers::SHIFT] {
+        let events = [true, false].map(|pressed| egui::Event::Key {
+            key: Key::Num2, physical_key: None, pressed, repeat: false, modifiers,
+        });
+        h.frame(events.into(), modifiers);
+        assert_eq!(h.app.main_section, MainSection::Design);
+    }
+    h.app.general_settings.volume.hotkey = Some("2".into());
+    let visible = h.app.general_settings.volume.visible;
+    h.key(Key::Num2);
+    assert_eq!(h.app.general_settings.volume.visible, !visible);
+    assert_eq!(h.app.main_section, MainSection::Design);
+
+    h.app.project.start_open = true;
+    h.key(Key::Num3);
+    assert_eq!(h.app.main_section, MainSection::Design);
+    h.app.project.start_open = false;
+    crate::system_info::open(&h.ctx);
+    h.frame(vec![], egui::Modifiers::NONE);
+    assert!(h.ctx.memory(|memory| memory.top_modal_layer().is_some()));
+    h.key(Key::Num3);
+    assert_eq!(h.app.main_section, MainSection::Design);
+}
+
+#[test]
 fn model_name_is_read_only_and_does_not_capture_tool_shortcuts() {
     let mut h = Harness::new();
     let name = h.app.doc.name.clone();
@@ -2822,6 +3019,33 @@ fn gpu_renders_individual_display_options() {
 #[ignore = "Requires a GPU adapter; writes target/qa/shaping.png for visual inspection"]
 fn gpu_renders_shaping_workspace() {
     render_snapshots(gpu_test_state(), false, Some("shaping"));
+}
+
+#[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/shaping-profiles.png"]
+fn gpu_renders_shaping_profiles() {
+    render_snapshots(gpu_test_state(), false, Some("shaping-profiles"));
+}
+
+#[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/joinery.png"]
+fn gpu_renders_joinery_workspace() {
+    render_snapshots(gpu_test_state(), false, Some("joinery"));
+}
+
+#[test]
+#[ignore = "Requires a GPU adapter and BENCHUP_SELECTION_QA_PROJECT"]
+fn gpu_restores_large_project_selection_across_sections() {
+    render_snapshots(gpu_test_state(), false, Some("section-selection"));
+}
+
+#[test]
+#[ignore = "Requires a GPU adapter and BENCHUP_SELECTION_QA_PROJECT"]
+fn gpu_renders_section_orbit_controls() {
+    let state = gpu_test_state();
+    for snapshot in ["joinery-orbit", "shaping-orbit"] {
+        render_snapshots(state.clone(), false, Some(snapshot));
+    }
 }
 
 fn gpu_test_state() -> eframe::egui_wgpu::RenderState {
@@ -3197,6 +3421,45 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         let snapshot = snapshot.as_str();
         if audit {
             app = feature_audit::render_workspace(snapshot);
+        }
+        if matches!(snapshot, "section-selection" | "joinery-orbit" | "shaping-orbit") {
+            let path = std::env::var_os("BENCHUP_SELECTION_QA_PROJECT").unwrap();
+            let doc = crate::project_files::decode(&std::fs::read(path).unwrap()).unwrap();
+            app = BenchUpApp::with_document(doc, None, true);
+            app.navigate_context(None, &ctx);
+            let root = *app.doc.model.objects.keys().find(|&&id| {
+                app.doc.model.parent(id).is_none() && !app.doc.model.is_hidden(id)
+            }).expect("QA project needs a visible top-level object");
+            if snapshot != "section-selection" {
+                let section = if snapshot == "joinery-orbit" { MainSection::Joinery } else { MainSection::Shaping };
+                app.switch_main_section(section, &ctx);
+                app.set_tool(Tool::Orbit);
+            }
+            app.selected.clear();
+            if snapshot != "joinery-orbit" {
+                app.selected.insert(root);
+            }
+        }
+        if snapshot == "joinery" {
+            use benchup_core::connections::{Connection, ConnectionOperation};
+            let model = &mut app.doc.model;
+            let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+            let leg = ui_solid_box(model, DVec3::X * 0.25, DVec3::new(0.55, 0.1, 0.04));
+            model.objects.get_mut(&rail).unwrap().name = "Rail".into();
+            model.objects.get_mut(&leg).unwrap().name = "Leg".into();
+            model.add_connection(Connection {
+                members: [rail, leg], entry_face: None,
+                operation: ConnectionOperation::Joinery(Default::default()),
+            }).unwrap();
+            app.switch_main_section(MainSection::Joinery, &ctx);
+            app.viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 760.));
+            app.selected = BTreeSet::from([rail, leg]);
+            app.open_joinery(&ctx);
+            app.view_transition = None;
+        }
+        if snapshot == "shaping-profiles" {
+            app = BenchUpApp::with_document(shaping_profiles_document(), None, true);
+            app.main_section = MainSection::Shaping;
         }
         if snapshot == "shaping" {
             use benchup_core::router::{Profile, Settings};
@@ -3649,7 +3912,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         }
         let (width, height) = if snapshot == "compact" {
             (900_u32, 600_u32)
-        } else if matches!(snapshot, "shaping" | "workshop-plan") {
+        } else if matches!(snapshot, "shaping" | "shaping-profiles" | "workshop-plan") {
             (1870, 1025)
         } else {
             (1440_u32, 900_u32)
@@ -3710,6 +3973,13 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         for frame in 0..4 {
             time += 0.1;
             app.dirty_since = None; // Snapshot edits must not write a user's saved model.
+            if snapshot == "section-selection" {
+                let section = [MainSection::Design, MainSection::Joinery, MainSection::Shaping, MainSection::Design][frame];
+                let start = std::time::Instant::now();
+                app.switch_main_section(section, &ctx);
+                eprintln!("Restoring {section:?} took {:?}", start.elapsed());
+                assert_eq!(app.selected.len(), usize::from(section == MainSection::Design));
+            }
             let events = if let Some(point) = rail_menu_point.filter(|_| frame < 2) {
                 vec![
                     egui::Event::PointerMoved(point),
@@ -6115,7 +6385,11 @@ fn joints_section_opens_the_selected_parts_saved_joint() {
     assert!(text_position(&output, "JOINTS").y < row.y);
     h.click(row);
     assert_eq!(h.app.selected, pair);
-    assert!(h.app.joinery.open);
+    assert_eq!(h.app.main_section, MainSection::Joinery);
+    assert_eq!(h.app.joinery_edit_members(), Some([top, leg]));
+    assert_eq!(h.app.tool, Tool::Orbit);
+    h.app.switch_main_section(MainSection::Design, &h.ctx);
+    assert_eq!(h.app.selected, BTreeSet::from([top]));
     assert_eq!(h.app.doc.model, before);
     assert!(!h.app.project.modified);
 }

@@ -1242,7 +1242,7 @@ impl BenchUpApp {
             self.inspector_order = layout.order();
         }
         layout.visibility = SectionVisibility {
-            face_style: self.doc.display.face_style,
+
             show_router: self.tool == Tool::Router || self.router_editor.active,
         };
         layout.begin(ui);
@@ -1332,9 +1332,20 @@ impl DockSection for InspectorSection {
 }
 
 impl SectionContents<InspectorSection> for BenchUpApp {
+    fn sidebar_list(&self, section: InspectorSection) -> Option<SidebarList<Self>> {
+        if section == InspectorSection::Joints {
+            return Some(SidebarList::new(section, self.selected_joint_ids().len(), |app: &mut Self| {
+                ListSearch::new("design/joints/search", tr!("joinery.find_joint"), &mut app.joinery.selected_joints_search)
+            }));
+        }
+        (section == InspectorSection::Outliner).then(|| SidebarList::new(
+            section, self.doc.model.objects.len(), BenchUpApp::parts_search_input,
+        ))
+    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: InspectorSection, fill_pane: bool) {
         match section {
-            InspectorSection::Outliner => self.outliner_contents(ui, fill_pane),
+            InspectorSection::Outliner => self.outliner_rows(ui, fill_pane, None),
             InspectorSection::EntityInfo => self.entity_info_contents(ui),
             InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
             InspectorSection::Materials => self.materials_contents(ui),
@@ -1352,14 +1363,6 @@ impl SectionContents<InspectorSection> for BenchUpApp {
             | InspectorSection::View
             | InspectorSection::Fasteners
             | InspectorSection::Appearance => {}
-        }
-    }
-
-    fn section_count(&self, section: InspectorSection) -> Option<usize> {
-        match section {
-            InspectorSection::Outliner => Some(self.doc.model.objects.len()),
-            InspectorSection::Joints => Some(self.selected_joint_ids().len()),
-            _ => None,
         }
     }
 
@@ -1424,6 +1427,53 @@ impl SectionContents<InspectorSection> for BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_list_search_matches_across_design_joinery_and_shaping() {
+        use crate::app::{joinery_stage::JoinerySection, shaping_stage::ShapingSection};
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let mut expected = None;
+            for (stage, id, hint) in [
+                (MainSection::Design, OUTLINER_SEARCH_ID, tr!("design.find_part")),
+                (MainSection::Joinery, "joinery_stage/search", tr!("joinery.find_joint")),
+                (MainSection::Shaping, shaping_stage::ROUTES_SEARCH_ID, tr!("shaping.search_routes")),
+            ] {
+                let ctx = egui::Context::default();
+                crate::theme::apply(&ctx);
+                ctx.set_theme(theme);
+                let mut app = BenchUpApp::with_document(Document::default(), None, true);
+                app.main_section = stage;
+                let mut header = Rect::NOTHING;
+                let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                    let pos = ui.cursor().min;
+                    header = match stage {
+                        MainSection::Design => section_panel(ui, &mut app, InspectorSection::Outliner, pos, 360., None, false),
+                        MainSection::Joinery => section_panel(ui, &mut app, JoinerySection::Joints, pos, 360., None, false),
+                        MainSection::Shaping => section_panel(ui, &mut app, ShapingSection::Routes, pos, 360., None, false),
+                        _ => unreachable!(),
+                    }.0.rect;
+                });
+                let search = ctx.read_response(egui::Id::unique(id)).unwrap().rect;
+                let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == hint => Some(text),
+                    _ => None,
+                }).expect("translated search hint");
+                let frame = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect == search => Some(rect),
+                    _ => None,
+                }).expect("search field background");
+                let format = &text.galley.job.sections[0].format;
+                let appearance = (search.size(), search.min - header.left_bottom(),
+                    text.pos - search.min, format.font_id.clone(), format.color,
+                    frame.fill, frame.corner_radius, frame.stroke);
+                if let Some(expected) = &expected {
+                    assert_eq!(&appearance, expected, "{stage:?} in {theme:?}");
+                } else {
+                    expected = Some(appearance);
+                }
+            }
+        }
+    }
 
     #[test]
     fn hidden_sections_leave_no_empty_split_and_keep_their_saved_placement() {
@@ -2485,6 +2535,35 @@ mod tests {
         }
 
         #[test]
+        fn shaping_hides_legacy_sections_without_leaving_an_empty_split() {
+            use crate::app::shaping_stage::ShapingSection::*;
+            let saved = SidebarDocking {
+                left: Some(DockLayout::stack(&[Routes])),
+                right: Some(DockLayout::Split {
+                    id: 1,
+                    horizontal: false,
+                    ratio: 0.4,
+                    first: Box::new(DockLayout::stack(&[History, CrossSection, Outliner])),
+                    second: Box::new(DockLayout::Stack {
+                        id: 2,
+                        sections: vec![Editor, Tools, Estimate],
+                    }),
+                }),
+            };
+            let mut layout = SidebarLayout::restore_stage(&saved);
+            let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.));
+            let side = InspectorSide::Right;
+            let _ = egui::Context::default().run_test_ui(egui::RawInput::default(), |ui| {
+                let mut panes = Vec::new();
+                layout.dock_mut(side).panes(ui, side, rect, &mut panes, false, ());
+                assert_eq!(panes.len(), 1);
+                assert_eq!(panes[0].rect, rect);
+                assert_eq!(panes[0].sections, [Editor, Tools, Estimate]);
+            });
+            assert_eq!(layout.saved(), saved);
+        }
+
+        #[test]
         fn shaping_layout_saves_without_a_model_edit_and_preserves_other_stages() {
             use crate::app::shaping_stage::ShapingSection::*;
             let ctx = egui::Context::default();
@@ -2505,7 +2584,8 @@ mod tests {
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
             assert_eq!(restored.shaping_filter, "Roundover");
-            assert_eq!(restored.shaping_sidebar.areas(InspectorSide::Left), [vec![Routes, Editor, Outliner]]);
+            assert!(!Outliner.visible(()));
+            assert_eq!(restored.shaping_sidebar.areas(InspectorSide::Left), [vec![Routes, Outliner, Editor]]);
             assert_eq!(restored.inspector_layout.saved(), app.inspector_layout.saved());
             assert_eq!(restored.joinery_sidebar.saved(), app.joinery_sidebar.saved());
             assert_eq!(restored.cut_list_sidebar.saved(), app.cut_list_sidebar.saved());

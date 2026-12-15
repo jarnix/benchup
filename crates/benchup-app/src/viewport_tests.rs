@@ -108,6 +108,76 @@ fn parts_grouping_is_outside_viewport_camera_controls() {
 }
 
 #[test]
+fn joinery_rail_only_shows_select_and_orbit_and_remembers_clicks() {
+    check_navigation_rail(MainSection::Joinery);
+}
+
+#[test]
+fn shaping_rail_only_shows_select_and_orbit_and_remembers_clicks() {
+    check_navigation_rail(MainSection::Shaping);
+}
+
+fn check_navigation_rail(section: MainSection) {
+    let mut harness = UiHarness::new();
+    harness.app.drop_rail_tool(
+        tool_rail::RailDrag::Slot(Tool::Orbit),
+        tool_rail::RailDrop::Group(Tool::Move, 1),
+    );
+    let design_groups = harness.app.rail_groups.clone();
+    let design_rail = harness.app.tool_rail_rect(harness.app.viewport).unwrap();
+    harness.app.main_section = section;
+    harness.frame(vec![]);
+    let rail = harness.app.tool_rail_rect(harness.app.viewport).unwrap();
+    let output = harness.frame(vec![]);
+    let labels: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if rail.contains(text.pos) => Some(text.galley.job.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, [Tool::Select.label(), Tool::Orbit.label()]);
+    assert_eq!(rail.center(), design_rail.center());
+    assert!(rail.width() < design_rail.width());
+    let mut storage = MemoryStorage::default();
+    for tool in [Tool::Orbit, Tool::Select] {
+        let button = harness.label_in(tool.label(), rail);
+        harness.click(button);
+        assert_eq!(harness.app.tool, tool);
+        assert_eq!(harness.app.rail_groups, design_groups);
+        assert!(!harness.app.project.modified);
+        harness.app.persist_inspector_changes(&harness.ctx, Some(&mut storage), false);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.main_section, section);
+        assert_eq!(restored.tool, tool);
+        assert_eq!(restored.joinery.orbit, section == MainSection::Joinery && tool == Tool::Orbit);
+        assert_eq!(restored.router.shaping_orbit, section == MainSection::Shaping && tool == Tool::Orbit);
+        assert_eq!(restored.rail_groups, design_groups);
+    }
+    harness.app.main_section = MainSection::Design;
+    assert_eq!(harness.app.tool_rail_rect(harness.app.viewport), Some(design_rail));
+}
+
+#[test]
+fn joinery_view_controls_follow_the_camera_buttons_in_one_row() {
+    let mut h = UiHarness::new();
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    h.frame(vec![]);
+    let viewport = h.app.viewport;
+    let positions = ["3D", "Front", "Side", "Top", "See inside", "Solid", "Explode"]
+        .map(|label| h.label_in(label, viewport));
+    for pair in positions.windows(2) {
+        assert!(pair[0].x < pair[1].x && (pair[0].y - pair[1].y).abs() < 2., "{positions:?}");
+    }
+    h.click(positions[4]);
+    assert!(h.app.doc.display.x_ray);
+    h.click(positions[5]);
+    assert!(!h.app.doc.display.x_ray);
+}
+
+#[test]
 fn materials_appearance_keeps_the_design_tool_active() {
     let mut harness = UiHarness::new();
     harness.app.set_tool(Tool::Move);
@@ -395,6 +465,98 @@ fn quick_view_buttons_switch_projection_and_restore_through_preferences() {
     let button = harness.label_in("3D", rect);
     harness.click(button);
     assert_eq!(harness.app.doc.camera, camera);
+}
+
+#[test]
+fn section_orbit_controls_follow_the_tool_and_selection() {
+    for section in [MainSection::Joinery, MainSection::Shaping] {
+        let mut h = UiHarness::new();
+        h.app.switch_main_section(section, &h.ctx);
+        let edge = h.app.doc.model.add_edge(DVec3::X, DVec3::Y).unwrap();
+        for (tool, selected) in [(Tool::Select, false), (Tool::Orbit, false), (Tool::Orbit, true)] {
+            h.app.set_tool(tool);
+            if selected {
+                h.app.selected.insert(edge);
+                h.app.setting_orbit_focus = true;
+            }
+            h.frame(vec![]);
+            let output = h.frame(vec![]);
+            let visible = tool == Tool::Orbit && (!selected || section == MainSection::Shaping);
+            for label in [tr!("orbit.set_focus"), h.app.orbit_origin.label()] {
+                assert_eq!(output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(t) if t.galley.job.text == label)
+                }), visible, "{section:?}, {tool:?}, {selected}, {label}");
+            }
+            if selected {
+                assert_eq!(h.app.setting_orbit_focus, visible);
+            }
+        }
+    }
+}
+
+#[test]
+fn section_orbit_controls_choose_a_pivot_and_place_independent_focus_points() {
+    use sidebar::OrbitOrigin;
+    let mut h = UiHarness::new();
+    let edge = h.app.doc.model.add_edge(DVec3::X, DVec3::Y).unwrap();
+    h.app.doc.model.add_edge(-DVec3::X, -DVec3::Y).unwrap();
+    let viewport = h.app.viewport;
+    for (section, point) in [(MainSection::Joinery, DVec3::X), (MainSection::Shaping, DVec3::Y)] {
+        h.app.switch_main_section(section, &h.ctx);
+        h.app.set_tool(Tool::Orbit);
+        if section == MainSection::Shaping {
+            h.app.selected.insert(edge);
+        }
+        h.frame(vec![]);
+        let pivot = h.label_in(h.app.orbit_origin.label(), viewport);
+        h.click(pivot);
+        h.frame(vec![]);
+        for origin in OrbitOrigin::ALL {
+            h.label_in(origin.label(), viewport);
+        }
+        let selection = h.label_in(OrbitOrigin::Selection.label(), viewport);
+        h.click(selection);
+        assert_eq!(h.app.orbit_origin, OrbitOrigin::Selection);
+        let center = if section == MainSection::Shaping { (DVec3::X + DVec3::Y) * 0.5 } else { DVec3::ZERO };
+        assert_eq!(h.app.orbit_center(), center);
+        h.frame(vec![]);
+        let focus = h.label_in(tr!("orbit.set_focus"), viewport);
+        h.click(focus);
+        assert!(h.app.setting_orbit_focus);
+        h.click(viewport.min + pv(h.app.doc.camera.project(point, dv(viewport.size())).unwrap()));
+        assert!(!h.app.setting_orbit_focus);
+        assert_eq!(h.app.orbit_origin, OrbitOrigin::Focused);
+        assert!(h.app.orbit_center().distance(point) < 1e-6);
+    }
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    assert!(h.app.orbit_center().distance(DVec3::X) < 1e-6);
+}
+
+#[test]
+fn section_orbit_controls_clear_the_view_buttons_and_profile_when_wrapping() {
+    for section in [MainSection::Joinery, MainSection::Shaping] {
+        let mut h = UiHarness::new();
+        h.app.switch_main_section(section, &h.ctx);
+        h.app.set_tool(Tool::Orbit);
+        if section == MainSection::Shaping {
+            let edge = h.app.doc.model.add_edge(DVec3::X, DVec3::Y).unwrap();
+            h.app.doc.model.routes.insert(edge, Default::default());
+            h.app.selected.insert(edge);
+        }
+        for width in [1000., 520.] {
+            h.size.x = width;
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let area = |id: &'static str| h.ctx.memory(|m| m.area_rect(egui::Id::unique(id))).unwrap();
+            let views = area("viewport-quick-views");
+            let options = area("viewport-design-appearance");
+            assert!(!views.intersects(options), "{section:?} {views:?} {options:?}");
+            if section == MainSection::Shaping {
+                assert!(area("shaping/profile-section").top() > options.bottom());
+            }
+        }
+    }
 }
 
 #[test]

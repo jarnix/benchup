@@ -259,7 +259,8 @@ impl BenchUpApp {
             }
         }
         doc.display.group_emphasis = self.doc.display.group_emphasis;
-        doc.display.grain_direction = self.doc.display.grain_direction;
+        doc.display.grain_direction = self.design_view_defaults()
+            .map_or(self.doc.display.grain_direction, |view| view.grain_direction);
         doc.display.router_preview = self.doc.display.router_preview;
         doc.display.environment_horizon = self.doc.display.environment_horizon;
         doc.display.ground_shadow = self.doc.display.ground_shadow;
@@ -273,6 +274,7 @@ impl BenchUpApp {
         if let Some((_, paint_target)) = self.tool_before_materials.take() {
             self.paint_target = paint_target;
         }
+        let joinery_orbit = self.joinery.orbit;
         self.set_tool(Tool::Select);
         egui::DragAndDrop::clear_payload(ctx);
         storage::invalidate_selection_source();
@@ -282,6 +284,14 @@ impl BenchUpApp {
         self.view_transition = None;
         self.touch_zoom = Default::default();
         self.selected = Self::restore_document_selection(&mut self.doc);
+        self.restore_initial_section_selection();
+        self.project.cut_scope = None;
+        self.project.cut_list = Default::default();
+        self.joinery_dialog = Default::default();
+        if self.main_section == MainSection::Joinery {
+            self.joinery.orbit = joinery_orbit;
+            self.resume_joinery_view(ctx);
+        }
         self.outliner_anchor = None;
         self.hover = None;
         self.context_position = None;
@@ -444,7 +454,7 @@ impl BenchUpApp {
             return;
         }
         match report {
-            CutReport::CuttingPlan => self.main_section = MainSection::CutList,
+            CutReport::CuttingPlan => { self.switch_section_selection(MainSection::CutList, false); }
             CutReport::WorkshopLabels => {
                 self.project.workshop_labels_selection = Some(self.cut_report_selection());
             }
@@ -500,7 +510,7 @@ impl BenchUpApp {
             return;
         }
         self.sync_stock_materials(ctx);
-        self.sync_selection();
+        self.sync_section_state();
         if let Some(link) = &mut self.doc.shared_project {
             link.file_updated_at = sharing::now_timestamp();
         }
@@ -661,7 +671,10 @@ impl BenchUpApp {
                 #[cfg(target_arch = "wasm32")]
                 let reloading = false;
                 if reloading {
+                    self.sync_section_state();
                     doc.camera = self.doc.camera.clone();
+                    doc.orbit_focus = self.doc.orbit_focus;
+                    doc.section_selections.clone_from(&self.doc.section_selections);
                 }
                 self.replace_project(*doc, path, ctx);
                 if !reloading {
