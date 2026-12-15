@@ -897,8 +897,6 @@ impl BenchUpApp {
                 "sanding",
                 tr!("time_estimates.sanding"),
                 |ui| {
-                    let colors = Palette::for_ui(ui);
-                    let border = ControlPalette::for_ui(ui).border;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
                         ui.spacing_mut().interact_size.y = 26.;
@@ -906,15 +904,9 @@ impl BenchUpApp {
                             let selected = treatments
                                 .iter()
                                 .all(|settings| grit_enabled(settings, grit));
-                            let button = egui::Button::new(
-                                RichText::new(grit.to_string())
-                                    .size(12.)
-                                    .color(if selected { colors.surface } else { colors.ink }),
-                            )
-                            .fill(if selected { colors.ink } else { colors.surface })
-                            .stroke(Stroke::new(1., if selected { colors.ink } else { border }))
-                            .corner_radius(13)
-                            .min_size(egui::vec2(if grit < 100 { 36. } else { 42. }, 26.));
+                            let button = egui::Button::new(RichText::new(grit.to_string()).size(12.))
+                                .selected(selected)
+                                .min_size(egui::vec2(if grit < 100 { 36. } else { 42. }, 26.));
                             let response = ui.add(button);
                             response.widget_info(|| {
                                 egui::WidgetInfo::selected(

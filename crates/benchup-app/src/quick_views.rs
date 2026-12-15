@@ -332,20 +332,8 @@ pub(in crate::app) fn view_strip_sized(
     inset: i8,
     contents: impl FnOnce(&mut egui::Ui),
 ) {
-    let colors = crate::theme::ControlPalette::for_ui(ui);
-    egui::Frame::new()
-        .fill(colors.surface)
-        .stroke(Stroke::new(VIEW_STRIP_BORDER, colors.border))
-        .corner_radius(9)
-        .inner_margin(inset)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2., 3.);
-            ui.spacing_mut().button_padding = egui::vec2(8., 2.);
-            ui.spacing_mut().interact_size.y = height - 2. * (f32::from(inset) + VIEW_STRIP_BORDER);
-            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
-            ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
-            ui.horizontal_wrapped(contents);
-        });
+    let button_height = height - 2. * (f32::from(inset) + VIEW_STRIP_BORDER);
+    crate::theme::segment_group_sized(ui, inset, button_height, egui::vec2(8., 2.), contents);
 }
 
 pub(in crate::app) fn view_button(
@@ -355,24 +343,13 @@ pub(in crate::app) fn view_button(
     icon: Option<fn(Color32) -> egui::Atom<'static>>,
 ) -> egui::Response {
     let colors = crate::theme::ControlPalette::for_ui(ui);
-    let ink = if selected {
-        colors.surface
-    } else {
-        colors.muted
-    };
-    let label = RichText::new(label).color(ink);
+    let ink = if selected { colors.ink } else { colors.muted };
     let button = if let Some(icon) = icon {
         egui::Button::new((icon(ink), label)).gap(4.)
     } else {
         egui::Button::new(label)
-    }
-    .corner_radius(6)
-    .selected(selected);
-    ui.add(if selected {
-        button.fill(colors.ink)
-    } else {
-        button.frame_when_inactive(false)
-    })
+    };
+    ui.add(button.selected(selected))
 }
 
 #[cfg(test)]

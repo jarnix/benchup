@@ -2662,5 +2662,7 @@
   "start.bed_frame": "Cadre de lit",
   "start.bed_frame_note": "Lattes et tête de lit en noyer",
   "start.coat_rack": "Portemanteau mural",
-  "start.coat_rack_note": "Tablette et cinq patères"
+  "start.coat_rack_note": "Tablette et cinq patères",
+  "common.export_pdf": "Exporter le PDF",
+  "common.labels": "Étiquettes"
 }

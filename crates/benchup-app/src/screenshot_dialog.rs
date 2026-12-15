@@ -254,7 +254,7 @@ fn screenshot_controls(
                 for (i, label) in view_labels().iter().enumerate() {
                     ui.add_sized(
                         egui::vec2(width, 28.),
-                        egui::Checkbox::new(&mut settings.views[i], *label),
+                        crate::theme::checkbox_widget(&mut settings.views[i], *label, false),
                     )
                     .on_hover_text(if i == 0 {
                         tr!("screenshot_dialog.fit_visible_content_using_the_current_viewing_angle")

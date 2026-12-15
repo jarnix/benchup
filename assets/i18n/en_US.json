@@ -2662,5 +2662,7 @@
   "start.bed_frame": "Bed frame",
   "start.bed_frame_note": "Slats and walnut headboard",
   "start.coat_rack": "Wall coat rack",
-  "start.coat_rack_note": "Shelf and five pegs"
+  "start.coat_rack_note": "Shelf and five pegs",
+  "common.export_pdf": "Export PDF",
+  "common.labels": "Labels"
 }

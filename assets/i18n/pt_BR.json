@@ -2662,5 +2662,7 @@
   "start.bed_frame": "Estrutura de cama",
   "start.bed_frame_note": "Ripas e cabeceira de nogueira",
   "start.coat_rack": "Cabideiro de parede",
-  "start.coat_rack_note": "Prateleira e cinco ganchos"
+  "start.coat_rack_note": "Prateleira e cinco ganchos",
+  "common.export_pdf": "Exportar PDF",
+  "common.labels": "Etiquetas"
 }

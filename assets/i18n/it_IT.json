@@ -2658,5 +2658,7 @@
   "start.bed_frame": "Struttura letto",
   "start.bed_frame_note": "Doghe e testiera in noce",
   "start.coat_rack": "Appendiabiti a parete",
-  "start.coat_rack_note": "Ripiano e cinque ganci"
+  "start.coat_rack_note": "Ripiano e cinque ganci",
+  "common.export_pdf": "Esporta PDF",
+  "common.labels": "Etichette"
 }

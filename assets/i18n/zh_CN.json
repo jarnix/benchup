@@ -2662,5 +2662,7 @@
   "start.bed_frame": "床架",
   "start.bed_frame_note": "排骨架和胡桃木床头板",
   "start.coat_rack": "壁挂衣帽架",
-  "start.coat_rack_note": "搁板和五个挂钩"
+  "start.coat_rack_note": "搁板和五个挂钩",
+  "common.export_pdf": "导出 PDF",
+  "common.labels": "标签"
 }

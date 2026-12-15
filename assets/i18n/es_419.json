@@ -2658,5 +2658,7 @@
   "start.bed_frame": "Base de cama",
   "start.bed_frame_note": "Listones y cabecera de nogal",
   "start.coat_rack": "Perchero de pared",
-  "start.coat_rack_note": "Repisa y cinco ganchos"
+  "start.coat_rack_note": "Repisa y cinco ganchos",
+  "common.export_pdf": "Exportar PDF",
+  "common.labels": "Etiquetas"
 }

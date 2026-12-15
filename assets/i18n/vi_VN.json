@@ -2658,5 +2658,7 @@
   "start.bed_frame": "Khung giường",
   "start.bed_frame_note": "Nan giường và đầu giường gỗ óc chó",
   "start.coat_rack": "Giá treo áo gắn tường",
-  "start.coat_rack_note": "Kệ và năm móc treo"
+  "start.coat_rack_note": "Kệ và năm móc treo",
+  "common.export_pdf": "Xuất PDF",
+  "common.labels": "Nhãn"
 }

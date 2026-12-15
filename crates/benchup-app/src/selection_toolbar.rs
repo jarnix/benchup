@@ -542,7 +542,7 @@ fn dimension_input(
     let colors = crate::theme::ControlPalette::for_ui(ui);
     ui.painter().rect(
         cell,
-        9,
+        8,
         colors.surface,
         Stroke::new(1., colors.border),
         egui::StrokeKind::Inside,
@@ -570,11 +570,11 @@ fn dimension_input(
                     .margin(egui::Margin::ZERO),
             )
             .on_hover_text(label);
-        if response.has_focus() {
+        if editable && (response.has_focus() || response.hovered()) {
             ui.painter().rect_stroke(
                 cell,
-                9,
-                Stroke::new(1., colors.focus),
+                8,
+                colors.outline(response.widget_state()),
                 egui::StrokeKind::Inside,
             );
         }
@@ -867,8 +867,9 @@ fn compact_button(
         },
     );
     if enabled && (response.hovered() || response.has_focus()) {
-        ui.painter()
-            .rect_filled(rect, 7, Palette::for_ui(ui).hovered);
+        let colors = ControlPalette::for_ui(ui);
+        ui.painter().rect_filled(rect, 6, colors.hover);
+        colors.paint_focus(ui, &response, 6);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.on_hover_text(label)

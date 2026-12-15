@@ -133,8 +133,7 @@ impl BenchUpApp {
                     .add_enabled(
                         has_name,
                         egui::Button::new(add_label)
-                            .min_size(egui::vec2(add_width, 30.))
-                            .stroke(Stroke::new(1., colors.accent)),
+                            .min_size(egui::vec2(add_width, 30.)),
                     )
                     .clicked();
                 has_name && (clicked || submitted)
@@ -285,7 +284,7 @@ impl BenchUpApp {
                             |ui| {
                                 ui.add_enabled(
                                     can_assign,
-                                    egui::Checkbox::new(&mut assigned, "").indeterminate(mixed),
+                                    crate::theme::checkbox_widget(&mut assigned, "", mixed),
                                 )
                                 .accessible_name(tr!("tag_menu.assign", tag.name))
                                 .on_disabled_hover_text(assignment_hint)
@@ -544,7 +543,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    app.tags_menu(ui);
+                    ui.horizontal(|ui| app.viewport_menus(ui));
                 },
             )
         };

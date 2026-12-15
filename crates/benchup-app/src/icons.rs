@@ -799,6 +799,18 @@ pub(super) fn section_icon(id: &str) -> &str {
     }
 }
 
+/// Text and a compact line icon, with the same spacing as sidebar action buttons.
+pub(crate) fn labeled_button(
+    icon: &'static str,
+    label: impl Into<egui::WidgetText>,
+    color: Color32,
+) -> egui::Button<'static> {
+    let icon = egui::Atom::paint(egui::Vec2::splat(16.), move |ui, args| {
+        sized_line_icon(ui.painter(), args.rect.center(), icon, color, 18.);
+    });
+    egui::Button::new((icon, label.into())).gap(6.)
+}
+
 pub fn line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
     sized_line_icon(p, c, kind, color, 32.);
 }

@@ -1,7 +1,12 @@
-use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle};
+use eframe::egui::{
+    self, Color32, FontFamily, FontId, Stroke, TextStyle,
+    class::HasClasses,
+    theme::{DefaultStyle, StyleProvider},
+    widget_style::{ButtonStyle, CheckboxStyle, StyleArgs, TextEditStyle, WidgetState},
+};
 
 pub const INK: Color32 = Color32::from_rgb(39, 53, 46);
-pub const MUTED: Color32 = Color32::from_rgb(122, 132, 123);
+pub const MUTED: Color32 = Color32::from_rgb(104, 111, 124);
 pub const ACCENT: Color32 = Color32::from_rgb(217, 72, 54);
 pub const BORDER: Color32 = Color32::from_rgb(225, 228, 220);
 pub const PAPER: Color32 = Color32::from_rgb(250, 251, 247);
@@ -63,7 +68,7 @@ impl Palette {
             Self {
                 ink: Color32::from_rgb(229, 234, 226),
                 accent: Color32::from_rgb(246, 142, 125),
-                muted: Color32::from_rgb(163, 175, 163),
+                muted: Color32::from_rgb(174, 181, 191),
                 border: Color32::from_rgb(65, 77, 67),
                 paper: Color32::from_rgb(30, 37, 32),
                 canvas: Color32::from_rgb(39, 47, 41),
@@ -99,10 +104,9 @@ impl PartsTextColors {
     pub(crate) fn for_ui(ui: &egui::Ui) -> Self {
         let colors = Palette::for_ui(ui);
         let background = Palette::sidebar_fill(ui);
-        // Match the prototype's secondary text contrast using BenchUp's palette.
-        let (muted, faint) = if ui.visuals().dark_mode { (0.67, 0.56) } else { (0.63, 0.43) };
+        let faint = if ui.visuals().dark_mode { 0.56 } else { 0.43 };
         Self {
-            muted: background.lerp_to_gamma(colors.ink, muted),
+            muted: colors.muted,
             faint: background.lerp_to_gamma(colors.ink, faint),
         }
     }
@@ -114,6 +118,7 @@ pub(crate) struct ControlPalette {
     pub muted: Color32,
     pub surface: Color32,
     pub border: Color32,
+    pub hover_border: Color32,
     pub subtle: Color32,
     pub hover: Color32,
     pub focus: Color32,
@@ -125,23 +130,29 @@ impl ControlPalette {
         Self::new(ui.visuals().dark_mode)
     }
 
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         let colors = Palette::new(dark);
+        let border = if dark {
+            Color32::from_rgb(82, 91, 88)
+        } else {
+            Color32::from_rgb(218, 211, 201)
+        };
         Self {
             ink: colors.ink,
-            muted: if dark {
-                colors.muted
-            } else {
-                colors.muted.lerp_to_gamma(colors.ink, 0.22)
-            },
+            muted: colors.muted,
             surface: colors.surface,
-            border: colors.border.lerp_to_gamma(colors.muted, 0.15),
+            border,
+            hover_border: border.lerp_to_gamma(colors.muted, 0.55),
             subtle: if dark {
-                colors.canvas.lerp_to_gamma(colors.hovered, 0.65)
+                Color32::from_rgb(60, 68, 65)
             } else {
-                colors.canvas
+                Color32::from_rgb(245, 244, 241)
             },
-            hover: colors.hovered,
+            hover: if dark {
+                Color32::from_rgb(48, 56, 53)
+            } else {
+                Color32::from_rgb(237, 235, 231)
+            },
             focus: colors.accent,
             primary_hover: if dark {
                 colors.ink.lerp_to_gamma(Color32::WHITE, 0.18)
@@ -150,39 +161,266 @@ impl ControlPalette {
             },
         }
     }
+
+    pub(crate) fn paint_focus(self, ui: &egui::Ui, response: &egui::Response, radius: u8) {
+        if response.has_focus() || response.is_pointer_button_down_on() {
+            ui.painter().rect_stroke(
+                response.rect,
+                radius,
+                Stroke::new(1., self.focus),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    pub(crate) fn dimension_frame(
+        self,
+        ui: &mut egui::Ui,
+        margin: impl Into<egui::Margin>,
+        editable: bool,
+        contents: impl FnOnce(&mut egui::Ui) -> egui::Response,
+    ) -> egui::Response {
+        let mut frame = egui::Frame::new()
+            .fill(if editable { self.surface } else { self.subtle })
+            .stroke(Stroke::new(1., self.border))
+            .corner_radius(8)
+            .inner_margin(margin)
+            .begin(ui);
+        frame.content_ui.visuals_mut().button_frame = false;
+        let response = contents(&mut frame.content_ui);
+        if editable {
+            frame.frame.stroke = self.outline(response.widget_state());
+        }
+        frame.end(ui);
+        response
+    }
+
+    /// Match native buttons when an icon or keycap requires custom painting.
+    pub(crate) fn choice(self, state: WidgetState, selected: bool) -> (Color32, Stroke) {
+        let fill = match state {
+            WidgetState::Hovered => self.hover,
+            WidgetState::Active => self.subtle,
+            _ if selected => self.subtle,
+            _ => self.surface,
+        };
+        let stroke = if selected && state != WidgetState::Active {
+            Stroke::new(1., self.hover_border)
+        } else {
+            self.outline(state)
+        };
+        (fill, stroke)
+    }
+
+    pub(crate) fn outline(self, state: WidgetState) -> Stroke {
+        Stroke::new(
+            1.,
+            match state {
+                WidgetState::Active => self.focus,
+                WidgetState::Hovered => self.hover_border,
+                _ => self.border,
+            },
+        )
+    }
+}
+
+const CHECKED: &str = "benchup.checked";
+const SELECT_BOX: &str = "benchup.select-box";
+const CHECK_FILL: Color32 = Color32::from_rgb(226, 53, 43);
+
+struct ControlStyle;
+
+impl StyleProvider<CheckboxStyle> for ControlStyle {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut style: CheckboxStyle = DefaultStyle.style(args);
+        let colors = ControlPalette::new(args.style.visuals.dark_mode);
+        let checked = args.classes.has_class(CHECKED);
+        let active = args.state == WidgetState::Active;
+        let hovered = args.state == WidgetState::Hovered;
+        // A menu suppresses button borders. Keep the box legible independently
+        // of the surrounding row, including the mixed state in the tag picker.
+        style.checkbox_size = 15.;
+        style.check_size = 9.;
+        style.checkbox_frame = egui::Frame::new()
+            .corner_radius(2)
+            .fill(if checked {
+                if active || hovered {
+                    CHECK_FILL.lerp_to_gamma(Color32::BLACK, 0.12)
+                } else {
+                    CHECK_FILL
+                }
+            } else if hovered {
+                colors.hover
+            } else {
+                colors.surface
+            })
+            .stroke(if checked && active {
+                Stroke::new(1., colors.ink)
+            } else if checked {
+                Stroke::NONE
+            } else {
+                colors.outline(args.state)
+            });
+        // A plain third-party Checkbox has no value class. Keep its check visible too.
+        style.check_stroke = Stroke::new(2., if checked { Color32::WHITE } else { CHECK_FILL });
+        style
+    }
+}
+
+// egui 0.37 does not include the checked value in CheckboxStyle's arguments.
+// Pass it as a class and leave allocation, input, AccessKit and painting to egui.
+pub(crate) fn checkbox_widget<'a>(
+    value: &'a mut bool,
+    label: impl egui::IntoAtoms<'a> + 'a,
+    mixed: bool,
+) -> impl egui::Widget + 'a {
+    move |ui: &mut egui::Ui| {
+        // egui resolves the style before it toggles the value on this pass.
+        let clicked = ui.is_enabled()
+            && ui
+                .read_response(ui.next_auto_id())
+                .is_some_and(|r| r.clicked());
+        let marked = mixed || (*value != clicked);
+        ui.add(
+            egui::Checkbox::new(value, label)
+                .indeterminate(mixed)
+                .with_class_if(CHECKED, marked),
+        )
+    }
+}
+
+pub(crate) trait ControlUi {
+    fn control_checkbox<'a>(
+        &mut self,
+        value: &'a mut bool,
+        label: impl egui::IntoAtoms<'a> + 'a,
+    ) -> egui::Response;
+}
+
+impl ControlUi for egui::Ui {
+    fn control_checkbox<'a>(
+        &mut self,
+        value: &'a mut bool,
+        label: impl egui::IntoAtoms<'a> + 'a,
+    ) -> egui::Response {
+        self.add(checkbox_widget(value, label, false))
+    }
+}
+
+impl StyleProvider<ButtonStyle> for ControlStyle {
+    fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
+        let mut style: ButtonStyle = DefaultStyle.style(args);
+        let layout = &mut style.atom_layout;
+        let colors = ControlPalette::new(args.style.visuals.dark_mode);
+        if args.classes.has_class(SELECT_BOX)
+            || (args.classes.has_class(&egui::DragValue::CLASS) && args.style.visuals.button_frame)
+        {
+            let open = args.classes.has_class(&egui::ComboBox::CLASS_OPEN);
+            let state = if open {
+                WidgetState::Active
+            } else {
+                args.state
+            };
+            layout.frame = layout
+                .frame
+                .fill(if state == WidgetState::Hovered {
+                    colors.hover
+                } else {
+                    colors.surface
+                })
+                .apply_stroke_and_expansion_without_layout_shift(colors.outline(state), 0.);
+            layout.text_style.color = colors.ink;
+        } else if args.classes.has_class(&egui::Button::CLASS_SELECTED)
+            && !args.classes.has_class(&egui::Button::CLASS_NO_FRAME)
+        {
+            layout.frame.fill = match args.state {
+                WidgetState::Hovered | WidgetState::Active => {
+                    colors.subtle.lerp_to_gamma(colors.ink, 0.08)
+                }
+                _ => colors.subtle,
+            };
+            layout.text_style.color = colors.ink;
+            if layout.frame.stroke.width > 0. && args.state != WidgetState::Active {
+                layout.frame.stroke.color = colors.hover_border;
+            }
+        }
+        // egui's menu style removes all strokes, including keyboard focus.
+        if args.state == WidgetState::Active
+            && layout.frame.stroke == Stroke::NONE
+            && !args.classes.has_class(&egui::Button::CLASS_NO_FRAME)
+            && args.style.visuals.button_frame
+        {
+            layout.frame = layout
+                .frame
+                .apply_stroke_and_expansion_without_layout_shift(colors.outline(args.state), 0.);
+        }
+        style
+    }
+}
+
+impl StyleProvider<TextEditStyle> for ControlStyle {
+    fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle = DefaultStyle.style(args);
+        if args.classes.has_class(&egui::DragValue::CLASS) && !args.style.visuals.button_frame {
+            // Compound dimensions already have an outer frame with the label and unit.
+            style.atom_layout.frame = egui::Frame::NONE;
+        } else if !args.classes.has_class(&egui::TextEdit::CLASS_READ_ONLY) {
+            let colors = ControlPalette::new(args.style.visuals.dark_mode);
+            style.atom_layout.frame = style
+                .atom_layout
+                .frame
+                .apply_stroke_and_expansion_without_layout_shift(colors.outline(args.state), 0.);
+        }
+        style
+    }
 }
 
 pub(crate) fn select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
-    egui::ComboBox::from_id_salt(id_salt).icon(|ui, rect, _, _| {
-        crate::icons::dropdown_chevron(
-            ui.painter(),
-            rect.center(),
-            ControlPalette::for_ui(ui).muted,
-        );
-    })
+    egui::ComboBox::from_id_salt(id_salt)
+        .with_class(SELECT_BOX)
+        .icon(|ui, rect, _, _| {
+            crate::icons::dropdown_chevron(
+                ui.painter(),
+                rect.center(),
+                ControlPalette::for_ui(ui).muted,
+            );
+        })
 }
 
 /// Give related choices one border and a soft inset selection.
 pub(crate) fn segment_group<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    segment_group_sized(ui, 2, 26., egui::vec2(7., 3.), contents)
+}
+
+pub(crate) fn segment_group_sized<R>(
+    ui: &mut egui::Ui,
+    inset: i8,
+    height: f32,
+    padding: egui::Vec2,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let colors = ControlPalette::for_ui(ui);
     egui::Frame::new()
         .fill(colors.surface)
         .stroke(Stroke::new(1., colors.border))
         .corner_radius(8)
-        .inner_margin(2)
+        .inner_margin(inset)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
-            ui.spacing_mut().button_padding = egui::vec2(7., 3.);
-            ui.spacing_mut().interact_size.y = 26.;
+            ui.spacing_mut().button_padding = padding;
+            ui.spacing_mut().interact_size.y = height;
             let visuals = ui.visuals_mut();
+            // Allow each button's state to determine the text color.
+            visuals.override_text_color = None;
             visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             visuals.widgets.inactive.fg_stroke.color = colors.muted;
             visuals.widgets.inactive.bg_stroke = Stroke::NONE;
             visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+            visuals.widgets.active.bg_stroke = Stroke::new(1., colors.focus);
             for button in [
                 &mut visuals.widgets.inactive,
                 &mut visuals.widgets.hovered,
                 &mut visuals.widgets.active,
+                &mut visuals.widgets.open,
             ] {
                 button.corner_radius = egui::CornerRadius::same(6);
             }
@@ -317,6 +555,9 @@ pub fn apply(ctx: &egui::Context) {
         .families
         .insert(FontFamily::Name(SIDEBAR_TITLE_FONT.into()), sidebar_fonts);
     ctx.set_fonts(fonts);
+    ctx.replace_widget_theme::<CheckboxStyle>(ControlStyle);
+    ctx.replace_widget_theme::<ButtonStyle>(ControlStyle);
+    ctx.replace_widget_theme::<TextEditStyle>(ControlStyle);
     ctx.set_style_of(egui::Theme::Light, style(false));
     ctx.set_style_of(egui::Theme::Dark, style(true));
     ctx.options_mut(|options| options.fallback_theme = egui::Theme::Light);
@@ -372,7 +613,7 @@ fn style(dark: bool) -> egui::Style {
         (
             &mut visuals.widgets.hovered,
             controls.hover,
-            controls.border,
+            controls.hover_border,
         ),
         (&mut visuals.widgets.active, controls.subtle, controls.focus),
         (&mut visuals.widgets.open, controls.subtle, controls.focus),
@@ -420,14 +661,127 @@ mod tests {
     use crate::test_ui::ContextExt as _;
 
     #[test]
+    fn checkboxes_keep_their_hit_area_and_render_checked_and_mixed_states_in_menus() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            apply(&ctx);
+            ctx.set_theme(theme);
+            let mut unchecked = false;
+            let mut checked = true;
+            let mut mixed = false;
+            let mut rows = [egui::Rect::NOTHING; 3];
+            let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                egui::menu::menu_style(ui.style_mut());
+                rows[0] = ui.control_checkbox(&mut unchecked, "Off").rect;
+                rows[1] = ui.control_checkbox(&mut checked, "On").rect;
+                rows[2] = ui.add(checkbox_widget(&mut mixed, "Mixed", true)).rect;
+            });
+            let colors = ControlPalette::new(theme == egui::Theme::Dark);
+            for (index, row) in rows.into_iter().enumerate() {
+                assert!(row.height() >= 32.);
+                let icon = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if row.contains(r.rect.center())
+                                && r.rect.size() == egui::Vec2::splat(15.) =>
+                        {
+                            Some(r)
+                        }
+                        _ => None,
+                    })
+                    .expect("small checkbox inside a full-height target");
+                if index == 0 {
+                    assert_eq!(icon.fill, colors.surface);
+                    assert_eq!(icon.stroke, Stroke::new(1., colors.border));
+                } else {
+                    assert_eq!(icon.fill, CHECK_FILL);
+                }
+            }
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Path(path) if path.points.len() == 3
+                && rows[1].contains(path.points[0])
+                && path.stroke.color == egui::epaint::ColorMode::Solid(Color32::WHITE)
+            )));
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::LineSegment {points, stroke} if rows[2].contains(points[0]) && stroke.color == Color32::WHITE
+            )));
+        }
+    }
+
+    #[test]
+    fn keyboard_activation_paints_the_new_value_immediately_and_disabled_clicks_do_nothing() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut checked = false;
+        let mut disabled = false;
+        let mut disabled_pos = egui::Pos2::ZERO;
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.control_checkbox(&mut checked, "Visible").request_focus();
+            disabled_pos = ui
+                .add_enabled(false, checkbox_widget(&mut disabled, "Locked", false))
+                .rect
+                .center();
+        });
+        let output = ctx.run_test_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                let response = ui.control_checkbox(&mut checked, "Visible");
+                assert!(response.changed());
+                assert!(response.has_focus());
+                ui.add_enabled(false, checkbox_widget(&mut disabled, "Locked", false));
+            },
+        );
+        assert!(checked);
+        let colors = ControlPalette::new(ctx.global_style().visuals.dark_mode);
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == CHECK_FILL.lerp_to_gamma(Color32::BLACK, 0.12)
+            && r.stroke.color == colors.ink
+        )));
+        for pressed in [true, false] {
+            let _ = ctx.run_test_ui(
+                egui::RawInput {
+                    events: vec![
+                        egui::Event::PointerMoved(disabled_pos),
+                        egui::Event::PointerButton {
+                            pos: disabled_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.control_checkbox(&mut checked, "Visible");
+                    let response =
+                        ui.add_enabled(false, checkbox_widget(&mut disabled, "Locked", false));
+                    assert!(!response.enabled() && !response.changed());
+                },
+            );
+        }
+        assert!(!disabled);
+    }
+
+    #[test]
     fn native_controls_share_the_outline_and_segment_selection_in_both_themes() {
         for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
             let ctx = egui::Context::default();
-            ctx.set_style_of(theme, style(dark));
+            apply(&ctx);
             ctx.set_theme(theme);
             let colors = ControlPalette::new(dark);
             let mut text = "Board".to_owned();
-            let mut centers = [egui::Pos2::ZERO; 4];
+            let mut centers = [egui::Pos2::ZERO; 5];
             let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
                 centers[0] = ui.button("Save").rect.center();
                 centers[1] = ui.text_edit_singleline(&mut text).rect.center();
@@ -437,9 +791,10 @@ mod tests {
                     .response
                     .rect
                     .center();
-                centers[3] = segment_group(ui, |ui| {
+                centers[3] = ui.add(egui::DragValue::new(&mut 12.5)).rect.center();
+                centers[4] = segment_group(ui, |ui| {
                     let selected = ui.add(egui::Button::new("Along length").selected(true));
-                    ui.button("Across");
+                    let _ = ui.button("Across");
                     selected.rect.center()
                 });
             });
@@ -456,7 +811,7 @@ mod tests {
             }
             assert!(output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Rect(rect)
-                    if rect.rect.contains(centers[3]) && rect.fill == colors.subtle)
+                    if rect.rect.contains(centers[4]) && rect.fill == colors.subtle && rect.stroke == Stroke::NONE)
             }));
         }
     }
