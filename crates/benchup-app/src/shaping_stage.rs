@@ -3,6 +3,8 @@ use sidebar::{
     DockSection, InspectorHeaderAction, InspectorSection, InspectorSide, SectionContents,
 };
 
+pub(super) const ROUTES_SEARCH_ID: &str = "shaping_stage/search";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ShapingSection {
@@ -56,8 +58,16 @@ impl DockSection for ShapingSection {
         }
     }
 
+    // Keep hidden sections in saved layouts so existing splits and section order survive.
+    fn visible(self, _: ()) -> bool {
+        !matches!(self, Self::Outliner | Self::History | Self::CrossSection)
+    }
+
     fn default_open(self) -> bool {
-        matches!(self, Self::Editor | Self::Routes | Self::Estimate)
+        matches!(
+            self,
+            Self::Tools | Self::Editor | Self::Routes | Self::Estimate
+        )
     }
 
     fn default_side(self) -> InspectorSide {
@@ -88,58 +98,27 @@ impl DockSection for ShapingSection {
 }
 
 impl SectionContents<ShapingSection> for BenchUpApp {
+    fn sidebar_list(&self, section: ShapingSection) -> Option<sidebar::SidebarList<Self>> {
+        (section == ShapingSection::Routes).then(|| sidebar::SidebarList::new(
+            section, self.doc.model.routes.len(), |app: &mut Self| sidebar::ListSearch::new(
+                ROUTES_SEARCH_ID, tr!("shaping.search_routes"), &mut app.shaping_filter,
+            ),
+        ))
+    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: ShapingSection, fill_pane: bool) {
         workshop_controls::controls(ui);
         match section {
             ShapingSection::Routes => self.shaping_routes(ui),
-            ShapingSection::Outliner => self.outliner_contents(ui, fill_pane),
+            ShapingSection::Outliner => self.outliner_rows(ui, fill_pane, None),
             ShapingSection::Editor => self.router_contents(ui),
             ShapingSection::Estimate => self.shaping_estimate_contents(ui),
             ShapingSection::History => self.history_contents(ui),
             ShapingSection::CrossSection => self.section_controls(ui),
-            ShapingSection::Tools => {
-                ui.text_weak(tr!("shaping.cut_outline"));
-                workshop_controls::group(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for tool in [
-                            Tool::Router,
-                            Tool::Arc,
-                            Tool::Freehand,
-                            Tool::Circle,
-                            Tool::PushPull,
-                        ] {
-                            let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-                                icons::ui_tool(ui.painter(), args.rect, tool);
-                            });
-                            if ui
-                                .add(
-                                    egui::Button::selectable(
-                                        self.tool == tool,
-                                        (icon, tool.label()),
-                                    )
-                                    .min_size(egui::vec2(0., 32.))
-                                    .corner_radius(6),
-                                )
-                                .on_hover_text(tool.instructions())
-                                .clicked()
-                            {
-                                self.router.brush = false;
-                                self.set_tool(tool);
-                            }
-                        }
-                    });
-                });
-            }
+            ShapingSection::Tools => self.shaping_tools(ui),
         }
     }
 
-    fn section_count(&self, section: ShapingSection) -> Option<usize> {
-        match section {
-            ShapingSection::Routes => Some(self.doc.model.routes.len()),
-            ShapingSection::Outliner => self.section_count(InspectorSection::Outliner),
-            _ => None,
-        }
-    }
 
     fn section_header_action(&mut self, ui: &mut egui::Ui, section: ShapingSection, rect: Rect) {
         if section == ShapingSection::Outliner {
@@ -153,6 +132,46 @@ impl SectionContents<ShapingSection> for BenchUpApp {
 }
 
 impl BenchUpApp {
+    fn shaping_tools(&mut self, ui: &mut egui::Ui) {
+        let [roundover, chamfer, cove, ogee] = router::SHAPING_PROFILES;
+        let choices = [
+            (Tool::Router, Some(roundover)),
+            (Tool::Router, Some(chamfer)),
+            (Tool::Router, Some(cove)),
+            (Tool::Router, Some(ogee)),
+            (Tool::Router, None),
+            (Tool::Arc, None),
+            (Tool::Freehand, None),
+            (Tool::Circle, None),
+            (Tool::PushPull, None),
+        ];
+        let brush = self.shaping_brush_profile();
+        workshop_controls::tile_grid(ui, &choices, |ui, (tool, profile), size| {
+            let selected = self.tool == tool && (tool != Tool::Router || brush == profile);
+            let label = profile.map_or_else(|| tool.label(), |profile| profile.label());
+            let tile = workshop_controls::tile(ui, label, selected, size, |ui, rect, ink| {
+                if let Some(profile) = profile {
+                    router::profile_tile_icon(ui.painter(), rect, profile, ink);
+                } else {
+                    icons::rail_tool(ui.painter(), rect, tool, ink);
+                }
+            });
+            let hint = if profile.is_some() {
+                tr!("shaping.apply_profile")
+            } else {
+                tool.instructions()
+            };
+            if tile.on_hover_text(hint).clicked() {
+                self.set_tool(tool);
+                self.router.brush = profile.is_some();
+                if let Some(profile) = profile {
+                    self.shaping_profile_choice(profile, ui.ctx());
+                }
+            }
+        });
+        ui.text_weak(tr!("shaping.cut_outline"));
+    }
+
     fn shaping_routes(&mut self, ui: &mut egui::Ui) {
         if self.doc.model.routes.is_empty() {
             ui.text_weak(tr!("shaping.no_routes"));
@@ -162,14 +181,6 @@ impl BenchUpApp {
         let model = &self.doc.model;
         let entities = &mut self.outliner_cache.entities;
         entities.update_for_revision(model, revision);
-        let hint = tr!("shaping.search_routes");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.shaping_filter)
-                .hint_text(hint)
-                .margin(egui::Margin::symmetric(10, 7))
-                .desired_width(f32::INFINITY),
-        )
-        .accessible_name(hint);
         let query = self.shaping_filter.trim().to_lowercase();
         let mut matched = false;
         let mut picked = None;

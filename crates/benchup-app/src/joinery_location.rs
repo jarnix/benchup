@@ -17,13 +17,19 @@ struct Plan {
     marker: Option<Pos2>,
 }
 
+/// The Location inset and joint focus share the workshop's viewing direction.
+pub(super) fn orient(camera: &mut Camera) {
+    camera.yaw = 58_f64.to_radians();
+    camera.pitch = 26_f64.to_radians();
+}
+
 fn plan(model: &Model, key: Key) -> Plan {
-    let project = |p: DVec3| {
-        egui::pos2(
-            (p.x - p.y * 0.65) as f32,
-            (p.x * 0.26 + p.y * 0.4 - p.z) as f32,
-        )
-    };
+    let mut camera = Camera::default();
+    orient(&mut camera);
+    let right = camera.right();
+    let up = camera.up();
+    let toward_eye = camera.eye() - camera.target;
+    let project = |p: DVec3| egui::pos2(p.dot(right) as f32, -p.dot(up) as f32);
     let mut boards = Vec::new();
     let mut bounds = Rect::NOTHING;
     for (&id, part) in &model.objects {
@@ -46,7 +52,7 @@ fn plan(model: &Model, key: Key) -> Plan {
             for p in corners {
                 bounds.extend_with(p);
             }
-            boards.push(((lo + hi).dot(DVec3::new(0.65, 1., 0.57)), id, corners));
+            boards.push(((lo + hi).dot(toward_eye), id, corners));
         }
     }
     let scale = (key.rect.width() / bounds.width().max(0.001))

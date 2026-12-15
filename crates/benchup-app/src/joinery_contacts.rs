@@ -62,59 +62,56 @@ impl BenchUpApp {
         result
     }
 
+    pub(in crate::app) fn cached_contact_count(&self) -> Option<usize> {
+        self.joinery_dialog.contacts.as_ref()
+            .filter(|cache| !self.document_model_dirty && cache.stamp == (self.document_model.revision(), self.doc.model.edit_context))
+            .map(|cache| cache.pairs.len())
+    }
+
     pub(in crate::app) fn stage_contacts(&mut self, ui: &mut egui::Ui) {
-        let stamp = (
-            self.document_revision(ui.ctx()),
-            self.doc.model.edit_context,
-        );
-        let id = egui::Id::unique("joinery_contacts");
-        type Entry = ((u64, Option<u64>), std::sync::Arc<Vec<[u64; 2]>>);
-        let candidates = ui
-            .ctx()
-            .data(|d| d.get_temp::<Entry>(id))
-            .filter(|e| e.0 == stamp)
-            .map(|e| e.1)
-            .unwrap_or_else(|| {
-                let model = &self.doc.model;
-                let mut stock: Vec<_> = model
-                    .objects
-                    .iter()
-                    .filter(|(id, p)| {
-                        model.entity_in_context(**id) == Some(**id)
-                            && !model.is_hidden(**id)
-                            && !p
-                                .entities
-                                .iter()
-                                .any(|child| model.objects.contains_key(child))
-                    })
-                    .filter_map(|(&id, _)| {
-                        model
-                            .selection_bounds(&[id].into_iter().collect())
-                            .map(|(lo, hi)| (lo, hi, id))
-                    })
-                    .collect();
-                stock.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-                let mut pairs = Vec::new();
-                for (i, &(lo, hi, a)) in stock.iter().enumerate() {
-                    for &(l, h, b) in &stock[i + 1..] {
-                        if l.x >= hi.x {
-                            break;
-                        }
-                        if (hi.min(h) - lo.max(l)).min_element() <= 1e-7
-                            || model.has_joinery_between([a, b])
-                        {
-                            continue;
-                        }
-                        if model.prepare_joinery([a, b]).is_ok() {
-                            pairs.push([a, b]);
-                        }
+        let stamp = (self.document_revision(ui.ctx()), self.doc.model.edit_context);
+        if self.joinery_dialog.contacts.as_ref().is_none_or(|cache| cache.stamp != stamp) {
+            let model = &self.doc.model;
+            let mut stock: Vec<_> = model
+                .objects
+                .iter()
+                .filter(|(id, p)| {
+                    model.entity_in_context(**id) == Some(**id)
+                        && !model.is_hidden(**id)
+                        && !p
+                            .entities
+                            .iter()
+                            .any(|child| model.objects.contains_key(child))
+                })
+                .filter_map(|(&id, _)| {
+                    model
+                        .selection_bounds(&[id].into_iter().collect())
+                        .map(|(lo, hi)| (lo, hi, id))
+                })
+                .collect();
+            stock.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+            let mut pairs = Vec::new();
+            for (i, &(lo, hi, a)) in stock.iter().enumerate() {
+                for &(l, h, b) in &stock[i + 1..] {
+                    if l.x >= hi.x {
+                        break;
+                    }
+                    if (hi.min(h) - lo.max(l)).min_element() <= 1e-7
+                        || model.has_joinery_between([a, b])
+                    {
+                        continue;
+                    }
+                    if model.prepare_joinery([a, b]).is_ok() {
+                        pairs.push([a, b]);
                     }
                 }
-                let pairs = std::sync::Arc::new(pairs);
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(id, (stamp, pairs.clone())));
-                pairs
-            });
+            }
+            self.joinery_dialog.contacts = Some(ContactList { stamp, pairs });
+            ui.ctx().request_repaint();
+        }
+        let candidates = &self.joinery_dialog.contacts.as_ref().unwrap().pairs;
+        let query = self.joinery.contacts_search.trim().to_lowercase();
+        let mut picked = None;
         if candidates.is_empty() {
             ui.text_weak(tr!("joinery.no_contacts"));
         }
@@ -122,15 +119,26 @@ impl BenchUpApp {
             let names = members
                 .map(|id| stage_board_name(&self.doc.model, id))
                 .join(" → ");
+            if !query.is_empty() && !names.to_lowercase().contains(&query) {
+                continue;
+            }
             if ui.button(names).clicked() {
-                self.selected = members.into_iter().collect();
-                self.set_tool(Tool::Select);
-                self.connection_sidebar_selection(ui.ctx());
-                sidebar::set_section_open(ui.ctx(), "joinery_stage/editor", true);
-                self.focus_stage_joint(ui.ctx());
+                picked = Some(members);
             }
         }
+        if let Some(members) = picked {
+            self.selected = members.into_iter().collect();
+            self.set_tool(Tool::Select);
+            self.connection_sidebar_selection(ui.ctx());
+            sidebar::set_section_open(ui.ctx(), "joinery_stage/editor", true);
+            self.focus_stage_joint(ui.ctx());
+        }
     }
+}
+
+pub(super) struct ContactList {
+    stamp: (u64, Option<u64>),
+    pairs: Vec<[u64; 2]>,
 }
 
 /// Match rectangular boards by ordered stock dimensions and relative position

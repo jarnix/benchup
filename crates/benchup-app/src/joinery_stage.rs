@@ -61,14 +61,6 @@ impl DockSection for JoinerySection {
         }
     }
 
-    fn header_action(self) -> sidebar::InspectorHeaderAction {
-        if self == Self::Joints {
-            sidebar::InspectorHeaderAction::AddBeforeChevron
-        } else {
-            sidebar::InspectorHeaderAction::None
-        }
-    }
-
     fn flush_body(self) -> bool {
         self == Self::Outliner
     }
@@ -96,9 +88,15 @@ impl SectionContents<JoinerySection> for BenchUpApp {
         )
     }
 
-    fn section_count(&self, section: JoinerySection) -> Option<usize> {
+    fn sidebar_list(&self, section: JoinerySection) -> Option<sidebar::SidebarList<Self>> {
+        if section == JoinerySection::Contacts {
+            // Contact discovery runs only when the section opens.
+            return Some(sidebar::SidebarList::new(section, self.cached_contact_count(), |app: &mut Self| {
+                sidebar::ListSearch::new("joinery_stage/contacts/search", tr!("design.find_part"), &mut app.joinery.contacts_search)
+            }));
+        }
         (section == JoinerySection::Joints).then(|| {
-            self.doc
+            let total = self.doc
                 .model
                 .connections
                 .values()
@@ -110,22 +108,11 @@ impl SectionContents<JoinerySection> for BenchUpApp {
                             .iter()
                             .all(|id| !self.doc.model.is_hidden(*id))
                 })
-                .count()
+                .count();
+            sidebar::SidebarList::new(section, total, |app: &mut Self| sidebar::ListSearch::new(
+                "joinery_stage/search", tr!("joinery.find_joint"), &mut app.joinery.search,
+            ))
         })
-    }
-
-    fn section_header_action(&mut self, ui: &mut egui::Ui, section: JoinerySection, rect: Rect) {
-        if section == JoinerySection::Joints
-            && ui
-                .put(rect, egui::Button::new("+").frame_when_inactive(false))
-                .on_hover_text(tr!("joinery.create_joinery"))
-                .clicked()
-        {
-            self.selected.clear();
-            self.joinery_dialog = Default::default();
-            self.set_tool(Tool::Select);
-            sidebar::set_section_open(ui.ctx(), "joinery_stage/editor", true);
-        }
     }
 
     fn section_contents(&mut self, ui: &mut egui::Ui, section: JoinerySection, fill_pane: bool) {
@@ -140,7 +127,7 @@ impl SectionContents<JoinerySection> for BenchUpApp {
             }
         }
         match section {
-            JoinerySection::Outliner => self.outliner_contents(ui, fill_pane),
+            JoinerySection::Outliner => self.outliner_rows(ui, fill_pane, None),
             JoinerySection::Joints => self.stage_joint_list(ui),
             JoinerySection::Contacts => self.stage_contacts(ui),
             JoinerySection::Editor => {

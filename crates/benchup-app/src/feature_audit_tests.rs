@@ -182,6 +182,7 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             let a = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
             let b = ui_solid_box(&mut app.doc.model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
             if case.key == "wood_joinery" {
+                app.main_section = MainSection::Joinery;
                 app.doc.model.add_connection(benchup_core::connections::Connection {
                     members: [a, b],
                     entry_face: None,

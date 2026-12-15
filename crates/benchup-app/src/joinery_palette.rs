@@ -1,5 +1,6 @@
 //! Native controls using the workshop prototype's monochrome icon strip.
 use super::*;
+pub(super) use workshop_controls::{border, label_font, muted};
 
 pub(super) fn icon(ui: &egui::Ui, index: usize, rect: Rect, color: Color32) {
     let key = egui::Id::unique("joinery_workshop_icons");
@@ -55,31 +56,8 @@ pub(super) fn glyph(kind: JointKind) -> usize {
     }
 }
 
-pub(super) fn border(ui: &egui::Ui) -> Stroke {
-    Stroke::new(
-        1.,
-        if ui.visuals().dark_mode {
-            ui.visuals().widgets.noninteractive.bg_stroke.color
-        } else {
-            Color32::from_rgb(217, 213, 205)
-        },
-    )
-}
-
 pub(super) fn quiet_fill(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        ui.visuals().faint_bg_color
-    } else {
-        Color32::from_rgb(245, 244, 241)
-    }
-}
-
-pub(super) fn muted(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        ui.visuals().weak_text_color()
-    } else {
-        Color32::from_rgb(108, 115, 127)
-    }
+    ControlPalette::for_ui(ui).subtle
 }
 
 pub(super) fn short_label(kind: JointKind, rail: bool) -> &'static str {
@@ -91,13 +69,6 @@ pub(super) fn short_label(kind: JointKind, rail: bool) -> &'static str {
         JointKind::Finger if rail => tr!("joinery.tool_finger"),
         _ => kind.label(),
     }
-}
-
-pub(super) fn label_font(size: f32) -> FontId {
-    FontId::new(
-        size,
-        egui::FontFamily::Name(crate::theme::SIDEBAR_TITLE_FONT.into()),
-    )
 }
 
 pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) {
@@ -118,69 +89,6 @@ pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) 
     ui.add_space(2.);
 }
 
-pub(super) fn tile(
-    ui: &mut egui::Ui,
-    index: usize,
-    label: &str,
-    selected: bool,
-    size: Vec2,
-    outlined: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, label)
-    });
-    let visuals = ui.visuals();
-    let accent = if visuals.dark_mode {
-        Color32::from_rgb(255, 128, 118)
-    } else {
-        Color32::from_rgb(207, 55, 46)
-    };
-    let ink = if selected { accent } else { muted(ui) };
-    let fill = if selected {
-        if visuals.dark_mode {
-            Color32::from_rgb(84, 52, 50)
-        } else {
-            Color32::from_rgb(251, 232, 229)
-        }
-    } else if response.hovered() {
-        visuals.widgets.hovered.weak_bg_fill
-    } else {
-        Color32::TRANSPARENT
-    };
-    let stroke = if outlined {
-        Stroke::new(1., if selected { accent } else { border(ui).color })
-    } else {
-        Stroke::NONE
-    };
-    ui.painter()
-        .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_owned(),
-        label_font(11.),
-        ink,
-        (size.x - 8.).max(1.),
-    );
-    job.halign = egui::Align::Center;
-    let galley = ui.painter().layout_job(job);
-    let y = (rect.height() - 18. - 4. - galley.size().y) * 0.5;
-    icon(
-        ui,
-        index,
-        Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() + y + 9.),
-            Vec2::splat(18.),
-        ),
-        ink,
-    );
-    ui.painter().galley(
-        egui::pos2(rect.center().x, rect.top() + y + 22.),
-        galley,
-        ink,
-    );
-    response
-}
-
 pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
     use JointKind::*;
     let choices = [
@@ -197,40 +105,19 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
         TongueGroove,
         LooseTongue,
     ];
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(6.);
-        let cols = ((ui.available_width() + 6.) / 58.).floor().clamp(1., 4.) as usize;
-        let width = (ui.available_width() - 6. * (cols - 1) as f32) / cols as f32;
-        let mut draw = |ui: &mut egui::Ui, options: &[JointKind]| {
-            for row in options.chunks(cols) {
-                ui.horizontal(|ui| {
-                    for &kind in row {
-                        let size = egui::vec2(width, 64.);
-                        if tile(
-                            ui,
-                            glyph(kind),
-                            short_label(kind, false),
-                            *current == kind,
-                            size,
-                            true,
-                        )
-                        .on_hover_text(kind.label())
-                        .clicked()
-                        {
-                            *current = kind;
-                        }
-                    }
-                });
-            }
-        };
-        draw(ui, &choices[..8]);
-        sidebar::inspector_section(
+    workshop_controls::tile_grid(ui, &choices, |ui, kind, size| {
+        if workshop_controls::tile(
             ui,
-            tr!("joinery.other_profiles"),
-            "joinery_stage/more_joint_types",
-            false,
-            |ui| draw(ui, &choices[8..]),
-        );
+            short_label(kind, false),
+            *current == kind,
+            size,
+            |ui, rect, color| icon(ui, glyph(kind), rect, color),
+        )
+        .on_hover_text(kind.label())
+        .clicked()
+        {
+            *current = kind;
+        }
     });
 }
 
@@ -240,17 +127,8 @@ fn dimension(
     value: &mut f64,
     range: Option<std::ops::RangeInclusive<f64>>,
 ) -> bool {
-    let fill = if range.is_some() {
-        Color32::TRANSPARENT
-    } else {
-        quiet_fill(ui)
-    };
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(border(ui))
-        .corner_radius(9)
-        .inner_margin(egui::Margin::symmetric(9, 6))
-        .show(ui, |ui| {
+    ControlPalette::for_ui(ui)
+        .dimension_frame(ui, egui::Margin::symmetric(9, 6), range.is_some(), |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().interact_size.y = 20.;
@@ -266,7 +144,7 @@ fn dimension(
                         .x;
                     ui.spacing_mut().item_spacing.x = 3.;
                     let available = (ui.available_width() - width - 3.).max(1.);
-                    let changed = ui
+                    let response = ui
                         .allocate_ui_with_layout(
                             egui::vec2(available, 21.),
                             egui::Layout::left_to_right(egui::Align::Center),
@@ -279,7 +157,6 @@ fn dimension(
                                         .insert(egui::TextStyle::Body, label_font(16.));
                                     ui.spacing_mut().button_padding = Vec2::ZERO;
                                     ui.spacing_mut().interact_size.x = 0.;
-                                    ui.visuals_mut().button_frame = false;
                                     ui.add(
                                         egui::DragValue::new(value)
                                             .speed(0.1)
@@ -288,7 +165,7 @@ fn dimension(
                                                 format!("{}", (value * 100.).round() / 100.)
                                             }),
                                     )
-                                    .changed()
+                                    .accessible_name(label)
                                 } else {
                                     ui.label(
                                         RichText::new(format!(
@@ -297,20 +174,19 @@ fn dimension(
                                         ))
                                         .font(label_font(16.))
                                         .color(muted(ui)),
-                                    );
-                                    false
+                                    )
                                 }
                             },
                         )
                         .inner;
                     ui.label(RichText::new(unit).font(unit_font).color(muted(ui)));
-                    changed
+                    response
                 })
                 .inner
             })
             .inner
         })
-        .inner
+        .changed()
 }
 
 fn segment_row<T: Copy + PartialEq>(
@@ -331,33 +207,20 @@ fn segment_row<T: Copy + PartialEq>(
             ui.label(RichText::new(label).size(13.).color(muted(ui)));
             return;
         }
-        egui::Frame::new()
-            .stroke(border(ui))
-            .corner_radius(8)
-            .inner_margin(2)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 0.;
-                let option_width = ui.available_width() / options.len() as f32;
-                ui.horizontal(|ui| {
-                    for &(choice, text) in options {
-                        let selected = *value == choice;
-                        let fill = if selected {
-                            quiet_fill(ui)
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        let button = egui::Button::new(RichText::new(text).font(label_font(12.)))
-                            .selected(selected)
-                            .wrap()
-                            .corner_radius(6)
-                            .fill(fill)
-                            .stroke(Stroke::NONE);
-                        if ui.add_sized([option_width, 26.], button).clicked() {
-                            *value = choice;
-                        }
-                    }
-                });
-            });
+        crate::theme::segment_group(ui, |ui| {
+            let count = options.len() as f32;
+            let option_width =
+                ((ui.available_width() - ui.spacing().item_spacing.x * (count - 1.)) / count)
+                    .floor();
+            for &(choice, text) in options {
+                let button = egui::Button::new(RichText::new(text).font(label_font(12.)))
+                    .selected(*value == choice)
+                    .wrap();
+                if ui.add_sized([option_width, 26.], button).clicked() {
+                    *value = choice;
+                }
+            }
+        });
     });
 }
 

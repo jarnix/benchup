@@ -12,12 +12,14 @@ pub(super) struct Preferences {
     // standalone panel's `open` field when loading existing preferences.
     pub settings: Settings,
     pub brush: bool,
+    pub shaping_orbit: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             brush: false,
+            shaping_orbit: false,
             settings: Settings {
                 profile: Profile::None,
                 ..Default::default()
@@ -111,23 +113,24 @@ fn size_field(ui: &mut egui::Ui, id: &str, label: &str, meters: &mut f64) {
     }
 }
 
+pub(super) const SHAPING_PROFILES: [Profile; 4] = [
+    Profile::Roundover,
+    Profile::Chamfer,
+    Profile::Cove,
+    Profile::Ogee,
+];
+
 /// Match the joinery cards: responsive tiles, visible selection, tooltips and
 /// keyboard navigation. Selection still writes the persisted Settings field.
 fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, shaping: bool) -> ProfileInteraction {
     if shaping {
-        let primary = [
-            Profile::Roundover,
-            Profile::Chamfer,
-            Profile::Cove,
-            Profile::Ogee,
-        ];
         let other = [
             Profile::Bevel,
             Profile::Rabbet,
             Profile::Groove,
             Profile::Bead,
         ];
-        let mut result = profile_grid(ui, current, true, &primary);
+        let mut result = profile_grid(ui, current, true, &SHAPING_PROFILES);
         sidebar::inspector_section(
             ui,
             tr!("shaping.more_profiles"),
@@ -183,9 +186,7 @@ fn profile_grid(
                                         111.
                                     },
                                 ],
-                                egui::Button::new("")
-                                    .selected(*current == profile)
-                                    .corner_radius(if shaping { 8 } else { 5 }),
+                                egui::Button::new("").selected(*current == profile),
                             )
                         })
                         .inner
@@ -309,15 +310,7 @@ fn profile_grid(
     interaction
 }
 
-/// Cross sections show the retained wood and highlighted cutting boundary.
-/// Triangulate spans in one mesh so concave profiles fill without antialiased seams.
-pub(super) fn profile_icon(
-    p: &egui::Painter,
-    rect: Rect,
-    profile: Profile,
-    ink: Color32,
-    enabled: bool,
-) {
+fn profile_boundary(profile: Profile) -> Vec<egui::Vec2> {
     let v = egui::vec2;
     let quarter = |radius: f32, origin: egui::Vec2, convex: bool| {
         (0..=16).map(move |i| {
@@ -331,7 +324,7 @@ pub(super) fn profile_icon(
                     }
         })
     };
-    let boundary: Vec<_> = match profile {
+    match profile {
         Profile::None => vec![v(0., 0.)],
         Profile::Chamfer => vec![v(0., 0.85), v(0.85, 0.)],
         Profile::Bevel => vec![v(0., 0.45), v(0.95, 0.)],
@@ -352,7 +345,35 @@ pub(super) fn profile_icon(
             .chain(quarter(0.75, v(0.2, 0.2), true))
             .chain(std::iter::once(v(1.05, 0.)))
             .collect(),
-    };
+    }
+}
+
+pub(super) fn profile_tile_icon(p: &egui::Painter, rect: Rect, profile: Profile, ink: Color32) {
+    let rect = rect.shrink(1.);
+    let scale = rect.width() / 1.5;
+    let mut edge = vec![rect.left_bottom()];
+    edge.extend(profile_boundary(profile).into_iter().map(|v| rect.min + v * scale));
+    edge.push(rect.right_top());
+    p.add(egui::Shape::line(edge, Stroke::new(1.6, ink)));
+    p.extend(egui::Shape::dashed_line(
+        &[rect.left_bottom(), rect.right_bottom(), rect.right_top()],
+        Stroke::new(1., ink),
+        2.,
+        2.,
+    ));
+}
+
+/// Cross sections show the retained wood and highlighted cutting boundary.
+/// Triangulate spans in one mesh so concave profiles fill without antialiased seams.
+pub(super) fn profile_icon(
+    p: &egui::Painter,
+    rect: Rect,
+    profile: Profile,
+    ink: Color32,
+    enabled: bool,
+) {
+    let v = egui::vec2;
+    let boundary = profile_boundary(profile);
     let scale = rect.width().min(rect.height()) / 1.5;
     let span = (rect.width() / scale - 0.15).max(1.35);
     let origin = rect.center() - v(span / 2., 0.675) * scale;
@@ -440,7 +461,7 @@ fn profile_dimensions(ui: &mut egui::Ui, settings: &mut Settings, surface: bool)
             Profile::Bevel | Profile::Rabbet | Profile::Groove
         )
     {
-        ui.checkbox(&mut settings.reverse, tr!("router.reverse"));
+        ui.control_checkbox(&mut settings.reverse, tr!("router.reverse"));
     }
 }
 
@@ -514,9 +535,23 @@ impl BenchUpApp {
         (!model.is_hidden(edge)).then_some(edge)
     }
 
+    pub(super) fn shaping_brush_profile(&self) -> Option<Profile> {
+        let profile = self.router.settings.profile;
+        (self.main_section == MainSection::Shaping
+            && self.tool == Tool::Router
+            && self.router.brush
+            && SHAPING_PROFILES.contains(&profile))
+            .then_some(profile)
+    }
+
     pub(super) fn router_click(&mut self, pos: Pos2, ctx: &egui::Context) {
+        let brush = self.shaping_brush_profile();
         let Some(edge) = self.router_edge_at(pos) else {
-            self.say(ctx, Tool::Router.instructions());
+            self.say(ctx, if brush.is_some() {
+                tr!("shaping.apply_profile")
+            } else {
+                Tool::Router.instructions()
+            });
             return;
         };
         if self.doc.model.parent(edge) != self.doc.model.edit_context {
@@ -540,13 +575,9 @@ impl BenchUpApp {
         }
         // Switching tools clears the transient router editor. Rebuild it after
         // the switch so the Router section shows the clicked edge's profile.
-        let profile = self.router.settings.profile;
-        let paint = self.main_section == MainSection::Shaping
-            && matches!(profile, Profile::Roundover | Profile::Chamfer)
-            && self.router.brush;
         self.set_tool(Tool::Select);
         self.inspect_router_edge(edge, ctx);
-        if paint {
+        if let Some(profile) = brush {
             self.shaping_profile_choice(profile, ctx);
         }
     }
@@ -647,7 +678,6 @@ impl BenchUpApp {
         self.inspector = true;
         self.router_editor.active = true;
         self.fasteners.open = false;
-        self.joinery.open = false;
         let key = if self.main_section == MainSection::Shaping {
             sidebar::DockSection::key(shaping_stage::ShapingSection::Editor)
         } else {
@@ -746,8 +776,8 @@ impl BenchUpApp {
             return;
         }
         let mut choice = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(tr!("sidebar.edges"));
+        ui.weak(tr!("sidebar.edges"));
+        workshop_controls::group(ui, |ui| {
             for (i, label) in [
                 tr!("shaping.upper"),
                 tr!("shaping.lower"),
@@ -879,7 +909,11 @@ impl BenchUpApp {
                 .keys()
                 .any(|id| self.doc.model.edges.contains_key(id))
         {
-            ui.text_weak(tr!("router.select_edges"));
+            ui.text_weak(if self.shaping_brush_profile().is_some() {
+                tr!("shaping.apply_profile")
+            } else {
+                tr!("router.select_edges")
+            });
             self.router_editor.validation = None;
             return;
         }
@@ -949,33 +983,30 @@ impl BenchUpApp {
                 tr!("router.radius")
             };
             let mut mm = settings.width * 1000.;
-            egui::Frame::new()
-                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                .corner_radius(9)
-                .inner_margin(8)
-                .show(ui, |ui| {
-                    ui.set_width((ui.available_width() * 0.5).max(72.));
-                    ui.label(RichText::new(label).weak().size(11.));
-                    ui.horizontal(|ui| {
-                        ui.visuals_mut().button_frame = false;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut mm)
-                                    .range(
-                                        *Settings::SIZE.start() * 1000.
-                                            ..=*Settings::SIZE.end() * 1000.,
-                                    )
-                                    .speed(0.1),
-                            )
-                            .changed()
-                        {
-                            settings.width = mm / 1000.;
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(tr!("joinery.mm").trim()).small().weak())
-                        });
+            let response = ControlPalette::for_ui(ui).dimension_frame(ui, 8, true, |ui| {
+                ui.set_width((ui.available_width() * 0.5).max(72.));
+                ui.label(RichText::new(label).weak().size(11.));
+                ui.horizontal(|ui| {
+                    let response = ui
+                        .add(
+                            egui::DragValue::new(&mut mm)
+                                .range(
+                                    *Settings::SIZE.start() * 1000.
+                                        ..=*Settings::SIZE.end() * 1000.,
+                                )
+                                .speed(0.1),
+                        )
+                        .accessible_name(label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(tr!("joinery.mm").trim()).small().weak())
                     });
-                });
+                    response
+                })
+                .inner
+            });
+            if response.changed() {
+                settings.width = mm / 1000.;
+            }
         } else {
             profile_dimensions(ui, &mut settings, self.router_editor.surface);
         }
