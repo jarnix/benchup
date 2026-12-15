@@ -14,6 +14,10 @@ pub(super) use view_controls::DisplayMenuTab;
 mod outliner;
 pub(super) use outliner::{OutlinerCache, PartSize, part_shape_label};
 
+#[path = "sidebar_list.rs"]
+mod list_section;
+pub(super) use list_section::{ListSearch, SidebarList};
+
 #[path = "inspector_docking.rs"]
 mod docking;
 pub(super) use docking::{

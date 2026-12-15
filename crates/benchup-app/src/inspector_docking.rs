@@ -80,6 +80,8 @@ pub(in super::super) trait SectionContents<S: DockSection> {
     /// `fill_pane` is set when the section is alone in its area and fills it.
     fn section_contents(&mut self, ui: &mut egui::Ui, section: S, fill_pane: bool);
 
+    fn sidebar_list(&self, _section: S) -> Option<SidebarList<Self>> { None }
+
     /// A selected entity can supply the section heading without a second title row.
     fn context_title(&self, _section: S) -> Option<String> { None }
     /// A fixed footer keeps its sidebar available even when every section moves away.
@@ -1155,12 +1157,13 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
         panel_ui.set_opacity(opacity);
     }
     let background = floating.then(|| panel_ui.painter().add(egui::Shape::Noop));
+    let list = host.sidebar_list(section);
     let style = SectionStyle {
         default_open: section.default_open(),
-        action: section.header_action(),
-        count: host.section_count(section),
+        action: list.as_ref().map_or_else(|| section.header_action(), |list| list.controls),
+        count: list.as_ref().map_or_else(|| host.section_count(section), |list| list.total),
         compact: section.compact(),
-        flush: section.flush_body(),
+        flush: list.is_some() || section.flush_body(),
     };
     let context_title = host.context_title(section);
     if context_title.is_some() {
@@ -1171,12 +1174,19 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
     }
     let panel = inspector_section_styled(
         &mut panel_ui,
-        context_title.as_deref().unwrap_or_else(||section.title()),
+        context_title.as_deref().unwrap_or_else(|| list.as_ref().map_or_else(|| section.title(), |list| list.title)),
         section.key(),
         style,
         fill_height,
         (!floating).then_some(ui.clip_rect()),
-        |ui| host.section_contents(ui, section, fill_height.is_some()),
+        |ui| {
+            let rows = |host: &mut H, ui: &mut egui::Ui| host.section_contents(ui, section, fill_height.is_some());
+            if let Some(list) = &list {
+                list.show(ui, host, rows);
+            } else {
+                rows(host, ui);
+            }
+        },
     );
     if !floating && host.take_scroll_request(section) {
         // Reveal the header and as many controls as fit in the current pane.
