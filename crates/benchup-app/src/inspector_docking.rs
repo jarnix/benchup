@@ -80,6 +80,11 @@ pub(in super::super) trait SectionContents<S: DockSection> {
     /// `fill_pane` is set when the section is alone in its area and fills it.
     fn section_contents(&mut self, ui: &mut egui::Ui, section: S, fill_pane: bool);
 
+    /// A fixed footer keeps its sidebar available even when every section moves away.
+    fn has_footer(&self, _side: InspectorSide) -> bool { false }
+
+    fn section_footer(&mut self, _ui: &mut egui::Ui, _side: InspectorSide) {}
+
     fn section_count(&self, _section: S) -> Option<usize> {
         None
     }
@@ -1011,7 +1016,7 @@ impl<S: DockSection> SidebarLayout<S> {
         const SIDES: [InspectorSide; 2] = [InspectorSide::Left, InspectorSide::Right];
         self.ensure_restored();
         self.begin(ui);
-        let shown = SIDES.map(|side| !self.is_empty(side));
+        let shown = SIDES.map(|side| !self.is_empty(side) || host.has_footer(side));
         let sizes = stage_side_widths(
             ui.available_width(),
             centre_min_width,
@@ -1032,6 +1037,22 @@ impl<S: DockSection> SidebarLayout<S> {
                 .frame(egui::Frame::new().fill(fill))
                 .show(ui, |ui| {
                     ui.spacing_mut().scroll.bar_outer_margin = 0.;
+                    if host.has_footer(side) {
+                        egui::Panel::bottom((S::ID_SALT, side, "footer"))
+                            .resizable(false)
+                            .default_size(57.)
+                            .min_size(0.)
+                            .show_separator_line(true)
+                            .frame(egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(
+                                INSPECTOR_MARGIN + 6, 12,
+                            )))
+                            .show(ui, |ui| {
+                                workshop_controls::controls(ui);
+                                ui.visuals_mut().disabled_alpha = 0.4;
+                                ui.spacing_mut().interact_size.y = 32.;
+                                host.section_footer(ui, side);
+                            });
+                    }
                     self.show_side(ui, side, host);
                 })
                 .response
@@ -1041,7 +1062,7 @@ impl<S: DockSection> SidebarLayout<S> {
         let maximum = (ui.available_width() + sizes[0] + sizes[1] - centre_min_width)
             .clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
         for (index, side) in SIDES.into_iter().enumerate() {
-            if !shown[index] || self.is_empty(side) {
+            if !shown[index] {
                 continue;
             }
             let rect = rects[index];

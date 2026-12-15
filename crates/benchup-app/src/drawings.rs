@@ -296,6 +296,126 @@ struct Sections<'a> {
     error: Option<String>,
 }
 impl SectionContents<Section> for Sections<'_> {
+    fn has_footer(&self, _side: InspectorSide) -> bool {
+        true
+    }
+
+    fn section_footer(&mut self, ui: &mut egui::Ui, side: InspectorSide) {
+        let model = &self.doc.model;
+        let set = &mut self.doc.drawings;
+        match side {
+            InspectorSide::Left => {
+                egui::containers::menu::MenuButton::from_button(
+                    egui::Button::new(tr!("drawings.add")).min_size(egui::vec2(
+                        ui.available_width(),
+                        ui.spacing().interact_size.y,
+                    )),
+                )
+                .ui(ui, |ui| {
+                    if ui.button(tr!("drawings.assembly")).clicked() {
+                        set.sheets.push(DrawingSheet::default());
+                        self.prefs.current = set.sheets.len() - 1;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            model.objects.len() >= 2,
+                            egui::Button::new(tr!("drawings.exploded")),
+                        )
+                        .clicked()
+                    {
+                        set.sheets.push(DrawingSheet {
+                            exploded: true,
+                            views: [false, false, false, true],
+                            dimensions: false,
+                            ..Default::default()
+                        });
+                        self.prefs.current = set.sheets.len() - 1;
+                        ui.close();
+                    }
+                    if model.objects.is_empty() {
+                        ui.label(tr!("drawings.no_parts"));
+                    }
+                    if ui.button(tr!("drawings.from_cut_list")).clicked() {
+                        match crate::cutting_plan::CuttingPlan::collect_assigned(
+                            model,
+                            &BTreeSet::new(),
+                            Default::default(),
+                        ) {
+                            Ok(plan) => {
+                                let mut existing: BTreeSet<_> =
+                                    set.sheets.iter().filter_map(|s| s.object).collect();
+                                for id in plan
+                                    .groups
+                                    .iter()
+                                    .flat_map(|g| g.objects.iter().flatten())
+                                    .copied()
+                                {
+                                    if existing.insert(id) {
+                                        set.sheets.push(DrawingSheet {
+                                            object: Some(id),
+                                            ..Default::default()
+                                        });
+                                    }
+                                }
+                            }
+                            Err(e) => self.error = Some(e),
+                        }
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.prefs.filter)
+                            .hint_text(tr!("outliner.search_objects")),
+                    );
+                    let term = self.prefs.filter.to_lowercase();
+                    let area = sidebar::restored_scroll_area(
+                        ui,
+                        "drawings/parts",
+                        egui::ScrollArea::vertical()
+                            .id_salt("drawings/parts")
+                            .max_height(300.),
+                    );
+                    let output =
+                        area.show(ui, |ui| {
+                            for obj in model.objects.values().filter(|o| {
+                                term.is_empty() || o.name.to_lowercase().contains(&term)
+                            }) {
+                                if ui.button(&obj.name).clicked() {
+                                    set.sheets.push(DrawingSheet {
+                                        object: Some(obj.id),
+                                        ..Default::default()
+                                    });
+                                    self.prefs.current = set.sheets.len() - 1;
+                                    ui.close();
+                                }
+                            }
+                        });
+                    sidebar::remember_scroll(
+                        ui.ctx(),
+                        "drawings/parts",
+                        output.state.clamped_offset(),
+                    );
+                });
+            }
+            InspectorSide::Right => {
+                let mut included = set.sheets.iter().filter(|s| s.included).peekable();
+                let valid = included.peek().is_some()
+                    && included.all(|s| {
+                        s.views.contains(&true)
+                            && s.object.is_none_or(|id| model.objects.contains_key(&id))
+                    });
+                self.export |= ui
+                    .with_layout(
+                        egui::Layout::top_down_justified(egui::Align::Center),
+                        |ui| primary_button(ui, tr!("projects.generate_pdf"), self.gpu && valid),
+                    )
+                    .inner
+                    .clicked();
+            }
+        }
+    }
+
     fn section_count(&self, section: Section) -> Option<usize> {
         (section == Section::Sheets || section == Section::Set)
             .then_some(self.doc.drawings.sheets.len())
@@ -306,6 +426,7 @@ impl SectionContents<Section> for Sections<'_> {
         let set = &mut self.doc.drawings;
         match section {
             Section::Sheets => {
+                let mut remove = false;
                 for (i, sheet) in set.sheets.iter_mut().enumerate() {
                     let selected = i == self.prefs.current;
                     let colors = Palette::for_ui(ui);
@@ -404,100 +525,14 @@ impl SectionContents<Section> for Sections<'_> {
                                     },
                                 );
                             });
+                            if selected {
+                                remove = ui.button(tr!("common.remove")).clicked();
+                            }
                         });
                 }
-                ui.menu_button(tr!("drawings.add"), |ui| {
-                    if ui
-                        .add_enabled(
-                            model.objects.len() >= 2,
-                            egui::Button::new(tr!("drawings.exploded")),
-                        )
-                        .clicked()
-                    {
-                        set.sheets.push(DrawingSheet {
-                            exploded: true,
-                            views: [false, false, false, true],
-                            dimensions: false,
-                            ..Default::default()
-                        });
-                        self.prefs.current = set.sheets.len() - 1;
-                        ui.close();
-                    }
-                    if model.objects.is_empty() {
-                        ui.label(tr!("drawings.no_parts"));
-                    }
-                    if ui.button(tr!("drawings.from_cut_list")).clicked() {
-                        match crate::cutting_plan::CuttingPlan::collect_assigned(
-                            model,
-                            &BTreeSet::new(),
-                            Default::default(),
-                        ) {
-                            Ok(plan) => {
-                                let mut existing: BTreeSet<_> =
-                                    set.sheets.iter().filter_map(|s| s.object).collect();
-                                for id in plan
-                                    .groups
-                                    .iter()
-                                    .flat_map(|g| g.objects.iter().flatten())
-                                    .copied()
-                                {
-                                    if existing.insert(id) {
-                                        set.sheets.push(DrawingSheet {
-                                            object: Some(id),
-                                            ..Default::default()
-                                        });
-                                    }
-                                }
-                            }
-                            Err(e) => self.error = Some(e),
-                        }
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.prefs.filter)
-                            .hint_text(tr!("outliner.search_objects")),
-                    );
-                    let term = self.prefs.filter.to_lowercase();
-                    let area = sidebar::restored_scroll_area(
-                        ui,
-                        "drawings/parts",
-                        egui::ScrollArea::vertical()
-                            .id_salt("drawings/parts")
-                            .max_height(300.),
-                    );
-                    let output =
-                        area.show(ui, |ui| {
-                            for obj in model.objects.values().filter(|o| {
-                                term.is_empty() || o.name.to_lowercase().contains(&term)
-                            }) {
-                                if ui.button(&obj.name).clicked() {
-                                    set.sheets.push(DrawingSheet {
-                                        object: Some(obj.id),
-                                        ..Default::default()
-                                    });
-                                    self.prefs.current = set.sheets.len() - 1;
-                                    ui.close();
-                                }
-                            }
-                        });
-                    sidebar::remember_scroll(
-                        ui.ctx(),
-                        "drawings/parts",
-                        output.state.clamped_offset(),
-                    );
-                });
-                if set
-                    .sheets
-                    .get(self.prefs.current)
-                    .is_some_and(|s| s.object.is_some() || s.exploded)
-                    && ui.button(tr!("common.remove")).clicked()
-                {
+                if remove {
                     set.sheets.remove(self.prefs.current);
-                    if set.sheets.is_empty() {
-                        set.sheets.push(Default::default());
-                    }
-                    self.prefs.current = self.prefs.current.saturating_sub(1);
+                    self.prefs.current = self.prefs.current.min(set.sheets.len().saturating_sub(1));
                 }
             }
             Section::Views => {
@@ -674,14 +709,6 @@ impl SectionContents<Section> for Sections<'_> {
                         },
                     );
                 }
-                let mut included = set.sheets.iter().filter(|s| s.included).peekable();
-                let valid = included.peek().is_some()
-                    && included.all(|s| {
-                        s.views.contains(&true)
-                            && s.object.is_none_or(|id| model.objects.contains_key(&id))
-                    });
-                self.export |=
-                    primary_button(ui, tr!("projects.generate_pdf"), self.gpu && valid).clicked();
             }
         }
     }
@@ -913,14 +940,11 @@ impl BenchUpApp {
     pub(super) fn drawings_stage(&mut self, ui: &mut egui::Ui) {
         self.viewport = Rect::NOTHING;
         let ctx = ui.ctx().clone();
-        if self.doc.drawings.sheets.is_empty() {
-            self.doc.drawings.sheets.push(Default::default());
-        }
         self.drawings.preferences.current = self
             .drawings
             .preferences
             .current
-            .min(self.doc.drawings.sheets.len() - 1);
+            .min(self.doc.drawings.sheets.len().saturating_sub(1));
         let before = self.doc.drawings.clone();
         let mut widths = [self.left_inspector_width, self.inspector_width];
         let mut sections = Sections {
@@ -943,6 +967,14 @@ impl BenchUpApp {
         if self.doc.drawings != before {
             self.changed_without_geometry(&ctx);
         }
+        if self.doc.drawings.sheets.is_empty() {
+            self.drawings.clear_preview();
+            self.drawings.thumbnails = SheetThumbnails::default();
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| ui.weak(tr!("drawings.no_sheets")));
+            });
+            return;
+        }
         if ui.is_enabled() && !ui.ctx().egui_wants_keyboard_input() && !self.project.blocked() {
             let index = &mut self.drawings.preferences.current;
             ctx.input(|i| {
@@ -950,7 +982,7 @@ impl BenchUpApp {
                     *index = index.saturating_sub(1);
                 }
                 if i.key_pressed(Key::ArrowRight) {
-                    *index = (*index + 1).min(self.doc.drawings.sheets.len() - 1);
+                    *index = (*index + 1).min(self.doc.drawings.sheets.len().saturating_sub(1));
                 }
             });
         }

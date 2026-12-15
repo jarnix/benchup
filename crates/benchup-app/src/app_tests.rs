@@ -1031,6 +1031,42 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
 }
 
 #[test]
+fn drawings_remove_assembly_save_empty_set_and_add_again() {
+    let mut h = Harness::new();
+    h.app.doc.drawings.sheets.push(benchup_core::DrawingSheet {
+        title: "Rear assembly".into(),
+        ..Default::default()
+    });
+    h.app.main_section = MainSection::Drawings;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let add = text_position(&output, tr!("drawings.add"));
+    let export = text_position(&output, tr!("projects.generate_pdf"));
+    assert!(add.x < h.size.x / 2. && export.x > h.size.x / 2.);
+    assert!(add.y > h.size.y - 65. && export.y > h.size.y - 65.);
+    h.click(text_position(&output, tr!("common.remove")));
+    assert_eq!(h.app.doc.drawings.sheets.len(), 1);
+    assert_eq!(h.app.doc.drawings.sheets[0].title, "Rear assembly");
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("screenshots.front")));
+    assert!(!h.app.doc.drawings.sheets[0].views[1]);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("common.remove")));
+    assert!(h.app.doc.drawings.sheets.is_empty());
+    assert!(h.app.project.modified);
+    let checkpoint = h.app.doc.checkpoint(&h.app.doc.model, &h.app.doc.history);
+    assert_eq!(serde_json::to_value(checkpoint).unwrap()["metadata"]["drawings"]["sheets"], serde_json::json!([]));
+    let bytes = crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
+    h.app.doc = crate::project_files::decode(&bytes).unwrap();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(h.app.doc.drawings.sheets.is_empty());
+    h.click(text_position(&output, tr!("drawings.add")));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&menu, tr!("drawings.assembly")));
+    assert_eq!(h.app.doc.drawings.sheets, vec![benchup_core::DrawingSheet::default()]);
+}
+
+#[test]
 fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     h.ctx
