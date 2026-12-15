@@ -8812,6 +8812,110 @@ fn orbit_origin_choices_use_current_project_and_selection() {
 }
 
 
+fn shaping_profiles_document() -> Document {
+    use benchup_core::router::{Profile, Settings};
+    let mut doc = Document::default();
+    doc.display.grain_direction = true;
+    doc.display.axes = false;
+    doc.display.grid = false;
+    doc.camera = Camera {
+        target: DVec3::new(0.51, 0.075, 0.38),
+        distance: 1.65,
+        yaw: -1.3,
+        pitch: 0.39,
+        projection: benchup_core::Projection::Parallel,
+        ..Default::default()
+    };
+    let profiles = Profile::ALL.into_iter().filter(|&p| p != Profile::None);
+    for (i, profile) in profiles.enumerate() {
+        let min = DVec3::new((i % 2) as f64 * 0.56, 0., (3. - (i / 2) as f64) * 0.22);
+        let max = min + DVec3::new(0.46, 0.15, 0.1);
+        let board = ui_solid_box(&mut doc.model, min, max);
+        doc.model.set_grain_direction(board, Some(DVec3::X)).unwrap();
+        let midpoint = DVec3::new(min.x + 0.23, min.y, max.z);
+        let edge = doc.model.edges.values().find(|edge| {
+            let (a, b) = doc.model.points(edge);
+            ((a + b) * 0.5).distance(midpoint) < 1e-8
+        }).unwrap().id;
+        doc.model.routes.insert(edge, Settings {
+            profile, width: 0.045, depth: 0.027, offset: 0.018, ..Default::default()
+        });
+    }
+    doc
+}
+
+#[test]
+fn shaping_grain_marks_skip_cut_faces_for_every_profile() {
+    let doc = shaping_profiles_document();
+    let evaluated = doc.model.evaluate_joinery();
+    assert!(evaluated.errors.is_empty(), "{:?}", evaluated.errors);
+    let model = evaluated.model;
+    let mut cache = renderer::FaceCache::default();
+    cache.update(&model);
+    let axes = model.objects.keys().map(|&id| (id, DVec3::X)).collect();
+    let (cut, stock): (Vec<_>, Vec<_>) = model.faces.values().map(|face| renderer::FaceDraw {
+        face,
+        cached: cache.get(face.id),
+        color: Color32::WHITE,
+        surface: None,
+        smooth: None,
+        shadow: None,
+    }).partition(|draw| model.routing_appearance.faces.contains(&draw.face.id));
+    assert!(!cut.is_empty());
+    for preview in [false, true] {
+        let mut display = doc.display.clone();
+        display.grain_direction = !preview;
+        let empty = Default::default();
+        let directions = if preview { &axes } else { &empty };
+        let marks = |faces: &[renderer::FaceDraw<'_>]| {
+            let mut mesh = renderer::Mesh::new(&doc.camera, DVec2::new(1200., 800.));
+            mesh.draw_faces(faces);
+            grain_direction::paint(&mut mesh, &model, faces, &display, directions);
+            mesh.stroke_triangles()
+        };
+        assert!(marks(&cut).is_empty());
+        assert!(!marks(&stock).is_empty());
+    }
+}
+
+#[test]
+fn shaping_preview_and_applied_profiles_only_stroke_stock_edges() {
+    let doc = shaping_profiles_document();
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    for preview in [true, false] {
+        let mut h = Harness::new();
+        h.app.doc = doc.clone();
+        if preview {
+            h.app.history_preview = Some(doc.model.clone());
+            h.app.doc.model.routes.clear();
+        }
+        h.app.doc.display.hidden_geometry = true;
+        h.app.doc.display.profiles = true;
+        h.app.viewport = rect;
+        let _ = h.ctx.run_test_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+            h.app.paint_scene(ui, rect);
+        });
+        let model = h.app.render_model.shared();
+        let cut = &model.routing_appearance;
+        assert_eq!(cut.edge_controls.len(), doc.model.routes.len());
+        assert!(!cut.faces.is_empty() && !cut.edges.is_empty());
+        let outlines = display_scene::profile_edges(
+            &model, &doc.camera, &h.app.render_face_cache, &h.app.render_entity_cache, &h.app.doc.display,
+        );
+        assert!(outlines.is_disjoint(&cut.edges));
+        let strokes: BTreeSet<_> = renderer::stroke_edges(&model).map(|e| e.id).collect();
+        assert!(strokes.is_disjoint(&cut.edges));
+        assert_eq!(strokes.len() + cut.edges.len(), model.edges.len());
+        assert!(strokes.len() >= 11 * doc.model.routes.len());
+        for id in strokes {
+            let (a, b) = model.points(&model.edges[&id]);
+            let (start, end) = doc.model.points(&doc.model.edges[&cut.sources[&id]]);
+            let axis = (end - start).normalize();
+            assert!([a, b].iter().all(|&p| (p - start).cross(axis).length() < 1e-7));
+        }
+    }
+}
+
 #[test]
 fn precision_routed_edge_selection_shows_only_original_endpoints() {
     let mut h = Harness::new();

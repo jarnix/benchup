@@ -422,6 +422,11 @@ pub(super) fn paint(
         .flat_map(|object| object.entities.iter().map(move |&child| (child, object.id)))
         .collect();
     for face in faces {
+        // Each face anchors its own pattern. On a machined profile this would
+        // repeat the same dash on every facet, forming a dense striped band.
+        if model.routing_appearance.faces.contains(&face.face.id) {
+            continue;
+        }
         let mut ancestors = std::iter::successors(parents.get(&face.face.id).copied(), |id| {
             parents.get(id).copied()
         });

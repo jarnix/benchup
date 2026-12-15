@@ -93,9 +93,7 @@ pub(super) fn profile_edges(
     let eye = camera.eye();
     let parallel =
         (camera.projection == benchup_core::Projection::Parallel).then_some(eye - camera.target);
-    model
-        .edges
-        .values()
+    renderer::stroke_edges(model)
         .filter(|edge| {
             // Topology is independent of camera, visibility and materials. Keep it
             // with the triangulation cache, and only classify visible neighbors.

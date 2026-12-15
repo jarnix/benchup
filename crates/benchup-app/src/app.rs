@@ -6648,6 +6648,7 @@ impl BenchUpApp {
             mesh.reference_image_depth_bounds(model);
             mesh.set_pixels_per_point(ui.ctx().pixels_per_point());
             mesh.set_display(display);
+            mesh.set_paper_ink(!background && display.face_style == benchup_core::FaceStyle::HiddenLine);
             mesh.enable_gpu_edge_occlusion();
             mesh.set_annotation_occlusion_enabled(
                 !model.dimensions.is_empty()
@@ -6881,11 +6882,8 @@ impl BenchUpApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 let style_profile = viewport_benchmark::scope("edge_styles");
                 let mut edge_draws = Vec::new();
-                for e in model
-                    .edges
-                    .values()
+                for e in renderer::stroke_edges(model)
                     .filter(|e| entities.get(e.id).displayed(display))
-                    .filter(|e| !model.routing_appearance.smooth_edges.contains(&e.id) || display.hidden_geometry)
                     .filter(|e| selected_entities.contains(&e.id) == selected_pass)
                 {
                     let entity = entities.get(e.id);
@@ -6920,9 +6918,6 @@ impl BenchUpApp {
                         ACCENT
                     } else if hover {
                         colors.green
-                    } else if model.routing_appearance.edges.contains(&e.id) {
-                        let [r, g, b] = benchup_core::router::EDGE_COLOR;
-                        Color32::from_rgb(r, g, b)
                     } else {
                         colors.ink
                     };
@@ -6986,11 +6981,7 @@ impl BenchUpApp {
                         mesh.world_triangle(camera, triangle.map(|p| p + offset), faces.paste);
                     }
                 }
-                for edge in preview
-                    .clipboard
-                    .model
-                    .edges
-                    .values()
+                for edge in renderer::stroke_edges(&preview.clipboard.model)
                     .filter(|e| !preview.clipboard.model.is_hidden(e.id))
                 {
                     let (a, b) = preview.clipboard.model.points(edge);

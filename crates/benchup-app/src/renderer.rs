@@ -21,6 +21,13 @@ use scene_buffers::GpuBuffers;
 pub(crate) use scale_handles::{Cache as ScaleHandleCache, paint as paint_scale_handles};
 pub(crate) use resident::{CaptureScene, edited_geometry as geometry_changes, supported as resident_supported, supported_capture as resident_capture_supported};
 
+/// Machining boundaries shape and shade the solid but never receive strokes,
+/// even with hidden geometry or profiles enabled. Keep the full topology for
+/// picking and the original route controls for explicit selection and hover.
+pub(crate) fn stroke_edges(model: &Model) -> impl Iterator<Item = &benchup_core::Edge> {
+    model.edges.values().filter(|edge| !model.routing_appearance.edges.contains(&edge.id))
+}
+
 /// Shared reference geometry fade, measured along the camera's forward axis.
 pub(crate) struct ReferenceFade {
     eye: DVec3,
@@ -451,6 +458,7 @@ pub struct Mesh {
     occlusion: Occlusion,
     size: DVec2,
     pixels_per_point: f64,
+    paper_ink: bool,
     parallel: bool,
     image_depth_bounds: Option<(f64, f64)>,
     reference_bounds: Option<(DVec3, DVec3)>,
@@ -514,6 +522,7 @@ impl Mesh {
             occlusion: Occlusion::default(),
             size,
             pixels_per_point: 1.,
+            paper_ink: false,
             parallel: camera.projection == benchup_core::Projection::Parallel,
             image_depth_bounds: None,
             reference_bounds: None,
@@ -625,6 +634,9 @@ impl Mesh {
     pub fn set_entity(&mut self, entity: Option<u64>) {
         self.occlusion.entity = entity;
         self.selection_occlusion.entity = entity;
+    }
+    pub fn set_paper_ink(&mut self, paper_ink: bool) {
+        self.paper_ink = paper_ink;
     }
     pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
         self.pixels_per_point = f64::from(pixels_per_point).max(0.01);
@@ -1381,6 +1393,7 @@ impl Mesh {
         mesh.agent_effects = self.agent_effects.clone();
         mesh.display = self.display.clone();
         mesh.pixels_per_point = self.pixels_per_point;
+        mesh.paper_ink = self.paper_ink;
         mesh.gpu_edge_occlusion = self.gpu_edge_occlusion;
         mesh.record_annotation_occluders = self.record_annotation_occluders;
         mesh.clip_stroke_footprints = self.clip_stroke_footprints;
@@ -1709,7 +1722,7 @@ impl Mesh {
                 .iter()
                 .map(|&(endpoint, lateral)| {
                     let offset = n * lateral;
-                    let depth_offset = surface_depth_offset(offset, surfaces);
+                    let depth_offset = surface_depth_offset(offset, surfaces, 0.);
                     ([a, b][endpoint] + offset).extend(depths[endpoint] + depth_offset)
                 })
                 .collect();
@@ -1745,7 +1758,7 @@ impl Mesh {
                 .iter()
                 .map(|&(endpoint, lateral)| {
                     let offset = n * lateral;
-                    let depth_offset = surface_depth_offset(offset, surfaces);
+                    let depth_offset = surface_depth_offset(offset, surfaces, 0.);
                     ([a, b][endpoint] + offset).extend(depths[endpoint] + depth_offset)
                 })
                 .collect();
@@ -1764,6 +1777,10 @@ impl Mesh {
                 }
             }
         }
+        // Rasterization snaps triangle positions to the GPU's subpixel grid.
+        // Separately tessellated faces and their ink strips can then disagree
+        // about the depth of the same sloping plane by a fraction of a pixel.
+        let raster_tolerance = if self.paper_ink { 1. / (128. * self.pixels_per_point) } else { 0. };
         let color = color.to_array();
         for &(endpoint, lateral) in strip {
             let p = [a, b][endpoint] + n * lateral;
@@ -1773,7 +1790,7 @@ impl Mesh {
                 position: [
                     (p.x / self.size.x * 2. - 1.) as f32,
                     (1. - p.y / self.size.y * 2.) as f32,
-                    stroke_depth(depths[endpoint], n * lateral, surfaces),
+                    stroke_depth(depths[endpoint], n * lateral, surfaces, raster_tolerance),
                 ],
                 color,
                 lateral: lateral as f32,
@@ -3501,19 +3518,19 @@ fn depth_gradient([a, b, c]: [DVec3; 3]) -> Option<DVec2> {
     gradient.is_finite().then_some(gradient)
 }
 
-fn surface_depth_offset(offset: DVec2, surfaces: &[EdgeSurface]) -> f64 {
+fn surface_depth_offset(offset: DVec2, surfaces: &[EdgeSurface], raster_tolerance: f64) -> f64 {
     surfaces
         .iter()
         .filter(|surface| surface.inward.dot(offset) >= -1e-12)
-        .map(|surface| surface.gradient.dot(offset))
+        .map(|surface| surface.gradient.dot(offset) - raster_tolerance * surface.gradient.abs().element_sum())
         .reduce(f64::min)
         .unwrap_or(0.)
 }
 
-fn stroke_depth(depth: f64, offset: DVec2, surfaces: &[EdgeSurface]) -> f32 {
+fn stroke_depth(depth: f64, offset: DVec2, surfaces: &[EdgeSurface], raster_tolerance: f64) -> f32 {
     // Match the nearest incident surface across the strip, without moving
     // unrelated faces or giving free edges a slope-dependent allowance.
-    let offset = surface_depth_offset(offset, surfaces);
+    let offset = surface_depth_offset(offset, surfaces, raster_tolerance);
     // One representable step covers rounding between independently projected
     // triangles and strokes without a world-distance or slope-dependent bias.
     ((depth + offset).clamp(0., 1.) as f32).next_down().max(0.)
@@ -7639,11 +7656,11 @@ mod tests {
         for offset in [DVec2::new(-3., -2.), DVec2::new(3., 2.)] {
             let surface_depth = (0.5 + gradient.dot(offset)) as f32;
             assert!(
-                stroke_depth(0.5, offset, &[EdgeSurface::unbounded(gradient)]) <= surface_depth
+                stroke_depth(0.5, offset, &[EdgeSurface::unbounded(gradient)], 0.) <= surface_depth
             );
             // A free edge just behind the surface must stay hidden. Previously
             // the face's slope bias exposed it for every stroke width/DPI.
-            assert!(stroke_depth(f64::from(surface_depth) + 0.0001, offset, &[]) > surface_depth);
+            assert!(stroke_depth(f64::from(surface_depth) + 0.0001, offset, &[], 1. / 128.) > surface_depth);
         }
     }
 

@@ -919,10 +919,9 @@ impl Geometry {
         }
         let mut edges = Vec::new();
         let mut endpoints: std::collections::BTreeMap<u64, Vec<u32>> = Default::default();
-        for edge in model.edges.values().filter(|e| {
+        for edge in stroke_edges(model).filter(|e| {
             dirty.is_none_or(|dirty| dirty.contains(&e.id))
                 && entities.get(e.id).displayed(&key.display)
-                && (!model.routing_appearance.smooth_edges.contains(&e.id) || key.display.hidden_geometry)
         }) {
             // Evaluated machining vertices describe tessellation, not editable
             // drawing endpoints. Their controls are retained from the stock.
@@ -932,10 +931,7 @@ impl Geometry {
                 }
             }
             let state = entities.get(edge.id);
-            let color = if model.routing_appearance.edges.contains(&edge.id) {
-                let [r, g, b] = benchup_core::router::EDGE_COLOR;
-                Color32::from_rgb(r, g, b)
-            } else if key.display.color_by_tag {
+            let color = if key.display.color_by_tag {
                 state
                     .tag_color
                     .map_or(palette.ink, |rgb| Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
@@ -1864,6 +1860,12 @@ mod tests {
             let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
             let control_slot = hierarchy.slot(edge);
             assert_ne!(control_slot, 0);
+            let strokes: BTreeSet<_> = geometry.edges.iter().filter(|e| e.width > 0.)
+                .map(|e| e.interaction[1]).collect();
+            assert!(!strokes.is_empty());
+            assert!(model.routing_appearance.edges.iter().all(|&id| !strokes.contains(&hierarchy.slot(id))));
+            assert!(model.routing_appearance.faces.iter().all(|&id|
+                geometry.faces.iter().any(|vertex| vertex.face_id == hierarchy.slot(id))));
             let mut appearance = appearance::Cache::default();
             let state = hierarchy.update(&mut appearance, &key, &BTreeSet::new());
             let controls: Vec<_> = geometry.edges.iter().filter(|e| e.width == -2.).collect();

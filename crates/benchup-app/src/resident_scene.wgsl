@@ -214,7 +214,16 @@ fn face_depth_offset(a: vec3<f32>, normal: vec3<f32>, inward: vec3<f32>, clip: v
     if dot(direction,offset) < -0.0000001 { return vec2<f32>(0.0,0.0); }
     let plane = camera.plane_matrix * vec4<f32>(normal,-dot(normal,a));
     if abs(plane.z) < 0.0000000001 { return vec2<f32>(0.0,0.0); }
-    return vec2<f32>(-dot(plane.xy,offset)/plane.z,1.0);
+    let depth_offset = -dot(plane.xy, offset) / plane.z;
+    // The face and its ink strip snap independently to the rasterizer's
+    // subpixel grid. Account for that screen-space error on the incident
+    // plane; hidden_center still tests the original, unbiased centerline.
+    var raster_error = 0.0;
+    if camera.flags.z != 0.0 {
+        let ndc_per_pixel = 2.0 / (camera.viewport.xy * camera.viewport.z);
+        raster_error = dot(abs(plane.xy / plane.z), ndc_per_pixel) / 128.0;
+    }
+    return vec2<f32>(depth_offset - raster_error, 1.0);
 }
 @vertex
 fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
