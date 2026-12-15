@@ -9483,3 +9483,37 @@ fn plan_stage_cut_method_progress_and_undo_follow_the_open_document() {
     assert_eq!(saved.model.plan_progress, h.app.doc.model.plan_progress);
     assert!(Document::default().model.plan_progress.is_empty());
 }
+
+#[test]
+fn plan_stage_scrolls_from_the_toolbar_while_the_right_footer_stays_fixed() {
+    let mut h = Harness::new();
+    h.size = egui::vec2(1440., 540.);
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/examples/Example.bup")).unwrap();
+    h.app.main_section = MainSection::Plan;
+    h.app.plan_options = serde_json::from_value(serde_json::json!({"step": "cut"})).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let frame = loop {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if find_text_position(&frame, tr!("plan.track_saw")).is_some() { break frame; }
+        assert!(std::time::Instant::now() < deadline, "Expected the cut step to load");
+        std::thread::yield_now();
+    };
+
+    let footer = text_position(&frame, tr!("plan.print"));
+    assert!(footer.x > h.size.x * 0.75 && footer.y > h.size.y - 120.);
+    assert!(find_text_position(&frame, tr!("plan.reports")).is_none());
+    let toolbar = text_position(&frame, tr!("plan.plan_with"));
+    h.frame(vec![
+        egui::Event::PointerMoved(toolbar),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            delta: egui::vec2(0., -300.),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("plan.plan_with")).is_none_or(|p| p.y < toolbar.y - 1.));
+    assert_eq!(text_position(&frame, tr!("plan.print")), footer);
+}
