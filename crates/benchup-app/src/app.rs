@@ -7627,66 +7627,75 @@ impl BenchUpApp {
             self.navigate_context(context, ui.ctx());
         }
     }
-    fn snapping_menu(&mut self, ui: &mut egui::Ui) {
-        let colors = Palette::for_ui(ui);
-        let response = ui
-            .add(egui::Button::new("").min_size(egui::vec2(48., 32.)))
-            .on_hover_text(tr!("app.snapping"));
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("app.snapping")));
-        icons::line_icon(
-            ui.painter(),
-            egui::pos2(response.rect.left() + 16., response.rect.center().y),
-            "magnet",
-            colors.muted,
-        );
-        icons::dropdown_chevron(
-            ui.painter(),
-            egui::pos2(response.rect.left() + 36., response.rect.center().y),
-            colors.muted,
-        );
-        egui::Popup::menu(&response)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                Self::menu_style(ui.style_mut());
-                let edges_changed = Self::menu_checkbox(ui, &mut self.snap_to_edge, tr!("app.snap_to_edge"))
-                    .on_hover_text(tr!("app.snap_to_object_edges_including_their_endpoints_and"))
-                    .changed();
-                let faces_changed = Self::menu_checkbox(ui, &mut self.snap_to_face, tr!("app.snap_to_face"))
-                    .on_hover_text(tr!("app.snap_to_object_surfaces_independently_of_edge_and"))
-                    .changed();
-                let face_centers_changed = Self::menu_checkbox(ui, &mut self.snap_to_face_center, tr!("app.snap_to_face_center"))
-                    .on_hover_text(tr!("app.snap_to_the_area_center_of_a_visible"))
-                    .changed();
-                let axes_changed = Self::menu_checkbox(ui, &mut self.doc.snap_to_axes, tr!("app.snap_to_axes"))
-                    .on_hover_text(tr!("app.automatically_align_drawing_with_the_red_green_and"))
-                    .changed();
-                let grid_changed = Self::menu_checkbox(ui, &mut self.snap_to_grid, tr!("app.snap_to_grid"))
-                    .on_hover_text(tr!("app.snap_points_and_moves_to_the_grid_spacing"))
-                    .changed();
-                let measurements_changed = Self::menu_checkbox(ui, &mut self.snap_to_measurements, tr!("app.snap_to_measurements"))
-                    .on_hover_text(tr!("app.snap_to_measurements_tooltip")).changed();
-                let guide_changed = Self::menu_checkbox(ui, &mut self.snap_to_guide, tr!("app.snap_to_guide"))
-                    .on_hover_text(tr!("app.snap_to_guide_tooltip"))
-                    .changed();
-                ui.separator();
-                let visible_changed = Self::menu_checkbox(ui, &mut self.snap_only_visible, tr!("app.snap_only_visible"))
-                    .on_hover_text(tr!("app.snap_only_visible_tooltip"))
-                    .changed();
-                if edges_changed || faces_changed || face_centers_changed || measurements_changed {
-                    self.sync_geometry_snapping();
-                }
-                if axes_changed || grid_changed || edges_changed || faces_changed || face_centers_changed || visible_changed || measurements_changed || guide_changed {
-                    self.drawing_reference = None;
-                    self.drawing_axis_guides.clear();
-                    self.snap = None;
-                    if axes_changed {
-                        self.changed(ui.ctx());
-                    }
-                    if self.tool == Tool::Scale || guide_changed {
-                        self.refresh_axis_lock(ui.ctx());
-                    }
-                }
-            });
+    fn snapping_menu_contents(&mut self, ui: &mut egui::Ui) {
+        Self::menu_style(ui.style_mut());
+        let edges_changed =
+            Self::menu_checkbox(ui, &mut self.snap_to_edge, tr!("app.snap_to_edge"))
+                .on_hover_text(tr!(
+                    "app.snap_to_object_edges_including_their_endpoints_and"
+                ))
+                .changed();
+        let faces_changed =
+            Self::menu_checkbox(ui, &mut self.snap_to_face, tr!("app.snap_to_face"))
+                .on_hover_text(tr!("app.snap_to_object_surfaces_independently_of_edge_and"))
+                .changed();
+        let face_centers_changed = Self::menu_checkbox(
+            ui,
+            &mut self.snap_to_face_center,
+            tr!("app.snap_to_face_center"),
+        )
+        .on_hover_text(tr!("app.snap_to_the_area_center_of_a_visible"))
+        .changed();
+        let axes_changed =
+            Self::menu_checkbox(ui, &mut self.doc.snap_to_axes, tr!("app.snap_to_axes"))
+                .on_hover_text(tr!(
+                    "app.automatically_align_drawing_with_the_red_green_and"
+                ))
+                .changed();
+        let grid_changed = Self::menu_checkbox(ui, &mut self.snap_to_grid, tr!("app.snap_to_grid"))
+            .on_hover_text(tr!("app.snap_points_and_moves_to_the_grid_spacing"))
+            .changed();
+        let measurements_changed = Self::menu_checkbox(
+            ui,
+            &mut self.snap_to_measurements,
+            tr!("app.snap_to_measurements"),
+        )
+        .on_hover_text(tr!("app.snap_to_measurements_tooltip"))
+        .changed();
+        let guide_changed =
+            Self::menu_checkbox(ui, &mut self.snap_to_guide, tr!("app.snap_to_guide"))
+                .on_hover_text(tr!("app.snap_to_guide_tooltip"))
+                .changed();
+        ui.separator();
+        let visible_changed = Self::menu_checkbox(
+            ui,
+            &mut self.snap_only_visible,
+            tr!("app.snap_only_visible"),
+        )
+        .on_hover_text(tr!("app.snap_only_visible_tooltip"))
+        .changed();
+        if edges_changed || faces_changed || face_centers_changed || measurements_changed {
+            self.sync_geometry_snapping();
+        }
+        if axes_changed
+            || grid_changed
+            || edges_changed
+            || faces_changed
+            || face_centers_changed
+            || visible_changed
+            || measurements_changed
+            || guide_changed
+        {
+            self.drawing_reference = None;
+            self.drawing_axis_guides.clear();
+            self.snap = None;
+            if axes_changed {
+                self.changed(ui.ctx());
+            }
+            if self.tool == Tool::Scale || guide_changed {
+                self.refresh_axis_lock(ui.ctx());
+            }
+        }
     }
     fn compass_center(&self) -> Option<Pos2> {
         let rect = self.viewport;
@@ -7828,13 +7837,7 @@ impl BenchUpApp {
                                         ctx.request_repaint();
                                     }
                                     ui.separator();
-                                    self.fit_view_menu(ui);
-                                    ui.separator();
-                                    self.snapping_menu(ui);
-                                    self.paint_menu(ui);
-                                    self.units_menu(ui);
-                                    self.display_menu(ui);
-                                    self.tags_menu(ui);
+                                    self.viewport_menus(ui);
                                     ui.separator();
                                     self.walk_button(ui);
                                     self.toolbar_precision(ui);

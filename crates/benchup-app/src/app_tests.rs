@@ -518,6 +518,8 @@ mod feature_audit;
 mod feature_suggestion;
 #[path = "grid_tests.rs"]
 mod grid_snapping;
+#[path = "viewport_menu_tests.rs"]
+mod viewport_menus;
 #[path = "fit_selection_tests.rs"]
 mod fit_selection;
 #[path = "outliner_drag_tests.rs"]

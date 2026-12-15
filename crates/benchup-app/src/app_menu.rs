@@ -3,7 +3,7 @@ use egui::menu::MenuState;
 use egui::{Id, Key, PointerButton, Popup, PopupCloseBehavior, Response, Ui};
 use std::time::Duration;
 
-const MENU_LEAVE_DELAY: Duration = Duration::from_millis(150);
+pub(super) const MENU_LEAVE_DELAY: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Default)]
 struct MenuHover {
@@ -11,7 +11,7 @@ struct MenuHover {
     close_at: Option<f64>,
 }
 
-fn pointer_in_menu(ctx: &egui::Context, popup_id: Id, pos: Option<egui::Pos2>) -> bool {
+pub(super) fn pointer_in_menu(ctx: &egui::Context, popup_id: Id, pos: Option<egui::Pos2>) -> bool {
     let Some(layer) = pos.and_then(|pos| ctx.layer_id_at(pos)) else {
         return false;
     };
