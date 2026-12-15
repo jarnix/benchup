@@ -2666,5 +2666,6 @@
   "common.export_pdf": "Export PDF",
   "common.labels": "Labels",
   "drawings.search": "Find a sheet",
-  "plan.search": "Find a step"
+  "plan.search": "Find a step",
+  "outliner.untagged": "Untagged"
 }

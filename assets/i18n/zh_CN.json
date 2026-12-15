@@ -2666,5 +2666,6 @@
   "common.export_pdf": "导出 PDF",
   "common.labels": "标签",
   "drawings.search": "查找图纸",
-  "plan.search": "查找步骤"
+  "plan.search": "查找步骤",
+  "outliner.untagged": "未标记"
 }

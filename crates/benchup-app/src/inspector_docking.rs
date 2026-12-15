@@ -2437,6 +2437,28 @@ mod tests {
         }
 
         #[test]
+        fn estimate_layout_saves_independently_without_a_model_edit() {
+            use crate::app::estimate_stage::Section::{Parts, Materials};
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts]]);
+            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Right), [vec![Materials]]);
+            let design = app.inspector_layout.saved();
+            let cut_list = app.cut_list_sidebar.saved();
+            let mut storage = Storage::default();
+            app.estimate_sidebar.dock_section(Materials, InspectorSide::Left, DropTarget {
+                pane: 0, side: Side::Center, index: 1, preview: Rect::NOTHING,
+            });
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            let restored = restored(&storage);
+            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Materials]]);
+            assert_eq!(restored.inspector_layout.saved(), design);
+            assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
+        }
+
+        #[test]
         fn joinery_layout_saves_without_a_model_edit() {
             use crate::app::joinery_stage::JoinerySection::{Contacts, Editor, Joints, Outliner};
             let ctx = egui::Context::default();

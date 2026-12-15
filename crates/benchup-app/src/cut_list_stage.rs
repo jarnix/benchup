@@ -1,5 +1,5 @@
 //! The Cut list stage: the parts on the left, the cut table and stock sheets in the
-//! centre, and the stock to buy, the summary with the exports, and the layout options
+//! centre, and the stock to buy, the summary, the layout options and the fixed export buttons
 //! on the right.
 //! Clicking a part, row or piece selects it in the model, and the model selection is
 //! highlighted here.
@@ -111,13 +111,19 @@ struct Sections<'a> {
 }
 
 impl SectionContents<CutListSection> for Sections<'_> {
+    fn sidebar_list(&self, section: CutListSection) -> Option<sidebar::SidebarList<Self>> {
+        (section == CutListSection::Parts).then(|| sidebar::SidebarList::new(
+            section, self.app.doc.model.objects.len(), |host: &mut Self| host.app.parts_search_input(),
+        ))
+    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: CutListSection, fill_pane: bool) {
         ui.visuals_mut().disabled_alpha = 0.4;
         let currency = self.app.general_settings.stock.currency.clone();
         match section {
             CutListSection::Parts => {
                 let reveal = self.app.project.cut_list.reveal_part.take();
-                self.app.outliner_contents_with_reveal(ui, fill_pane, reveal);
+                self.app.outliner_rows(ui, fill_pane, reveal);
             }
             CutListSection::Stock => {
                 if let (Some(view), Some(totals)) = (self.view, self.totals) {
@@ -128,12 +134,7 @@ impl SectionContents<CutListSection> for Sections<'_> {
                 if let Some(totals) = self.totals {
                     let used_cost = self.app.project.cutting_plan_used_area_cost;
                     cutting_view::summary(ui, totals, &currency, used_cost);
-                    ui.add_space(8.);
                 }
-                // The exports follow the totals they report, wherever the section is docked.
-                let (labels, pdf) = self.export_buttons(ui);
-                self.labels |= labels;
-                self.pdf |= pdf;
             }
             CutListSection::Layout => {
                 self.app.cut_list_layout_options(ui, self.selection);
@@ -141,46 +142,29 @@ impl SectionContents<CutListSection> for Sections<'_> {
         }
     }
 
-    fn section_count(&self, section: CutListSection) -> Option<usize> {
-        if section == CutListSection::Parts {
-            self.app.section_count(InspectorSection::Outliner)
-        } else {
-            None
-        }
+    fn has_footer(&self, side: InspectorSide) -> bool {
+        side == InspectorSide::Right
     }
+
+    fn section_footer(&mut self, ui: &mut egui::Ui, _side: InspectorSide) {
+        let enabled = !self.app.project.blocked();
+        ui.columns(2, |columns| {
+            self.labels |= columns[0].with_layout(
+                egui::Layout::top_down_justified(egui::Align::Center),
+                |ui| ui.add_enabled(
+                    enabled,
+                    icons::labeled_button("printer", tr!("common.labels"), Palette::for_ui(ui).ink),
+                ),
+            ).inner.clicked();
+            self.pdf |= workshop_controls::export_pdf_button(&mut columns[1], enabled && self.view.is_some()).clicked();
+        });
+    }
+
 
     fn section_header_action(&mut self, ui: &mut egui::Ui, section: CutListSection, rect: Rect) {
         if section == CutListSection::Parts {
             self.app.section_header_action(ui, InspectorSection::Outliner, rect);
         }
-    }
-}
-
-impl Sections<'_> {
-    fn export_buttons(&self, ui: &mut egui::Ui) -> (bool, bool) {
-        let enabled = !self.app.project.blocked();
-        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-        ui.horizontal(|ui| {
-            let labels = ui
-                .add_enabled(
-                    enabled,
-                    egui::Button::new(tr!("projects.workshop_labels")).min_size(egui::vec2(width, 0.)),
-                )
-                .clicked();
-            let pdf = ui
-                .scope(|ui| {
-                    ui.set_width(width);
-                    ui.spacing_mut().button_padding.x = 0.;
-                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                        primary_button(ui, tr!("projects.generate_pdf"), enabled && self.view.is_some())
-                    })
-                    .inner
-                })
-                .inner
-                .clicked();
-            (labels, pdf)
-        })
-        .inner
     }
 }
 
@@ -232,44 +216,20 @@ impl BenchUpApp {
         [self.left_inspector_width, self.inspector_width] = widths;
         let mut table_pick = None;
 
-        let colors = Palette::for_ui(ui);
-        let background = if ui.visuals().dark_mode {
-            colors.paper.lerp_to_gamma(Color32::BLACK, 0.24)
-        } else {
-            colors.canvas
-        };
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(background))
-            .show(ui, |ui| {
-                let area = sidebar::restored_scroll_area(
-                    ui,
-                    TABLE_SCROLL,
-                    egui::ScrollArea::vertical()
-                        .id_salt(TABLE_SCROLL)
-                        .auto_shrink([false, false]),
-                );
-                let output = area.show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(28, 24)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-                        ui.text_label(egui::RichText::new(tr!("app.main_section.cut_list"))
-                            .font(sidebar_title_font(ui.style())).size(18.).variation(b"wght", 700.).color(colors.ink));
-                        ui.text_weak(tr!("cutting_view.lead"));
-                        match &view {
-                            Ok(view) => {
-                                let (pick, revealed) =
-                                    cutting_view::show(ui, view, &self.general_settings.stock, &highlighted, layout.kerf_mm, reveal_table);
-                                table_pick = pick;
-                                self.project.cut_list.reveal_table &= !revealed;
-                            }
-                            Err(message) => {
-                                ui.text_label(message.as_str());
-                            }
-                        }
-                    });
-                });
-                sidebar::remember_scroll(ui.ctx(), TABLE_SCROLL, output.state.clamped_offset());
-            });
+        workshop_controls::report_page(ui, TABLE_SCROLL, tr!("app.main_section.cut_list"), |ui| {
+            ui.text_weak(tr!("cutting_view.lead"));
+            match &view {
+                Ok(view) => {
+                    let (pick, revealed) =
+                        cutting_view::show(ui, view, &self.general_settings.stock, &highlighted, layout.kerf_mm, reveal_table);
+                    table_pick = pick;
+                    self.project.cut_list.reveal_table &= !revealed;
+                }
+                Err(message) => {
+                    ui.text_label(message.as_str());
+                }
+            }
+        });
         self.project.cut_view = cache;
 
         if labels {
@@ -315,7 +275,7 @@ impl BenchUpApp {
                 .on_hover_text(tr!("projects.edge_trim_hint"))
         });
         inspector_field(ui, "cut_list_strategy", tr!("projects.cut_layout_strategy"), |ui| {
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
+            crate::theme::select_box("cut_layout_strategy")
                 .width(ui.available_width())
                 .selected_text(layout.strategy.label())
                 .show_ui(ui, |ui| {
@@ -349,7 +309,7 @@ impl BenchUpApp {
                 tr!("projects.used_area_cost_hint"),
             ),
         ] {
-            ui.checkbox(value, label).on_hover_text(hint);
+            ui.control_checkbox(value, label).on_hover_text(hint);
         }
         ui.add_space(4.);
         for note in [

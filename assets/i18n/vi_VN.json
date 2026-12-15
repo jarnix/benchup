@@ -2662,5 +2662,6 @@
   "common.export_pdf": "Xuất PDF",
   "common.labels": "Nhãn",
   "drawings.search": "Tìm tờ bản vẽ",
-  "plan.search": "Tìm bước"
+  "plan.search": "Tìm bước",
+  "outliner.untagged": "Chưa gắn thẻ"
 }

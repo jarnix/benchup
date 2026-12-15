@@ -77,6 +77,8 @@ mod currency;
 mod plan_stage;
 #[path = "cut_list_stage.rs"]
 mod cut_list_stage;
+#[path = "estimate_stage.rs"]
+mod estimate_stage;
 #[path = "drawings.rs"]
 mod drawings;
 #[path = "cutting_view.rs"]
@@ -169,6 +171,7 @@ mod shortcut_input;
 mod shortcuts;
 #[path = "sidebar.rs"]
 mod sidebar;
+use sidebar::PartsGrouping;
 #[path = "workshop_controls.rs"]
 mod workshop_controls;
 pub(crate) use sidebar::{modal_size, remember_modal_size};
@@ -515,7 +518,7 @@ pub struct BenchUpApp {
     outliner_anchor: Option<u64>,
     outliner_filter: String,
     shaping_filter: String,
-    parts_by_material: bool,
+    parts_grouping: PartsGrouping,
     outliner_cache: sidebar::OutlinerCache,
     focus_outliner_search: bool,
     pending_viewport_action: Option<ContextAction>,
@@ -603,6 +606,7 @@ pub struct BenchUpApp {
     plan_sidebar: sidebar::SidebarLayout<plan_stage::Section>,
     plan_options: plan_stage::Preferences,
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
+    estimate_sidebar: sidebar::SidebarLayout<estimate_stage::Section>,
     joinery_sidebar: sidebar::SidebarLayout<joinery_stage::JoinerySection>,
     shaping_sidebar: sidebar::SidebarLayout<shaping_stage::ShapingSection>,
     component_filter: String,
@@ -757,7 +761,7 @@ impl BenchUpApp {
             outliner_anchor: None,
             outliner_filter: String::new(),
             shaping_filter: String::new(),
-            parts_by_material: false,
+            parts_grouping: PartsGrouping::Shape,
             outliner_cache: Default::default(),
             focus_outliner_search: false,
             pending_viewport_action: None,
@@ -839,6 +843,7 @@ impl BenchUpApp {
             plan_sidebar: Default::default(),
             plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
+            estimate_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             shaping_sidebar: Default::default(),
             component_filter: String::new(),
@@ -8061,20 +8066,7 @@ impl eframe::App for BenchUpApp {
             MainSection::CutList => self.cut_list_stage(ui),
             MainSection::Drawings => self.drawings_stage(ui),
             MainSection::Plan => self.plan_stage(ui),
-            section => {
-                self.viewport = Rect::NOTHING;
-                let colors = Palette::for_ui(ui);
-                for panel in [
-                    egui::Panel::left(("section_left", section)),
-                    egui::Panel::right(("section_right", section)),
-                ] {
-                    panel.exact_size(EMPTY_INSPECTOR_WIDTH).resizable(false)
-                        .frame(egui::Frame::new().fill(colors.paper)).show(ui, |_| {});
-                }
-                let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(background))
-                    .show(ui, |_| {});
-            }
+            MainSection::Estimate => self.estimate_stage(ui),
         }
         self.object_creation_window(&ctx);
         self.rename_object_window(&ctx);

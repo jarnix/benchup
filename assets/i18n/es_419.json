@@ -2662,5 +2662,6 @@
   "common.export_pdf": "Exportar PDF",
   "common.labels": "Etiquetas",
   "drawings.search": "Buscar una hoja",
-  "plan.search": "Buscar un paso"
+  "plan.search": "Buscar un paso",
+  "outliner.untagged": "Sin etiqueta"
 }

@@ -1,5 +1,6 @@
 //! In-app cutting plan preview. Marks, sheets and quantities come from CuttingPlan::view,
 //! so the preview and the PDF draw the same layout.
+use super::workshop_controls::{report_card, section_title};
 use super::{currency, stock_settings};
 use crate::cutting_layout::{self, Settings as LayoutSettings};
 use crate::cutting_plan::{
@@ -157,7 +158,7 @@ pub(crate) fn show(
     for (index, section) in view.sections.iter().enumerate() {
         let material_color = catalog.wood_color(section.material_id, &section.material);
         let sheets = section.sheets();
-        cut_card(ui, |ui| {
+        report_card(ui, |ui| {
             ui.text_label(section_title(ui, tr!(
                 "cutting_view.material_heading",
                 section.material.name.as_str(),
@@ -264,7 +265,7 @@ pub(crate) fn show(
             }
         });
         for (number, stock) in section.layout.stock.iter().enumerate() {
-            cut_card(ui, |ui| {
+            report_card(ui, |ui| {
                 ui.text_weak(egui::RichText::new(tr!(
                     "cutting_plan.stock_page_heading",
                     tr!("cutting_plan.stock"),
@@ -286,7 +287,7 @@ pub(crate) fn show(
             });
         }
         if !section.layout.oversized.is_empty() {
-            cut_card(ui, |ui| {
+            report_card(ui, |ui| {
                 ui.text_label(section_title(ui, tr!("cutting_plan.does_not_fit_selected_stock")));
                 for piece in &section.layout.oversized {
                     ui.text_label(tr!(
@@ -516,26 +517,6 @@ fn cost_summary(view: &CutView, catalog: &stock_settings::Settings) -> CostSumma
         summary.rows.push(CostRow { sheets, whole });
     }
     summary
-}
-
-fn section_title(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text)
-        .font(crate::theme::sidebar_title_font(ui.style()))
-        .size(15.)
-        .variation(b"wght", 700.)
-}
-
-fn cut_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let colors = crate::theme::Palette::for_ui(ui);
-    egui::Frame::new()
-        .fill(crate::theme::Palette::sidebar_fill(ui))
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            contents(ui);
-        });
 }
 
 fn swatch(ui: &mut egui::Ui, color: Color32) {

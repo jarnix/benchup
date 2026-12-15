@@ -95,7 +95,8 @@ pub(crate) struct CutRow {
     pub quantity: usize,
     /// The object of each piece, indexed like layout placements' `part_index`.
     pub objects: Vec<Option<u64>>,
-    /// The named group path of each piece, in the same order as `objects`.
+    /// Source paths retained for checking grouping provenance in tests.
+    #[cfg(test)]
     pub parts: Vec<String>,
 }
 
@@ -408,8 +409,9 @@ impl CuttingPlan {
                             grain: group.grain,
                             joinery: group.joinery.clone(),
                             quantity: group.parts.len(),
-                            objects: group.objects.clone(),
+                            #[cfg(test)]
                             parts: group.parts.clone(),
+                            objects: group.objects.clone(),
                         })
                         .collect();
                     MaterialSection {

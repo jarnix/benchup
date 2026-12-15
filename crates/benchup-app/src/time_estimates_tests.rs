@@ -640,7 +640,7 @@ fn material_estimate_prices_purchased_stock_and_flags_missing_prices() {
         }
         let ctx = egui::Context::default();
         let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            app.material_cost_estimate_contents(ui);
+            app.material_cost_estimate_contents(ui, ReportLayout::Inspector);
         });
         let mut text = String::new();
         for shape in output.shapes {
@@ -1314,7 +1314,7 @@ fn unified_cost_table_groups_stock_and_finishes_with_one_header() {
     let ctx = egui::Context::default();
     let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
         ui.set_width(600.);
-        app.material_cost_estimate_contents(ui);
+        app.material_cost_estimate_contents(ui, ReportLayout::Inspector);
     });
     let mut labels = Vec::new();
     for shape in output.shapes {
@@ -1543,6 +1543,16 @@ fn router_section_shows_profile_length_and_work_with_zero_finishing_area() {
                 .any(|shape| contains(&shape.shape, label)),
             "missing {label}"
         );
+    }
+    for key in [JOINERY_SECTION_KEY, ROUTER_SECTION_KEY] {
+        sidebar::set_section_open(&ctx, key, false);
+    }
+    let page = ctx.run_test_ui(input(), |ui| app.time_estimate_report_contents(ui, ReportLayout::Page));
+    for label in [joinery_scope(), tr!("time_estimates.router_setup"), Profile::Chamfer.label()] {
+        assert!(page.shapes.iter().any(|shape| contains(&shape.shape, label)), "{label}");
+    }
+    for key in [JOINERY_SECTION_KEY, ROUTER_SECTION_KEY] {
+        assert_eq!(sidebar::remembered_section_open(&ctx, key), Some(false));
     }
     assert!(app.doc.history.is_empty());
     assert_eq!(crate::icons::section_icon(ROUTER_SECTION_KEY), "router");

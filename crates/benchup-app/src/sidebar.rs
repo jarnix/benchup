@@ -12,7 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{OutlinerCache, PartSize, part_shape_label};
+pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_shape_label};
 
 #[path = "sidebar_list.rs"]
 mod list_section;
@@ -56,11 +56,14 @@ pub(super) struct InspectorPreferences {
     plan_sidebar: SidebarDocking<plan_stage::Section>,
     plan_options: plan_stage::Preferences,
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
+    estimate_sidebar: SidebarDocking<estimate_stage::Section>,
     joinery_sidebar: SidebarDocking<joinery_stage::JoinerySection>,
     shaping_sidebar: SidebarDocking<shaping_stage::ShapingSection>,
     component_filter: String,
     outliner_filter: String,
     shaping_filter: String,
+    parts_grouping: Option<PartsGrouping>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     parts_by_material: Option<bool>,
     shortcut_filter: String,
     image: image_tools::Preferences,
@@ -157,11 +160,13 @@ impl Default for InspectorPreferences {
             plan_sidebar: Default::default(),
             plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
+            estimate_sidebar: Default::default(),
             joinery_sidebar: Default::default(),
             shaping_sidebar: Default::default(),
             component_filter: String::new(),
             outliner_filter: String::new(),
             shaping_filter: String::new(),
+            parts_grouping: None,
             parts_by_material: None,
             shortcut_filter: String::new(),
             image: Default::default(),
@@ -1321,6 +1326,7 @@ impl BenchUpApp {
         self.plan_sidebar = SidebarLayout::restore_stage(&preferences.plan_sidebar);
         self.plan_options = preferences.plan_options.clone();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
+        self.estimate_sidebar = SidebarLayout::restore_stage(&preferences.estimate_sidebar);
         self.joinery_sidebar = SidebarLayout::restore_stage(&preferences.joinery_sidebar);
         self.shaping_sidebar = SidebarLayout::restore_stage(&preferences.shaping_sidebar);
         for position in preferences.scroll_positions.values_mut() {
@@ -1462,8 +1468,11 @@ impl BenchUpApp {
         self.component_filter = preferences.component_filter.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
         self.shaping_filter = preferences.shaping_filter.clone();
-        self.parts_by_material = preferences.parts_by_material.unwrap_or_else(|| {
-            preferences.display.as_ref().is_some_and(|display| display.face_style == FaceStyle::Materials)
+        self.parts_grouping = preferences.parts_grouping.unwrap_or_else(|| {
+            let material = preferences.parts_by_material.unwrap_or_else(|| {
+                preferences.display.as_ref().is_some_and(|display| display.face_style == FaceStyle::Materials)
+            });
+            if material { PartsGrouping::Materials } else { PartsGrouping::Shape }
         });
         self.shortcut_filter = preferences.shortcut_filter.clone();
         self.images.preferences = preferences.image.clone();
@@ -1579,18 +1588,20 @@ impl BenchUpApp {
             plan_sidebar: self.plan_sidebar.saved(),
             plan_options: self.plan_options.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
+            estimate_sidebar: self.estimate_sidebar.saved(),
             joinery_sidebar: self.joinery_sidebar.saved(),
             shaping_sidebar: self.shaping_sidebar.saved(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shaping_filter: self.shaping_filter.clone(),
-            parts_by_material: Some(self.parts_by_material),
+            parts_grouping: Some(self.parts_grouping),
+            parts_by_material: None,
             shortcut_filter: self.shortcut_filter.clone(),
             image: self.images.preferences.clone(),
             paint_color: self.paint_color,
             paint_target: self.tool_before_materials.map_or(self.paint_target, |(_, target)| target),
             tools: ToolPreferences::capture(self),
-            orbit_origin: self.orbit_origin,
+            orbit_origin: design.map_or(self.orbit_origin, |view| view.orbit_origin),
             tool_rail_order: self.tool_rail_order.clone(),
             tool_rail_order_revision: 5,
             rail_groups: self.rail_groups.clone(),
@@ -2311,7 +2322,7 @@ mod preference_tests {
             let mut app = BenchUpApp::with_document(doc.clone(), None, true);
             app.project.modified = false;
             app.doc.display.face_style = style;
-            app.parts_by_material = style == FaceStyle::Materials;
+            app.parts_grouping = if style == FaceStyle::Materials { PartsGrouping::Materials } else { PartsGrouping::Shape };
             let output = frame(&mut app, &ctx, vec![]);
             assert!(text_position(&output, "Rail").is_some());
             double_click(&mut app, &ctx, text_position(&output, &heading).unwrap());
@@ -2351,7 +2362,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn parts_search_fills_the_section_with_a_borderless_field_in_both_themes() {
+    fn parts_search_uses_the_shared_field_outline_in_both_themes() {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
@@ -2359,8 +2370,11 @@ mod preference_tests {
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             let mut header = Rect::NOTHING;
             let mut placeholder_color = Color32::TRANSPARENT;
+            let mut outline = Stroke::NONE;
             let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                placeholder_color = crate::theme::PartsTextColors::for_ui(ui).muted;
+                let colors = crate::theme::ControlPalette::for_ui(ui);
+                placeholder_color = colors.muted;
+                outline = Stroke::new(1., colors.border);
                 ui.set_width(400.);
                 let viewport = ui.clip_rect();
                 let panel = inspector_section_sized(
@@ -2388,7 +2402,7 @@ mod preference_tests {
                     if rect.rect == search
                         && rect.corner_radius == egui::CornerRadius::same(8)
                         && rect.fill != Color32::TRANSPARENT
-                        && rect.stroke == Stroke::NONE)
+                        && rect.stroke == outline)
             }));
             assert!(output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text)
@@ -2434,28 +2448,57 @@ mod preference_tests {
     }
 
     #[test]
+    fn parts_grouping_migrates_previous_preferences() {
+        for (saved, expected) in [
+            ("()", PartsGrouping::Shape),
+            ("(parts_by_material:Some(true))", PartsGrouping::Materials),
+            ("(parts_by_material:Some(false))", PartsGrouping::Shape),
+            (
+                "(parts_by_material:Some(true),parts_grouping:Some(tags))",
+                PartsGrouping::Tags,
+            ),
+        ] {
+            let mut storage = SavedPreferences::default();
+            storage.set_string(PREFERENCE_KEY, saved.to_owned());
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(app.parts_grouping, expected);
+        }
+        let mut legacy = InspectorPreferences::default();
+        legacy.display = Some(DisplaySettings {
+            face_style: FaceStyle::Materials,
+            ..Default::default()
+        });
+        let mut storage = SavedPreferences::default();
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(app.parts_grouping, PartsGrouping::Materials);
+    }
+
+    #[test]
     fn parts_grouping_restores_without_changing_design_tools_or_sections() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.set_tool(Tool::Move);
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        for by_material in [true, false] {
-            app.parts_by_material = by_material;
+        for grouping in [PartsGrouping::Tags, PartsGrouping::Materials, PartsGrouping::Shape] {
+            app.parts_grouping = grouping;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);
             assert!(!app.project.modified);
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-            assert_eq!(restored.parts_by_material, by_material);
+            assert_eq!(restored.parts_grouping, grouping);
             assert_eq!(restored.tool, Tool::Move);
             for style in [FaceStyle::Shaded, FaceStyle::Materials] {
                 restored.doc.display.face_style = style;
                 restored.sync_material_tools();
                 assert_eq!(restored.tool, Tool::Move);
                 let visibility = SectionVisibility {
-                    face_style: style,
+
                     show_router: false,
                 };
                 for section in [InspectorSection::EntityInfo, InspectorSection::Joints,
@@ -6223,7 +6266,21 @@ pub(super) const INSPECTOR_MARGIN: i8 = 10;
 const HEADER_CHEVRON_WIDTH: f32 = 36.;
 const HEADER_ACTION_SIZE: f32 = 32.;
 pub(super) fn parts_header_width(ui: &egui::Ui) -> f32 {
-    super::viewports::quick_views::view_strip_width(ui, [tr!("design.shape"), tr!("sidebar.materials")]) + 36.
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = PartsGrouping::ALL
+        .into_iter()
+        .map(|mode| {
+            ui.painter()
+                .layout_no_wrap(mode.label().into(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        })
+        .fold(0., f32::max);
+    text.ceil()
+        + ui.spacing().icon_width
+        + ui.spacing().icon_spacing
+        + 2. * ui.spacing().button_padding.x
+        + 36.
 }
 
 const MATERIAL_ADD_WIDTH: f32 = 64.;
@@ -6655,31 +6712,21 @@ pub(super) fn scope_control(
     can_select: bool,
     hover: [&str; 2],
 ) {
-    let colors = Palette::for_ui(ui);
-    egui::Frame::new()
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(6)
-        .inner_margin(2)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.;
-                for (value, label, hover, enabled) in [
-                    (false, tr!("estimate_stage.scope_whole"), hover[0], true),
-                    (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
-                ] {
-                    let response = ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::selectable(*selection == value, label).corner_radius(4),
-                        )
-                        .on_hover_text(hover)
-                        .on_disabled_hover_text(hover);
-                    if response.clicked() {
-                        *selection = value;
-                    }
-                }
-            });
-        });
+    let height = ui.spacing().interact_size.y;
+    crate::theme::segment_group_sized(ui, 2, height, ui.spacing().button_padding, |ui| {
+        for (value, label, hover, enabled) in [
+            (false, tr!("estimate_stage.scope_whole"), hover[0], true),
+            (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
+        ] {
+            let response = ui
+                .add_enabled(enabled, egui::Button::selectable(*selection == value, label))
+                .on_hover_text(hover)
+                .on_disabled_hover_text(hover);
+            if response.clicked() {
+                *selection = value;
+            }
+        }
+    });
 }
 
 impl BenchUpApp {
