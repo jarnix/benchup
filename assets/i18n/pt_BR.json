@@ -2664,5 +2664,7 @@
   "start.coat_rack": "Cabideiro de parede",
   "start.coat_rack_note": "Prateleira e cinco ganchos",
   "common.export_pdf": "Exportar PDF",
-  "common.labels": "Etiquetas"
+  "common.labels": "Etiquetas",
+  "drawings.search": "Buscar uma folha",
+  "plan.search": "Buscar uma etapa"
 }

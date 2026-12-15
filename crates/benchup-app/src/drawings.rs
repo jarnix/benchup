@@ -1,6 +1,8 @@
 //! Project-owned assembly and part sheets. Preview and print use the same
 //! offscreen GPU scene, orthographic cameras and physical paper composition.
 use super::*;
+
+pub(super) const SEARCH_ID: &str = "drawings/search";
 use crate::{
     project_files,
     screenshots::{self, Format, Paper, Settings},
@@ -16,6 +18,7 @@ const VIEWS: [usize; 4] = [1, 2, 5, 7];
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    sheet_filter: String,
     paper: Paper,
     landscape: bool,
     current: usize,
@@ -27,6 +30,7 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            sheet_filter: String::new(),
             paper: Paper::A3,
             landscape: true,
             current: 0,
@@ -296,6 +300,14 @@ struct Sections<'a> {
     error: Option<String>,
 }
 impl SectionContents<Section> for Sections<'_> {
+    fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
+        (section == Section::Sheets).then(|| sidebar::SidebarList::new(
+            section, self.doc.drawings.sheets.len(), |host: &mut Self| sidebar::ListSearch::new(
+                SEARCH_ID, tr!("drawings.search"), &mut host.prefs.sheet_filter,
+            ),
+        ))
+    }
+
     fn has_footer(&self, _side: InspectorSide) -> bool {
         true
     }
@@ -364,10 +376,9 @@ impl SectionContents<Section> for Sections<'_> {
                         ui.close();
                     }
                     ui.separator();
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.prefs.filter)
-                            .hint_text(tr!("outliner.search_objects")),
-                    );
+                    sidebar::ListSearch::new(
+                        "drawings/add/search", tr!("outliner.search_objects"), &mut self.prefs.filter,
+                    ).show(ui);
                     let term = self.prefs.filter.to_lowercase();
                     let area = sidebar::restored_scroll_area(
                         ui,
@@ -405,19 +416,13 @@ impl SectionContents<Section> for Sections<'_> {
                         s.views.contains(&true)
                             && s.object.is_none_or(|id| model.objects.contains_key(&id))
                     });
-                self.export |= ui
-                    .with_layout(
-                        egui::Layout::top_down_justified(egui::Align::Center),
-                        |ui| primary_button(ui, tr!("projects.generate_pdf"), self.gpu && valid),
-                    )
-                    .inner
-                    .clicked();
+                self.export |= workshop_controls::export_pdf_button(ui, self.gpu && valid).clicked();
             }
         }
     }
 
     fn section_count(&self, section: Section) -> Option<usize> {
-        (section == Section::Sheets || section == Section::Set)
+        (section == Section::Set)
             .then_some(self.doc.drawings.sheets.len())
     }
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
@@ -426,13 +431,17 @@ impl SectionContents<Section> for Sections<'_> {
         let set = &mut self.doc.drawings;
         match section {
             Section::Sheets => {
-                let mut remove = false;
+                let mut remove = None;
+                let query = self.prefs.sheet_filter.trim().to_lowercase();
                 for (i, sheet) in set.sheets.iter_mut().enumerate() {
+                    if !query.is_empty() && !title(sheet, model).to_lowercase().contains(&query) {
+                        continue;
+                    }
                     let selected = i == self.prefs.current;
                     let colors = Palette::for_ui(ui);
                     egui::Frame::new()
                         .fill(if selected {
-                            colors.selected
+                            ControlPalette::for_ui(ui).subtle
                         } else {
                             Color32::TRANSPARENT
                         })
@@ -473,65 +482,40 @@ impl SectionContents<Section> for Sections<'_> {
                             if resp.accessible_name(title(sheet, model)).clicked() {
                                 self.prefs.current = i;
                             }
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new((i + 1).to_string()).weak());
-                                if ui.selectable_label(selected, title(sheet, model)).clicked() {
-                                    self.prefs.current = i;
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let (rect, mut toggle) = ui.allocate_exact_size(
-                                            egui::vec2(28., 16.),
-                                            egui::Sense::click(),
-                                        );
-                                        if toggle.clicked() {
-                                            sheet.included = !sheet.included;
-                                            toggle.mark_changed();
+                            let name = title(sheet, model).to_owned();
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width, 32.),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if BenchUpApp::icon_button(
+                                        ui, "delete", &tr!("tag_menu.delete", name), true, colors.ink,
+                                    ) {
+                                        remove = Some(i);
+                                    }
+                                    ui.control_checkbox(&mut sheet.included, "")
+                                        .accessible_name(format!("{} · {name}", tr!("drawings.include")))
+                                        .on_hover_text(tr!("drawings.include"));
+                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        ui.label(RichText::new((i + 1).to_string()).weak());
+                                        let response = ui.add(egui::Label::new(&name)
+                                            .selectable(false).truncate().sense(Sense::click()));
+                                        response.widget_info(|| egui::WidgetInfo::selected(
+                                            egui::Role::RadioButton, ui.is_enabled(), selected, &name,
+                                        ));
+                                        ControlPalette::for_ui(ui).paint_focus(ui, &response, 3);
+                                        if response.clicked() {
+                                            self.prefs.current = i;
                                         }
-                                        toggle.widget_info(|| {
-                                            egui::WidgetInfo::selected(
-                                                egui::Role::CheckBox,
-                                                ui.is_enabled(),
-                                                sheet.included,
-                                                tr!("drawings.include"),
-                                            )
-                                        });
-                                        let color = if sheet.included {
-                                            colors.accent
-                                        } else {
-                                            colors.muted
-                                        };
-                                        ui.painter().rect_filled(rect, 8, color);
-                                        let x = if sheet.included {
-                                            rect.right() - 8.
-                                        } else {
-                                            rect.left() + 8.
-                                        };
-                                        ui.painter().circle_filled(
-                                            egui::pos2(x, rect.center().y),
-                                            6.,
-                                            Color32::WHITE,
-                                        );
-                                        if toggle.has_focus() {
-                                            ui.painter().rect_stroke(
-                                                rect.expand(2.),
-                                                9,
-                                                Stroke::new(1., colors.ink),
-                                                egui::StrokeKind::Outside,
-                                            );
-                                        }
-                                        toggle.on_hover_text(tr!("drawings.include"));
-                                    },
-                                );
-                            });
-                            if selected {
-                                remove = ui.button(tr!("common.remove")).clicked();
-                            }
+                                    });
+                                },
+                            );
                         });
                 }
-                if remove {
-                    set.sheets.remove(self.prefs.current);
+                if let Some(index) = remove {
+                    set.sheets.remove(index);
+                    if index < self.prefs.current {
+                        self.prefs.current -= 1;
+                    }
                     self.prefs.current = self.prefs.current.min(set.sheets.len().saturating_sub(1));
                 }
             }
@@ -559,7 +543,7 @@ impl SectionContents<Section> for Sections<'_> {
                     for row in 0..2 {
                         table.row(ui, ("projection", row), |col, ui| {
                             let index = row * 2 + col;
-                            ui.checkbox(
+                            ui.control_checkbox(
                                 &mut sheet.views[index],
                                 screenshots::view_labels()[VIEWS[index]],
                             );
@@ -568,37 +552,35 @@ impl SectionContents<Section> for Sections<'_> {
                     ui.separator();
                     ui.label(RichText::new(tr!("tools.scale")).small().weak());
                     workshop_controls::group(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.selectable_value(&mut sheet.scale, None, tr!("drawings.fit"));
-                            for n in [2, 5, 10] {
-                                ui.selectable_value(&mut sheet.scale, Some(n), format!("1:{n}"));
-                            }
-                            let label = match sheet.scale {
-                                Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
-                                _ => "…".to_owned(),
-                            };
-                            ui.menu_button(label, |ui| {
-                                for n in [1, 20, 50, 100] {
-                                    if ui
-                                        .selectable_value(
-                                            &mut sheet.scale,
-                                            Some(n),
-                                            format!("1:{n}"),
-                                        )
-                                        .clicked()
-                                    {
-                                        ui.close();
-                                    }
+                        ui.selectable_value(&mut sheet.scale, None, tr!("drawings.fit"));
+                        for n in [2, 5, 10] {
+                            ui.selectable_value(&mut sheet.scale, Some(n), format!("1:{n}"));
+                        }
+                        let label = match sheet.scale {
+                            Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
+                            _ => "…".to_owned(),
+                        };
+                        ui.menu_button(label, |ui| {
+                            for n in [1, 20, 50, 100] {
+                                if ui
+                                    .selectable_value(
+                                        &mut sheet.scale,
+                                        Some(n),
+                                        format!("1:{n}"),
+                                    )
+                                    .clicked()
+                                {
+                                    ui.close();
                                 }
-                            })
-                            .response
-                            .accessible_name(tr!("tools.scale"));
-                        });
+                            }
+                        })
+                        .response
+                        .accessible_name(tr!("tools.scale"));
                     });
                     if !sheet.exploded {
-                        ui.checkbox(&mut sheet.dimensions, tr!("sidebar.dimensions"));
+                        ui.control_checkbox(&mut sheet.dimensions, tr!("sidebar.dimensions"));
                     }
-                    ui.checkbox(&mut sheet.back_edges, tr!("sidebar.back_edges"));
+                    ui.control_checkbox(&mut sheet.back_edges, tr!("sidebar.back_edges"));
                 }
             }
             Section::Set => {
@@ -608,46 +590,42 @@ impl SectionContents<Section> for Sections<'_> {
                         .weak(),
                 );
                 workshop_controls::group(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (p, name) in [
-                            (Paper::A4, "A4"),
-                            (Paper::A3, "A3"),
-                            (Paper::Letter, tr!("drawings.letter")),
-                            (Paper::Tabloid, tr!("drawings.tabloid")),
-                        ] {
-                            ui.selectable_value(&mut self.prefs.paper, p, name);
-                        }
-                        let label = match self.prefs.paper {
-                            Paper::A5 | Paper::Legal => self.prefs.paper.label(),
-                            _ => "…",
-                        };
-                        ui.menu_button(label, |ui| {
-                            for p in [Paper::A5, Paper::Legal] {
-                                if ui
-                                    .selectable_value(&mut self.prefs.paper, p, p.label())
-                                    .clicked()
-                                {
-                                    ui.close();
-                                }
+                    for (p, name) in [
+                        (Paper::A4, "A4"),
+                        (Paper::A3, "A3"),
+                        (Paper::Letter, tr!("drawings.letter")),
+                        (Paper::Tabloid, tr!("drawings.tabloid")),
+                    ] {
+                        ui.selectable_value(&mut self.prefs.paper, p, name);
+                    }
+                    let label = match self.prefs.paper {
+                        Paper::A5 | Paper::Legal => self.prefs.paper.label(),
+                        _ => "…",
+                    };
+                    ui.menu_button(label, |ui| {
+                        for p in [Paper::A5, Paper::Legal] {
+                            if ui
+                                .selectable_value(&mut self.prefs.paper, p, p.label())
+                                .clicked()
+                            {
+                                ui.close();
                             }
-                        })
-                        .response
-                        .accessible_name(tr!("screenshot_dialog.paper_size"));
-                    });
+                        }
+                    })
+                    .response
+                    .accessible_name(tr!("screenshot_dialog.paper_size"));
                 });
                 workshop_controls::group(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(
-                            &mut self.prefs.landscape,
-                            true,
-                            tr!("screenshot_dialog.landscape"),
-                        );
-                        ui.selectable_value(
-                            &mut self.prefs.landscape,
-                            false,
-                            tr!("screenshot_dialog.portrait"),
-                        );
-                    });
+                    ui.selectable_value(
+                        &mut self.prefs.landscape,
+                        true,
+                        tr!("screenshot_dialog.landscape"),
+                    );
+                    ui.selectable_value(
+                        &mut self.prefs.landscape,
+                        false,
+                        tr!("screenshot_dialog.portrait"),
+                    );
                 });
                 crate::inspector_table::inspector_field(
                     ui,
@@ -682,7 +660,7 @@ impl SectionContents<Section> for Sections<'_> {
                     self.prefs.units,
                     Some(benchup_core::LengthUnit::Inches | benchup_core::LengthUnit::Feet)
                 ) {
-                    ui.horizontal(|ui| {
+                    workshop_controls::group(ui, |ui| {
                         for format in benchup_core::LengthFormat::ALL {
                             ui.selectable_value(&mut self.prefs.fraction, *format, format.label());
                         }
@@ -1371,6 +1349,96 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    #[ignore = "Requires a GPU adapter; samples visible creases in the sheet preview and PDF raster"]
+    fn drawing_plateau_edges_are_continuous() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let doc =
+            project_files::decode(include_bytes!("../../../assets/start/hall-bench.bup")).unwrap();
+        let units = doc.display.units;
+        let scene = Scene {
+            name: doc.name,
+            model: std::sync::Arc::new(doc.model),
+            display: doc.display,
+        };
+        let sheet = DrawingSheet::default();
+        let settings = settings(&sheet, &Preferences::default());
+        let drawing = source(&scene, &sheet, units).unwrap();
+        let points = screenshots::visible_points(&drawing.model);
+        let (lo, hi) = points.iter().fold((points[0], points[0]), |(lo, hi), p| {
+            (lo.min(*p), hi.max(*p))
+        });
+        // The top of this bench occupies the full XY bounds. All four edges
+        // of its upper rectangle must be visible in an isometric drawing.
+        let corners = [
+            DVec3::new(lo.x, lo.y, hi.z),
+            DVec3::new(hi.x, lo.y, hi.z),
+            hi,
+            DVec3::new(lo.x, hi.y, hi.z),
+        ];
+        for export in [false, true] {
+            let mut capture = Capture::drawing(
+                &device,
+                &queue,
+                &ctx,
+                drawing.clone(),
+                &settings,
+                export,
+                None,
+            )
+            .unwrap();
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(30)),
+                })
+                .unwrap();
+            let page = capture.poll_sheet(&ctx).unwrap().unwrap();
+            let scale = page.width() as f32 / settings.pixels()[0] as f32 * settings.dpi as f32 / 96.;
+            let column = page.width() * 55 / 100;
+            let size = egui::vec2((page.width() - column) as f32, page.height() as f32) / scale;
+            let view = Rect::from_min_max(
+                egui::pos2(16., 36.),
+                egui::pos2(size.x - 16., size.y * 0.60),
+            );
+            let camera = screenshots::fitted_camera(
+                &points,
+                &drawing.camera,
+                7,
+                [view.width() as u32, view.height() as u32],
+            );
+            let pixel = |p| {
+                (view.min + pv(camera.project(p, dv(view.size())).unwrap())).to_vec2() * scale
+                    + egui::vec2(column as f32, 0.)
+            };
+            let has_ink = |p: egui::Vec2| {
+                let x = p.x.floor() as u32;
+                let y = p.y.floor() as u32;
+                (y - 1..=y + 1).any(|y| (x - 1..=x + 1).any(|x| {
+                    let [r, _, _, a] = page.get_pixel(x, y).0;
+                    (255 - u16::from(r)) * u16::from(a) / 255 > 38
+                }))
+            };
+            for i in 0..4 {
+                let visible = (1..100).filter(|&n| {
+                    has_ink(pixel(corners[i].lerp(corners[(i + 1) % 4], n as f64 / 100.)))
+                }).count();
+                assert!(visible >= 96, "export={export}, edge={i}, visible={visible}/99");
+            }
+            // The underside of the 25 mm top along the back edge is concealed
+            // by the top face. Giving all edges priority over faces would also
+            // make this line visible.
+            for n in 20..80 {
+                let p = corners[2].lerp(corners[3], n as f64 / 100.) - DVec3::Z * 0.025;
+                assert!(!has_ink(pixel(p)), "export={export}, rear edge visible at {p:?}");
+            }
+        }
     }
 
     #[test]

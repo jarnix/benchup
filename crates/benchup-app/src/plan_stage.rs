@@ -1,5 +1,7 @@
 //! Workshop sequence derived from the same visible pieces and marks as the cut list.
 use super::*;
+
+pub(super) const SEARCH_ID: &str = "plan/search";
 use crate::cutting_plan::{CutReport, CutView, piece_mark};
 use benchup_core::{connections::ConnectionOperation, document::PlanStep};
 use serde::{Deserialize, Serialize};
@@ -82,6 +84,7 @@ impl ShopTool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    step_filter: String,
     step: PlanStep,
     tools_view: bool,
     guided_cut: bool,
@@ -94,6 +97,7 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            step_filter: String::new(),
             step: PlanStep::default(),
             tools_view: false,
             guided_cut: false,
@@ -400,7 +404,7 @@ impl Panels<'_> {
     fn tool(&mut self, ui: &mut egui::Ui, tool: ShopTool) {
         let available = &mut self.app.plan_options.available;
         let mut has = available.contains(&tool);
-        if ui.checkbox(&mut has, tool.title()).changed() {
+        if ui.control_checkbox(&mut has, tool.title()).changed() {
             if has {
                 available.insert(tool);
             } else {
@@ -416,46 +420,42 @@ impl Panels<'_> {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     workshop_controls::group(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (tools_view, label, icon) in [
-                                (false, tr!("plan.steps"), "cut_list"),
-                                (true, tr!("app.tools"), "settings"),
-                            ] {
-                                let glyph = egui::Atom::paint(Vec2::splat(15.), move |ui, args| {
-                                    icons::sized_line_icon(
-                                        ui.painter(),
-                                        args.rect.center(),
-                                        icon,
-                                        Palette::for_ui(ui).muted,
-                                        15.,
-                                    );
-                                });
-                                if ui
-                                    .add(egui::Button::selectable(
-                                        self.app.plan_options.tools_view == tools_view,
-                                        (glyph, label),
-                                    ))
-                                    .clicked()
-                                {
-                                    self.app.plan_options.tools_view = tools_view;
-                                }
+                        for (tools_view, label, icon) in [
+                            (false, tr!("plan.steps"), "cut_list"),
+                            (true, tr!("app.tools"), "settings"),
+                        ] {
+                            let glyph = egui::Atom::paint(Vec2::splat(15.), move |ui, args| {
+                                icons::sized_line_icon(
+                                    ui.painter(),
+                                    args.rect.center(),
+                                    icon,
+                                    Palette::for_ui(ui).muted,
+                                    15.,
+                                );
+                            });
+                            if ui
+                                .add(egui::Button::selectable(
+                                    self.app.plan_options.tools_view == tools_view,
+                                    (glyph, label),
+                                ))
+                                .clicked()
+                            {
+                                self.app.plan_options.tools_view = tools_view;
                             }
-                        });
+                        }
                     });
                     ui.label(RichText::new(tr!("plan.plan_with")).size(12.).weak());
                     workshop_controls::group(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(
-                                &mut self.app.plan_options.ideal_tools,
-                                Some(false),
-                                tr!("plan.shop_only"),
-                            );
-                            ui.selectable_value(
-                                &mut self.app.plan_options.ideal_tools,
-                                Some(true),
-                                tr!("plan.ideal_tools"),
-                            );
-                        });
+                        ui.selectable_value(
+                            &mut self.app.plan_options.ideal_tools,
+                            Some(false),
+                            tr!("plan.shop_only"),
+                        );
+                        ui.selectable_value(
+                            &mut self.app.plan_options.ideal_tools,
+                            Some(true),
+                            tr!("plan.ideal_tools"),
+                        );
                     });
                     let blocked = self
                         .steps
@@ -521,7 +521,7 @@ impl Panels<'_> {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut done = self.done(step);
-                if ui.checkbox(&mut done, tr!("plan.done")).changed() {
+                if ui.control_checkbox(&mut done, tr!("plan.done")).changed() {
                     self.app.set_plan_done(ui.ctx(), step.kind, done);
                 }
                 if ui
@@ -610,7 +610,7 @@ impl Panels<'_> {
         if step.kind == PlanStep::Cut
             && let Some(view) = self.view
         {
-            ui.horizontal_wrapped(|ui| {
+            workshop_controls::group(ui, |ui| {
                 for (method, name) in [(false, tr!("plan.hand_saw")), (true, tr!("plan.track_saw"))]
                 {
                     if ui
@@ -719,52 +719,42 @@ impl Panels<'_> {
 }
 
 impl SectionContents<Section> for Panels<'_> {
+    fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
+        (section == Section::Steps).then(|| sidebar::SidebarList::new(
+            section, self.steps.len(), |host: &mut Self| sidebar::ListSearch::new(
+                SEARCH_ID, tr!("plan.search"), &mut host.app.plan_options.step_filter,
+            ),
+        ))
+    }
+
     fn has_footer(&self, side: InspectorSide) -> bool {
         side == InspectorSide::Right
     }
 
     fn section_footer(&mut self, ui: &mut egui::Ui, _: InspectorSide) {
         let enabled = !self.app.project.blocked();
+        let has_cuts = self.steps.iter().any(|step| step.kind == PlanStep::Cut);
         let layout = egui::Layout::top_down_justified(egui::Align::Center);
-        ui.with_layout(layout, |ui| {
-            self.print |= primary_button(
-                ui,
-                tr!("plan.print"),
-                enabled && self.ready && !self.steps.is_empty(),
-            )
-            .clicked();
-        });
-        let ctx = ui.ctx().clone();
         ui.columns(2, |columns| {
-            let has_cuts = self.steps.iter().any(|step| step.kind == PlanStep::Cut);
-            if columns[0]
-                .with_layout(layout, |ui| {
-                    ui.add_enabled(
-                        enabled && has_cuts,
-                        egui::Button::new(tr!("projects.workshop_labels")),
-                    )
-                })
-                .inner
-                .clicked()
-            {
-                self.app
-                    .export_cut_report(&ctx, CutReport::WorkshopLabels, false);
+            let labels = columns[0].with_layout(layout, |ui| {
+                ui.add_enabled(
+                    enabled && has_cuts,
+                    icons::labeled_button("printer", tr!("common.labels"), Palette::for_ui(ui).ink),
+                )
+            }).inner;
+            if labels.clicked() {
+                self.app.export_cut_report(&labels.ctx, CutReport::WorkshopLabels, false);
             }
-            if columns[1]
-                .with_layout(layout, |ui| {
-                    ui.add_enabled(enabled, egui::Button::new(tr!("app.main_section.cut_list")))
-                })
-                .inner
-                .clicked()
-            {
-                self.app.main_section = MainSection::CutList;
-            }
+            self.print |= columns[1].with_layout(layout, |ui| {
+                crate::modal::primary_button_with_icon(
+                    ui, tr!("common.export_pdf"), enabled && self.ready && !self.steps.is_empty(),
+                    Some("export_pdf"),
+                )
+            }).inner.clicked();
         });
     }
 
-    fn section_count(&self, section: Section) -> Option<usize> {
-        (section == Section::Steps).then_some(self.steps.len())
-    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
         workshop_controls::controls(ui);
         match section {
@@ -787,6 +777,7 @@ impl SectionContents<Section> for Panels<'_> {
                             .corner_radius(3),
                     );
                 }
+                let query = self.app.plan_options.step_filter.trim().to_lowercase();
                 for (i, step) in self.steps.iter().enumerate() {
                     let badge = if self.done(step) {
                         "✓".to_string()
@@ -799,6 +790,10 @@ impl SectionContents<Section> for Panels<'_> {
                         .map(|tool| tool.title())
                         .collect::<Vec<_>>()
                         .join(" · ");
+                    if !query.is_empty() && !step.title().to_lowercase().contains(&query)
+                        && !tools.to_lowercase().contains(&query) {
+                        continue;
+                    }
                     if workshop_controls::list_row(
                         ui,
                         &badge,
@@ -852,7 +847,6 @@ impl SectionContents<Section> for Panels<'_> {
         }
     }
 }
-
 impl BenchUpApp {
     fn set_plan_done(&mut self, ctx: &egui::Context, step: PlanStep, done: bool) {
         let before = self.doc.model.clone();

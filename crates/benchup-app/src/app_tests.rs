@@ -1085,17 +1085,18 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let add = text_position(&output, tr!("drawings.add"));
-    let export = text_position(&output, tr!("projects.generate_pdf"));
+    let export = text_position(&output, tr!("common.export_pdf"));
     assert!(add.x < h.size.x / 2. && export.x > h.size.x / 2.);
     assert!(add.y > h.size.y - 65. && export.y > h.size.y - 65.);
-    h.click(text_position(&output, tr!("common.remove")));
+    let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", tr!("drawings.assembly")));
+    h.click(remove);
     assert_eq!(h.app.doc.drawings.sheets.len(), 1);
     assert_eq!(h.app.doc.drawings.sheets[0].title, "Rear assembly");
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, tr!("screenshots.front")));
     assert!(!h.app.doc.drawings.sheets[0].views[1]);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("common.remove")));
+    let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Rear assembly"));
+    h.click(remove);
     assert!(h.app.doc.drawings.sheets.is_empty());
     assert!(h.app.project.modified);
     let checkpoint = h.app.doc.checkpoint(&h.app.doc.model, &h.app.doc.history);
@@ -9674,7 +9675,10 @@ fn plan_stage_scrolls_from_the_toolbar_while_the_right_footer_stays_fixed() {
         std::thread::yield_now();
     };
 
-    let footer = text_position(&frame, tr!("plan.print"));
+    let footer = text_position(&frame, tr!("common.export_pdf"));
+    let labels = text_position(&frame, tr!("common.labels"));
+    assert!(labels.x < footer.x && (labels.y - footer.y).abs() < 1.);
+    assert!(text_position(&frame, tr!("app.main_section.cut_list")).y < 64.);
     assert!(footer.x > h.size.x * 0.75 && footer.y > h.size.y - 120.);
     assert!(find_text_position(&frame, tr!("plan.reports")).is_none());
     let toolbar = text_position(&frame, tr!("plan.plan_with"));
@@ -9690,5 +9694,5 @@ fn plan_stage_scrolls_from_the_toolbar_while_the_right_footer_stays_fixed() {
     ], egui::Modifiers::NONE);
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     assert!(find_text_position(&frame, tr!("plan.plan_with")).is_none_or(|p| p.y < toolbar.y - 1.));
-    assert_eq!(text_position(&frame, tr!("plan.print")), footer);
+    assert_eq!(text_position(&frame, tr!("common.export_pdf")), footer);
 }

@@ -2660,5 +2660,7 @@
   "start.coat_rack": "Perchero de pared",
   "start.coat_rack_note": "Repisa y cinco ganchos",
   "common.export_pdf": "Exportar PDF",
-  "common.labels": "Etiquetas"
+  "common.labels": "Etiquetas",
+  "drawings.search": "Buscar una hoja",
+  "plan.search": "Buscar un paso"
 }

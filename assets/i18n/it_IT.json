@@ -2660,5 +2660,7 @@
   "start.coat_rack": "Appendiabiti a parete",
   "start.coat_rack_note": "Ripiano e cinque ganci",
   "common.export_pdf": "Esporta PDF",
-  "common.labels": "Etichette"
+  "common.labels": "Etichette",
+  "drawings.search": "Cerca un foglio",
+  "plan.search": "Cerca un passaggio"
 }

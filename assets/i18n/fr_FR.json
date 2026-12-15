@@ -2664,5 +2664,7 @@
   "start.coat_rack": "Portemanteau mural",
   "start.coat_rack_note": "Tablette et cinq patères",
   "common.export_pdf": "Exporter le PDF",
-  "common.labels": "Étiquettes"
+  "common.labels": "Étiquettes",
+  "drawings.search": "Rechercher une feuille",
+  "plan.search": "Rechercher une étape"
 }

@@ -2664,5 +2664,7 @@
   "start.coat_rack": "Wall coat rack",
   "start.coat_rack_note": "Shelf and five pegs",
   "common.export_pdf": "Export PDF",
-  "common.labels": "Labels"
+  "common.labels": "Labels",
+  "drawings.search": "Find a sheet",
+  "plan.search": "Find a step"
 }

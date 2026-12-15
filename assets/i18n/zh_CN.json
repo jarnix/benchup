@@ -2664,5 +2664,7 @@
   "start.coat_rack": "壁挂衣帽架",
   "start.coat_rack_note": "搁板和五个挂钩",
   "common.export_pdf": "导出 PDF",
-  "common.labels": "标签"
+  "common.labels": "标签",
+  "drawings.search": "查找图纸",
+  "plan.search": "查找步骤"
 }

@@ -2660,5 +2660,7 @@
   "start.coat_rack": "Giá treo áo gắn tường",
   "start.coat_rack_note": "Kệ và năm móc treo",
   "common.export_pdf": "Xuất PDF",
-  "common.labels": "Nhãn"
+  "common.labels": "Nhãn",
+  "drawings.search": "Tìm tờ bản vẽ",
+  "plan.search": "Tìm bước"
 }
