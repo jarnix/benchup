@@ -3871,7 +3871,9 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
                 let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("BenchUp resolved viewport"),
-                    layout: &r.shadow_faces.get_bind_group_layout(0),
+                    // WebGPU's inferred layouts are exclusive to the pipeline
+                    // that created them, even when both shaders bind the same mask.
+                    layout: &self.shadow_pipeline(r).get_bind_group_layout(0),
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -3905,7 +3907,7 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
             self.draw(
                 pass,
                 [
-                    if self.material_vertices.is_empty() { &r.shadow_faces } else { &r.material_shadow_faces },
+                    self.shadow_pipeline(r),
                     &r.edge_depth_pipeline, &r.edge_pipeline,
                 ],
             );
@@ -3922,6 +3924,14 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
 }
 
 impl SceneCallback {
+    fn shadow_pipeline<'a>(&self, resources: &'a Resources) -> &'a wgpu::RenderPipeline {
+        if self.material_vertices.is_empty() {
+            &resources.shadow_faces
+        } else {
+            &resources.material_shadow_faces
+        }
+    }
+
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: [&wgpu::RenderPipeline; 3]) {
         let Some(buffers) = self.gpu_buffers.get() else {
             return;
@@ -6034,6 +6044,10 @@ mod tests {
             };
             let hard = make_callback(false);
             let smooth = make_callback(true);
+            // A material vertex stream switches to a different shadow pipeline.
+            // Neutral finish values let us check the same coverage and silhouette.
+            let mut material = make_callback(true);
+            material.material_vertices = vec![MaterialVertex::default(); material.vertices.len()];
             let other_pane = make_callback(true);
             // The mask must not compare a partition against its own receiver,
             // even if independent projection rounds it behind the original.
@@ -6133,6 +6147,7 @@ mod tests {
             for (callback, visible_shadow) in [
                 (&hard, true),
                 (&smooth, true),
+                (&material, true),
                 (&other_pane, true),
                 (&smooth, true),
                 (&rounded, true),

@@ -37,12 +37,19 @@ fn vertex_main(
     // As a part lifts off the floor, spread its footprint in both directions.
     // A long, thin rail covers little of the sky seen from the floor below it.
     let extent = max(vec2<f32>(length(x), length(y)), vec2<f32>(1e-6));
-    let penumbra = height * 0.75;
+    // Give even a grounded foot a soft fringe visible outside its silhouette.
+    let penumbra = height * 0.75 + 0.55 * min(extent.x, extent.y);
     let outer = extent + penumbra;
     let fraction = extent / outer;
     let xy = center.xy + point.x * x / fraction.x + point.y * y / fraction.y;
     let core = max(extent * inner - penumbra, vec2<f32>(0.0)) / outer;
-    let strength = settings.scale_and_opacity.w * fraction.x * fraction.y;
+    // The mask retains the strongest caster, so several narrow seat slats
+    // cannot reinforce one another. Keep their diffuse coverage visible while
+    // fading pieces whose entire footprint is small relative to their height.
+    let angular_extent = extent / (extent + height * 0.75);
+    let diffuse = pow(angular_extent.x * angular_extent.y, 0.4);
+    let far_fade = smoothstep(0.05, 0.35, max(angular_extent.x, angular_extent.y));
+    let strength = settings.scale_and_opacity.w * diffuse * far_fade;
     let opacity = select(0.0, strength, center.z <= settings.section.z);
     return Vertex(settings.matrix * vec4<f32>(xy, floor, 1.0), point, xy, core, opacity);
 }

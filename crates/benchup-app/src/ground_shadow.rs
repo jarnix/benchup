@@ -266,7 +266,7 @@ impl Cache {
         let mut camera = camera.clone();
         camera.target -= footprint.origin;
         let size = DVec2::new(rect.width() as f64, rect.height() as f64);
-        let opacity = if dark { 0.32 } else { 0.17 };
+        let opacity = if dark { 0.70 } else { 0.28 };
         let fade = ((inclination - 0.02) / 0.12).clamp(0., 1.);
         let limits = display.section_limits().map(|limit| limit.unwrap_or(1e20));
         let uniform = Uniform {
