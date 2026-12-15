@@ -240,6 +240,15 @@ impl ModelSnapshot {
         }
         self.revision
     }
+    pub(crate) fn update_detail(&mut self, model: &Arc<Model>) -> u64 {
+        self.source_revision = None;
+        self.evaluated_source = None;
+        if self.model.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, model)) {
+            self.set_model(model.clone());
+        }
+        self.revision
+    }
+
     pub fn update(&mut self, model: &Model) -> u64 {
         self.source_revision = None;
         self.evaluated_source = None;
@@ -286,6 +295,7 @@ pub(crate) fn include_reference_bounds(
 
 #[derive(Default)]
 pub struct SceneCache {
+    pub(crate) joint_offset: Option<(u64, DVec3)>,
     pub(crate) scale_transform: Option<ScaleTransform>,
     pub(crate) ground_shadow: ground_shadow::Cache,
     pub(crate) agent_effects: agent_effects::Frame,

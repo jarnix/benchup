@@ -20,6 +20,7 @@ struct Camera {
     marker_fill: vec4<f32>,
     scale_pivot: vec4<f32>,
     scale_factors: vec4<f32>,
+    joint_offset: vec4<f32>,
     agent_effect: vec4<f32>,
     volume_low: vec4<f32>,
     volume_high: vec4<f32>,
@@ -53,8 +54,9 @@ fn preview_factors(state: u32) -> vec3<f32> {
     return select(vec3<f32>(1.0), camera.scale_factors.xyz,
         camera.scale_pivot.w > 0.0 && (state&1u)!=0u);
 }
-fn preview_point(point: vec3<f32>, state: u32) -> vec3<f32> {
-    return select(point, camera.scale_pivot.xyz + (point-camera.scale_pivot.xyz)*camera.scale_factors.xyz,
+fn preview_point(point: vec3<f32>, state: u32, owner: u32) -> vec3<f32> {
+    let offset = select(vec3<f32>(0.0), camera.joint_offset.xyz, owner != 0u && owner == u32(camera.joint_offset.w));
+    return offset + select(point, camera.scale_pivot.xyz + (point-camera.scale_pivot.xyz)*camera.scale_factors.xyz,
         camera.scale_pivot.w > 0.0 && (state&1u)!=0u);
 }
 // Keep face IDs and exact depth bits in an integer color target: the GLSL
@@ -92,7 +94,7 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     let state=interaction_state(interaction);
     let factors=preview_factors(state);
     var n = normalize(normal / factors);
-    let toward_eye = mix(camera.eye.xyz - preview_point(anchor,state),
+    let toward_eye = mix(camera.eye.xyz - preview_point(anchor,state,interaction.x),
         camera.direction.xyz * max(camera.direction.w, 0.005), camera.flags.y);
     if dot(n, toward_eye) < 0.0 { n = -n; }
     var material=color;
@@ -116,13 +118,13 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     let brightness = select(0.62 + 0.38 * max(dot(n, camera.light.xyz), 0.0), 1.0, camera.flags.z != 0.0);
     let shaded = vec4<f32>(floor(material.rgb * brightness * 255.0 + vec3<f32>(0.5)) / 255.0, material.a);
     var output: FaceOutput;
-    output.position = camera.matrix * vec4<f32>(preview_point(position,state),1.0);
-    output.world = preview_point(position,state);
+    output.position = camera.matrix * vec4<f32>(preview_point(position,state,interaction.x),1.0);
+    output.world = preview_point(position,state,interaction.x);
     if ((state&64u)!=0u && (camera.interaction.w&4u)==0u) || (camera.interaction.y!=0u && (state&4u)==0u) {output.position=vec4<f32>(2.0,2.0,2.0,1.0);}
     output.stamp = agent_stamp(interaction);
     output.clip = output.position.xyw;
     output.color = shaded;
-    output.shadow = (camera.shadow_matrix * vec4<f32>(preview_point(position,state),1.0)).xyz;
+    output.shadow = (camera.shadow_matrix * vec4<f32>(preview_point(position,state,interaction.x),1.0)).xyz;
     output.grain = grain;
     output.finish = surface;
     output.faces = vec4<u32>(face_id,0u,0u,0u);
@@ -146,7 +148,7 @@ fn shadow_vertex(@location(0) position: vec3<f32>, @location(4) face_id: u32,
     @location(5) interaction: vec2<u32>) -> Output {
     var output: Output;
     let state=interaction_state(interaction);
-    output.position = camera.shadow_matrix * vec4<f32>(preview_point(position,state),1.0);
+    output.position = camera.shadow_matrix * vec4<f32>(preview_point(position,state,interaction.x),1.0);
     if (slot_state(interaction.y)&64u)!=0u && (camera.interaction.w&4u)==0u {
         output.position=vec4<f32>(2.0,2.0,2.0,1.0);
     }
@@ -224,9 +226,9 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     @builtin(vertex_index) vertex: u32) -> Output {
     let state=interaction_state(interaction);
     let factors=preview_factors(state);
-    let transformed_a=preview_point(world_a,state);
+    let transformed_a=preview_point(world_a,state,interaction.x);
     var a = camera.matrix * vec4<f32>(transformed_a,1.0);
-    var b = camera.matrix * vec4<f32>(preview_point(world_b,state),1.0);
+    var b = camera.matrix * vec4<f32>(preview_point(world_b,state,interaction.x),1.0);
     var output: Output;
     let stroke_active=(state&35u)!=0u;
     let outside=camera.interaction.y!=0u && (state&4u)==0u;
@@ -364,7 +366,7 @@ fn marker_vertex(@location(0) point: vec3<f32>, @location(1) edges: vec4<u32>,
         if (own&1u)!=0u && ((own&64u)==0u || (camera.interaction.w&4u)!=0u) {selected=true;break;}
     }
     if !selected {return output;}
-    let clip = camera.matrix * vec4<f32>(preview_point(point,1u),1.0);
+    let clip = camera.matrix * vec4<f32>(preview_point(point,1u,0u),1.0);
     if clip.w<=0.0 || clip.z<0.0 || clip.z>clip.w {return output;}
     let corners = array<vec2<f32>,6>(vec2<f32>(-1.0,-1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,1.0),
         vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(1.0,1.0));

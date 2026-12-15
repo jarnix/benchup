@@ -133,7 +133,7 @@ fn materials_icon(color: Color32) -> egui::Atom<'static> {
 }
 
 impl BenchUpApp {
-    fn transition_to_view(&mut self, camera: Camera, ctx: &egui::Context) {
+    pub(in crate::app) fn transition_to_view(&mut self, camera: Camera, ctx: &egui::Context) {
         if self.doc.camera == camera {
             return;
         }

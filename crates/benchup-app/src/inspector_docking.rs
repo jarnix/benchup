@@ -2426,7 +2426,8 @@ mod tests {
             assert!(storage.flushes > flushes);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Editor, Joints, Contacts]]);
+            assert!(!Outliner.visible(()));
+            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints, Editor, Contacts]]);
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
         }

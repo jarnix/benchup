@@ -3822,13 +3822,12 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let foreground = colors.ink;
         let ctx = ui.ctx().clone();
-        let workshop = self.main_section == MainSection::Joinery && !self.project.start_open;
         egui::Panel::top("top_bar")
-            .exact_size(if workshop {54.} else {64.})
+            .exact_size(64.)
             .frame(
                 egui::Frame::new()
-                    .fill(if dark { colors.canvas } else if workshop {Color32::WHITE} else { Color32::from_gray(235) })
-                    .inner_margin(egui::Margin::symmetric(18, if workshop {7} else {12})),
+                    .fill(if dark { colors.canvas } else { Color32::from_gray(235) })
+                    .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -5373,6 +5372,7 @@ impl BenchUpApp {
         self.line_start.or(self.grain_anchor.as_ref().map(|anchor| anchor.point))
     }
     fn orbit_center(&mut self) -> DVec3 {
+        if let Some(center) = self.stage_orbit_center() { return center; }
         match self.orbit_origin {
             sidebar::OrbitOrigin::Focused => return self.doc.orbit_focus.unwrap_or(self.doc.camera.target),
             sidebar::OrbitOrigin::World => return DVec3::ZERO,
@@ -5503,7 +5503,7 @@ impl BenchUpApp {
             );
             *pivot = None;
         } else if delta != DVec2::ZERO {
-            let center = *pivot.get_or_insert_with(|| self.orbit_center());
+            let center = self.stage_orbit_center().unwrap_or_else(|| *pivot.get_or_insert_with(|| self.orbit_center()));
             self.doc
                 .camera
                 .orbit_around(delta * self.general_settings.mouse_orbit_speed(), center);
@@ -5539,7 +5539,7 @@ impl BenchUpApp {
                 // Read Shift on every movement so it can change mid-drag.
                 self.navigate(ctx, dv(delta), pivot, Some(gesture.button));
             } else {
-                let center = *pivot.get_or_insert_with(|| self.orbit_center());
+                let center = self.stage_orbit_center().unwrap_or_else(|| *pivot.get_or_insert_with(|| self.orbit_center()));
                 // Keep the compass's own sensitivity, while honoring orbit inversion.
                 let direction = if self.general_settings.invert_orbit {
                     -1.
@@ -6247,6 +6247,7 @@ impl BenchUpApp {
         show_live_snap: bool,
         axis_lock_bar: Option<Rect>,
     ) {
+        self.scene_cache.joint_offset = None;
         let evaluated = self.history_preview.is_some()
             || self
                 .modeling
@@ -6385,10 +6386,21 @@ impl BenchUpApp {
         let detail = (self.main_section == MainSection::Joinery && self.tool == Tool::Orbit && committed)
             .then(|| self.joinery_edit_members()).flatten().and_then(|members|
                 joinery::detail_view(ui.ctx(), model, &self.doc.model, members,
-                    self.joinery_depth_axis(), self.doc.display.joinery_exploded, machining_revision.or(source_revision)?, joint_preview.clone()));
-        let model = detail.as_deref().unwrap_or(model);
+                    self.joinery_depth_axis(), self.joinery_dialog.separation > 0., machining_revision.or(source_revision)?, joint_preview.clone()));
+        // Solid detail uses the resident renderer's per-owner vertex translation.
+        // Translucent faces and section cuts need the precision renderer's depth ordering.
+        let display = &self.doc.display;
+        let solid_detail = detail.is_some() && !display.x_ray && !display.section_cuts
+            && !display.section_planes && !display.back_edges && !display.fog && !display.hidden_geometry
+            && matches!(display.face_style, benchup_core::FaceStyle::Shaded | benchup_core::FaceStyle::Materials);
+        self.scene_cache.joint_offset = detail.as_ref().filter(|_| solid_detail)
+            .zip(self.joinery_edit_members()).map(|(detail, members)|
+                (members[0], detail.travel * self.joinery_dialog.separation));
+        let pose = detail.as_ref().map(|d| if solid_detail { d.model.clone() }
+            else { d.posed(ui.ctx(), self.joinery_dialog.separation) });
+        let model = pose.as_deref().unwrap_or(model);
         let model_revision =
-            if detail.is_some() { self.render_model.update(model) } else if let Some(revision) = source_revision.filter(|_| joint_preview.is_none()) {
+            if let Some(pose) = &pose { self.render_model.update_detail(pose) } else if let Some(revision) = source_revision.filter(|_| joint_preview.is_none()) {
                 self.render_model
                     .update_from_source(self.document_model.shared(), revision)
             } else if let Some(revision) = machining_revision.filter(|_| joint_preview.is_none()) {
@@ -6397,7 +6409,7 @@ impl BenchUpApp {
                 self.render_model.update(model)
             };
         let empty_selection = BTreeSet::new();
-        let selected = if self.history_preview.is_some() {
+        let selected = if self.history_preview.is_some() || solid_detail {
             &empty_selection
         } else {
             &self.selected
@@ -6548,7 +6560,7 @@ impl BenchUpApp {
         } else { Default::default() };
         let resident = key
             .as_ref()
-            .filter(|key| renderer::resident_capture_supported(key, model, &self.face_cache, !background));
+            .filter(|key| solid_detail || renderer::resident_capture_supported(key, model, &self.face_cache, !background));
         let resident_active = resident.is_some();
         if let Some(key) = resident {
             self.face_cache.update_for_revision(model, cache_revision);
@@ -6581,7 +6593,7 @@ impl BenchUpApp {
             } else {
                 BTreeSet::new()
             };
-            if stage_joint && !self.doc.display.joinery_exploded && let Some(members) = self.joinery_edit_members() {
+            if stage_joint && self.joinery_dialog.separation == 0. && let Some(members) = self.joinery_edit_members() {
                 let cache_id = egui::Id::unique("joinery_adjoining_boards");
                 let stamp = (machining_revision.or(source_revision), members);
                 type Cached = ((Option<u64>,[u64;2]),BTreeSet<u64>);
@@ -7798,10 +7810,6 @@ impl BenchUpApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(r, g, b)))
             .show(ui, |ui| {
-                if self.main_section == MainSection::Joinery {
-                    self.viewport_workspace(ui);
-                    return;
-                }
                 egui::Panel::top("view_options")
                     .exact_size(47.)
                     .frame(

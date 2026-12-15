@@ -3,27 +3,27 @@ use super::*;
 impl BenchUpApp {
     pub(in crate::app) fn stage_view_controls(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         rect: Rect,
+        views: Rect,
     ) -> (Rect, Option<Rect>) {
         use crate::app::viewports::quick_views::{view_button, view_strip};
         let ctx = ui.ctx();
-        if self.joinery_dialog.members.is_some() && !self.joinery_dialog.framing_checked {
-            self.joinery_dialog.framing_checked = true;
-            if self.tool == Tool::Orbit
-                && let Some(pair) = self.joinery_edit_members()
-                && let Ok(options) = self.doc.model.prepare_joinery(pair)
-            {
+        let members = self.joinery_edit_members();
+        if self.tool == Tool::Orbit && self.joinery_dialog.framed_members != members {
+            self.joinery_dialog.framed_members = members;
+            if let Some(pair) = members && let Ok(options) = self.doc.model.prepare_joinery(pair) {
                 let overlap = options.overlap();
                 let span = (overlap.bounds.1 - overlap.bounds.0).length();
-                if self.doc.camera.distance > span * 8. {
+                let center = self.displayed_joint_center(options);
+                if self.doc.camera.distance > span * 8. || center.distance(self.doc.camera.target) > span * 2. {
                     self.focus_stage_joint(ctx);
                 }
             }
         }
         let top = egui::Area::new(egui::Id::unique("joinery_stage_view_mode"))
             .order(egui::Order::Foreground)
-            .fixed_pos(rect.min + Vec2::splat(16.))
+            .fixed_pos(views.left_bottom() + egui::vec2(0., 6.))
             .enabled(ui.is_enabled())
             .movable(false)
             .show(ctx, |ui| {
@@ -79,7 +79,7 @@ impl BenchUpApp {
             .rect;
         // The locator models small furniture assemblies with board footprints.
         // Bound thumbnail work on large documents; full-scene navigation remains available.
-        let mut overlays = top;
+        let mut overlays = views.union(top);
         if rect.width() >= 460.
             && rect.height() >= 340.
             && self.doc.model.objects.len() <= 128
@@ -126,103 +126,87 @@ impl BenchUpApp {
                         });
                 });
         }
-        let bottom = egui::Area::new(egui::Id::unique("joinery_stage_tools"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - egui::vec2(0., 10.))
-            .movable(false)
-            .enabled(ui.is_enabled())
-            .show(ctx, |ui| {
-                ui.set_max_width((rect.width() - 20.).max(1.));
-                crate::app::viewports::quick_views::view_strip_sized(ui, 66., 6, |ui| {
-                    let width = ((rect.width() - 42.) / 9.).clamp(30., 66.);
-                    let size = egui::vec2(width, 52.);
-                    if palette::tile(
-                        ui,
-                        0,
-                        Tool::Select.label(),
-                        self.tool == Tool::Select && self.joinery_dialog.members.is_none(),
-                        size,
-                        false,
-                    )
-                    .clicked()
+        (overlays, self.tool_rail(ui, rect))
+    }
+
+    pub(in crate::app) fn joinery_rail_contents(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if crate::app::tool_rail::stage_button(
+            ui,
+            Tool::Select.label(),
+            self.tool == Tool::Select && self.joinery_dialog.members.is_none(),
+            |ui, rect, _| icons::ui_tool(ui.painter(), rect, Tool::Select),
+        )
+        .clicked()
+        {
+            self.select_joinery_boards(&ctx);
+        }
+        ui.separator();
+        let members = self.joinery_dialog.members;
+        let enabled = members.is_some_and(|pair| self.fastener_pair_eligible(&ctx, pair));
+        ui.add_enabled_ui(enabled, |ui| {
+            let saved = members.and_then(|pair| {
+                self.doc.model.connections.iter().find_map(|(&id, c)| {
+                    if (c.members == pair || c.members == [pair[1], pair[0]])
+                        && let ConnectionOperation::Joinery(settings) = &c.operation
                     {
-                        self.select_joinery_boards(ctx);
+                        Some((id, c, settings))
+                    } else {
+                        None
                     }
-                    ui.separator();
-                    let members = self.joinery_dialog.members;
-                    let enabled =
-                        members.is_some_and(|pair| self.fastener_pair_eligible(ctx, pair));
-                    ui.add_enabled_ui(enabled, |ui| {
-                        let saved = members.and_then(|pair| {
-                            self.doc.model.connections.iter().find_map(|(&id, c)| {
-                                if (c.members == pair || c.members == [pair[1], pair[0]])
-                                    && let ConnectionOperation::Joinery(settings) = &c.operation
-                                {
-                                    Some((id, c, settings))
-                                } else {
-                                    None
-                                }
-                            })
+                })
+            });
+            let current = saved.map_or(self.joinery.settings.kind, |(id, c, s)| {
+                self.joinery_dialog
+                    .saved_edit
+                    .as_ref()
+                    .filter(|e| e.id == id && e.original == *c)
+                    .map_or(s.kind, |e| e.settings.kind)
+            });
+            let mut kind = current;
+            for k in [
+                JointKind::MortiseTenon,
+                JointKind::Dowel,
+                JointKind::Dovetail,
+                JointKind::HalfLap,
+                JointKind::Finger,
+                JointKind::Groove,
+                JointKind::PocketScrew,
+            ] {
+                if crate::app::tool_rail::stage_button(
+                    ui,
+                    palette::short_label(k, true),
+                    k == current,
+                    |ui, rect, ink| palette::icon(ui, palette::glyph(k), rect, ink),
+                )
+                .clicked()
+                {
+                    kind = k;
+                }
+            }
+            if kind != current {
+                if let Some((id, c, settings)) = saved {
+                    let draft = &mut self.joinery_dialog.saved_edit;
+                    if draft
+                        .as_ref()
+                        .is_none_or(|e| e.id != id || e.original != *c)
+                    {
+                        *draft = Some(SavedEdit {
+                            id,
+                            original: c.clone(),
+                            members: c.members,
+                            settings: settings.clone(),
                         });
-                        let current = saved.map_or(self.joinery.settings.kind, |(id, c, s)| {
-                            self.joinery_dialog
-                                .saved_edit
-                                .as_ref()
-                                .filter(|e| e.id == id && e.original == *c)
-                                .map_or(s.kind, |e| e.settings.kind)
-                        });
-                        let mut kind = current;
-                        for k in [
-                            JointKind::MortiseTenon,
-                            JointKind::Dowel,
-                            JointKind::Dovetail,
-                            JointKind::HalfLap,
-                            JointKind::Finger,
-                            JointKind::Groove,
-                            JointKind::PocketScrew,
-                        ] {
-                            if palette::tile(
-                                ui,
-                                palette::glyph(k),
-                                palette::short_label(k, true),
-                                k == current,
-                                size,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                kind = k;
-                            }
-                        }
-                        if kind != current {
-                            if let Some((id, c, settings)) = saved {
-                                let draft = &mut self.joinery_dialog.saved_edit;
-                                if draft
-                                    .as_ref()
-                                    .is_none_or(|e| e.id != id || e.original != *c)
-                                {
-                                    *draft = Some(SavedEdit {
-                                        id,
-                                        original: c.clone(),
-                                        members: c.members,
-                                        settings: settings.clone(),
-                                    });
-                                }
-                                draft.as_mut().unwrap().settings.kind = kind;
-                            } else {
-                                self.joinery.settings.kind = kind;
-                            }
-                            self.inspector = true;
-                            sidebar::set_section_open(ctx, "joinery_stage/editor", true);
-                            ctx.request_repaint();
-                        }
-                    });
-                });
-            })
-            .response
-            .rect;
-        (overlays, Some(bottom))
+                    }
+                    draft.as_mut().unwrap().settings.kind = kind;
+                } else {
+                    self.joinery.settings.kind = kind;
+                }
+                self.inspector = true;
+                sidebar::set_section_open(&ctx, "joinery_stage/editor", true);
+                ctx.request_repaint();
+            }
+        });
     }
 
     pub(in crate::app) fn toggle_joinery_explosion(&mut self) {
@@ -565,7 +549,7 @@ impl BenchUpApp {
         else {
             return;
         };
-        if self.doc.display.joinery_exploded {
+        if self.joinery_dialog.separation > 0. {
             return;
         }
         let overlap = stock.overlap();
@@ -695,7 +679,7 @@ impl BenchUpApp {
     pub(in crate::app) fn detail_tenon_edges(&self, mesh: &mut renderer::Mesh) {
         if !self.doc.display.x_ray
             || !self.doc.display.joinery_preview
-            || self.doc.display.joinery_exploded
+            || self.joinery_dialog.separation > 0.
         {
             return;
         }

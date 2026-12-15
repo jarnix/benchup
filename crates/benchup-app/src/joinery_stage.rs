@@ -38,6 +38,11 @@ impl DockSection for JoinerySection {
         }
     }
 
+    // Keep the serialized variant so old split layouts can be restored.
+    fn visible(self, _: ()) -> bool {
+        self != Self::Outliner
+    }
+
     fn default_open(self) -> bool {
         !matches!(self, Self::Outliner | Self::Contacts)
     }

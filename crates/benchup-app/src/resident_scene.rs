@@ -84,6 +84,7 @@ struct Uniform {
     marker_fill: [f32; 4],
     scale_pivot: [f32; 4],
     scale_factors: [f32; 4],
+    joint_offset: [f32; 4],
     agent_effect: [f32; 4],
     volume_low: [f32; 4],
     volume_high: [f32; 4],
@@ -637,6 +638,9 @@ impl SceneCache {
         let geometry = Arc::clone(self.resident.geometry.as_ref().unwrap());
         let source_bounds = self.resident.bounds.unwrap_or(geometry.bounds);
         let bounds = scaled_scene_bounds(source_bounds, self.scale_transform);
+        let bounds = self.joint_offset.map_or(bounds, |(_, offset)| {
+            (bounds.0.min(bounds.0 + offset), bounds.1.max(bounds.1 + offset))
+        });
         let clip_bounds = include_reference_bounds(Some(bounds), key.reference_bounds).unwrap();
         let (near, far) = clip_planes(&key.camera, clip_bounds);
         let matrix = key.camera.matrix_with_clip_planes(key.size, near, far)
@@ -724,6 +728,9 @@ impl SceneCache {
                     (scale.pivot - geometry.origin).extend(1.).as_vec4().to_array()),
                 scale_factors: self.scale_transform.map_or([1.; 4], |scale|
                     scale.factors.extend(0.).as_vec4().to_array()),
+                joint_offset: self.joint_offset.map_or([0.; 4], |(id, offset)| {
+                    offset.as_vec3().extend(self.resident.hierarchy.as_ref().unwrap().slot(id) as f32).to_array()
+                }),
                 agent_effect: self.agent_effects.parameters(&key.camera, rect),
                 volume_low: key.reference_bounds.map_or([0.; 4], |(low, _)|
                     (low - geometry.origin).extend(1.).as_vec4().to_array()),

@@ -118,6 +118,9 @@ pub(super) enum RailDrop {
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
+        if self.main_section == MainSection::Joinery {
+            return Self::rail_width(8, 1);
+        }
         Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len())
     }
 
@@ -184,8 +187,13 @@ impl BenchUpApp {
                         let width = rect.width() - FRAME_INSET * 2.;
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing = egui::vec2(ITEM_GAP, 0.);
+                        let scroll_key = if self.main_section == MainSection::Joinery { "joinery_stage/rail" } else { "sidebar_left" };
                         let mut draw_tools = |ui: &mut egui::Ui| {
                             ui.horizontal(|ui| {
+                                if self.main_section == MainSection::Joinery {
+                                    self.joinery_rail_contents(ui);
+                                    return (Vec::new(), Vec::new());
+                                }
                                 self.tool_rail_contents(
                                     ui,
                                     rect,
@@ -206,7 +214,7 @@ impl BenchUpApp {
                         ui.style_mut().always_scroll_the_only_direction = true;
                         let scroll = sidebar::restored_scroll_area(
                             ui,
-                            "sidebar_left",
+                            scroll_key,
                             egui::ScrollArea::horizontal()
                                 .id_salt("tool_scroll")
                                 .max_width(width)
@@ -217,13 +225,14 @@ impl BenchUpApp {
                         .show(ui, draw_tools);
                         sidebar::remember_scroll(
                             ui.ctx(),
-                            "sidebar_left",
+                            scroll_key,
                             scroll.state.clamped_offset(),
                         );
                         scroll.inner
                     });
                 let (tools, separators) = response.inner;
                 let frame = response.response;
+                if self.main_section == MainSection::Joinery { return frame.rect; }
                 let over_rail = enabled
                     && ui.ctx().rect_contains_pointer(frame.layer_id, frame.rect)
                     && !egui::DragAndDrop::has_any_payload(ui.ctx());
@@ -485,7 +494,7 @@ impl BenchUpApp {
         let width = (viewport.width() - compass_column * 2. - 24.)
             .min(760.)
             .max(160.);
-        let (fill, ink, border) = if ui.visuals().dark_mode || self.main_section == MainSection::Joinery {
+        let (fill, ink, border) = if ui.visuals().dark_mode {
             (
                 Color32::from_rgb(59, 63, 65),
                 Color32::from_rgb(245, 245, 245),
@@ -1073,6 +1082,18 @@ fn rail_frame(ui: &egui::Ui, colors: &RailColors) -> egui::Frame {
             spread: 0,
             color: colors.shadow,
         })
+}
+
+pub(super) fn stage_button(ui: &mut egui::Ui, label: &str, active: bool, icon: impl FnOnce(&egui::Ui, Rect, Color32)) -> egui::Response {
+    let colors = RailColors::for_ui(ui);
+    let (rect, response) = ui.allocate_exact_size(BUTTON_SIZE, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, label));
+    if active || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 8, if active { colors.selected } else { colors.hovered });
+    }
+    let ink = if active { colors.accent } else { colors.muted };
+    paint_rail_button(ui, rect, label, "", ink, |_, r| icon(ui, r, ink));
+    response.on_hover_text(label)
 }
 
 fn paint_rail_button(

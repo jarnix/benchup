@@ -41,7 +41,8 @@ pub(super) struct Dialog {
     saved_edit: Option<SavedEdit>,
     matching: Vec<u64>,
     collision: bool,
-    framing_checked: bool,
+    framed_members: Option<[u64; 2]>,
+    pub(super) separation: f64,
     orientations: OrientationCache,
     diagnostics: EditorDiagnostics,
     pub members: Option<[u64; 2]>,
@@ -54,28 +55,58 @@ struct SavedEdit {
     settings: JointSettings,
 }
 
-/// A detached snapshot keeps the manufacturing geometry and document history intact.
-/// Copy only the two machined boards when the selection, settings or stock changes.
-pub(super) fn detail_view(ctx: &egui::Context, evaluated: &Model, stock: &Model, members: [u64;2], axis: usize, exploded: bool,
-    revision: u64, preview: Option<([u64;2],JointSettings)>) -> Option<std::sync::Arc<Model>> {
-    type Cached = ((u64, [u64;2], usize, bool, Option<([u64;2],JointSettings)>), std::sync::Arc<Model>);
-    let key = (revision, members, axis, exploded, preview);
-    let id = egui::Id::unique("joinery_exploded_snapshot");
-    if let Some((_,model)) = ctx.data(|d| d.get_temp::<Cached>(id)).filter(|(k,_)| *k == key) {
-        return Some(model);
+#[derive(Clone)]
+pub(super) struct JointDetail {
+    pub model: std::sync::Arc<Model>,
+    moving_vertices: std::sync::Arc<[u64]>,
+    pub travel: DVec3,
+}
+
+fn joint_travel(stock: benchup_core::joinery::JoineryOptions, axis: usize) -> DVec3 {
+    let overlap = stock.overlap();
+    let mut local = DVec3::ZERO;
+    let direction = if stock.forward(axis) { -1. } else { 1. };
+    local[axis] = direction * (overlap.bounds.1 - overlap.bounds.0).length() * 0.8;
+    overlap.frame.world(local)
+}
+
+impl JointDetail {
+    // The precision renderer handles translucent faces and occlusion in model
+    // space. Pose only the clipped moving board, reusing its cached machining.
+    pub fn posed(&self, ctx: &egui::Context, amount: f64) -> std::sync::Arc<Model> {
+        if amount == 0. { return self.model.clone(); }
+        type Pose = (std::sync::Arc<Model>, f64, std::sync::Arc<Model>);
+        let id = egui::Id::unique("joinery_detail_pose");
+        if let Some((_, _, posed)) = ctx.data(|d| d.get_temp::<Pose>(id))
+            .filter(|(base, t, _)| std::sync::Arc::ptr_eq(base, &self.model) && *t == amount) {
+            return posed;
+        }
+        let mut copy = (*self.model).clone();
+        for id in self.moving_vertices.iter() {
+            copy.vertices.get_mut(id).unwrap().position += self.travel * amount;
+        }
+        let posed = std::sync::Arc::new(copy);
+        ctx.data_mut(|d| d.insert_temp(id, (self.model.clone(), amount, posed.clone())));
+        posed
+    }
+}
+
+pub(super) fn detail_view(ctx: &egui::Context, evaluated: &Model, stock: &Model, members: [u64;2], axis: usize, separated: bool,
+    revision: u64, preview: Option<([u64;2],JointSettings)>) -> Option<JointDetail> {
+    type Cached = ((u64, [u64;2], usize, bool, Option<([u64;2],JointSettings)>), JointDetail);
+    let key = (revision, members, axis, separated, preview);
+    let id = egui::Id::unique("joinery_exploded_snapshot").with(separated);
+    if let Some((_,detail)) = ctx.data(|d| d.get_temp::<Cached>(id)).filter(|(k,_)| *k == key) {
+        return Some(detail);
     }
     let options = stock.prepare_joinery(members).ok()?;
-    let overlap = options.overlap();
-    let direction = if options.forward(axis) { -1. } else { 1. };
-    let mut delta = DVec3::ZERO;
-    delta[axis] = direction * (overlap.bounds.1-overlap.bounds.0).length() * 0.8;
     let mut ids: BTreeSet<_> = members.into_iter().collect();
-    if !exploded { ids.extend(adjoining_boards(stock,members)); }
-    let mut model = evaluated.joint_detail(&ids, overlap).unwrap_or_else(|_| evaluated.copy_entities(&ids));
-    if exploded { model.move_selection(&[members[0]].into_iter().collect(), overlap.frame.world(delta)).ok()?; }
-    let model = std::sync::Arc::new(model);
-    ctx.data_mut(|d| d.insert_temp(id,(key,model.clone())));
-    Some(model)
+    if !separated { ids.extend(adjoining_boards(stock,members)); }
+    let model = evaluated.joint_detail(&ids, options.overlap()).unwrap_or_else(|_| evaluated.copy_entities(&ids));
+    let moving_vertices = model.selection_vertices(&BTreeSet::from([members[0]])).into_iter().collect();
+    let detail = JointDetail { model: model.into(), moving_vertices, travel: joint_travel(options, axis) };
+    ctx.data_mut(|d| d.insert_temp(id,(key,detail.clone())));
+    Some(detail)
 }
 
 impl Dialog {
@@ -755,7 +786,7 @@ impl BenchUpApp {
                 ui.horizontal(|ui| {
                     let (icon,_) = ui.allocate_exact_size(Vec2::splat(15.),Sense::hover());
                     palette::icon(ui,14,icon,palette::muted(ui));
-                    ui.add(egui::TextEdit::singleline(&mut self.joinery.search).frame(egui::Frame::NONE)
+                    ui.add(egui::TextEdit::singleline(&mut self.joinery.search).id(egui::Id::unique("joinery_stage/search")).frame(egui::Frame::NONE)
                         .align(Align2::LEFT_CENTER).font(palette::label_font(13.)).desired_width(ui.available_width()).hint_text(tr!("joinery.find_joint")));
                 });
             });
@@ -813,6 +844,27 @@ impl BenchUpApp {
         }
     }
 
+    pub(super) fn update_joint_separation(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::unique("joinery/explosion-motion");
+        let t = f64::from(ctx.animate_bool_with_time(id, self.doc.display.joinery_exploded, 0.30));
+        self.joinery_dialog.separation = t * t * (3. - 2. * t);
+    }
+
+    pub(super) fn stage_orbit_center(&self) -> Option<DVec3> {
+        if self.main_section != MainSection::Joinery { return None; }
+        let members = self.joinery_edit_members()?;
+        let stock = self.joinery_dialog.orientations.entries.get(&members).and_then(|e| e.stock)
+            .or_else(|| self.doc.model.prepare_joinery(members).ok())?;
+        Some(self.displayed_joint_center(stock))
+    }
+
+    fn displayed_joint_center(&self, stock: benchup_core::joinery::JoineryOptions) -> DVec3 {
+        let overlap = stock.overlap();
+        let amount = if self.tool == Tool::Orbit { self.joinery_dialog.separation } else { 0. };
+        overlap.frame.world((overlap.bounds.0 + overlap.bounds.1) * 0.5)
+            + joint_travel(stock, self.joinery_depth_axis()) * (amount * 0.5)
+    }
+
     pub(super) fn focus_stage_joint(&mut self, ctx: &egui::Context) {
         let Some(members) = self.joinery_edit_members() else { return; };
         // A list click arrives before the inspector creates its saved draft.
@@ -824,12 +876,13 @@ impl BenchUpApp {
         let Ok(stock) = self.doc.model.prepare_joinery(members) else { self.fit_selection(ctx); return; };
         let overlap = stock.overlap();
         let (lo, hi) = overlap.bounds;
-        let center = overlap.frame.world((lo + hi) * 0.5);
+        let center = self.displayed_joint_center(stock);
         self.interrupt_view_transition(ctx);
         let aspect = f64::from(self.viewport.width().max(1.) / self.viewport.height().max(1.));
         let half_fov = self.doc.camera.fov * 0.5;
         let angle = half_fov.min((half_fov.tan() * aspect).atan());
         self.set_tool(Tool::Orbit);
+        let mut camera = self.doc.camera.clone();
         let (a,b) = stock.board_bounds()[0];
         let direction = center - overlap.frame.world((a+b)*0.5);
         // Look in from the free end of the apron, keeping both meeting faces visible.
@@ -837,12 +890,12 @@ impl BenchUpApp {
             let facing = direction.y.atan2(direction.x);
             let sideways = DVec3::new(-direction.y,direction.x,0.).normalize();
             let side = self.doc.model.bounds().map_or(1.,|(a,b)| if (center-(a+b)*0.5).dot(sideways)<0. {-1.} else {1.});
-            self.doc.camera.yaw = facing + side*1.16;
-            self.doc.camera.pitch = 0.42;
+            camera.yaw = facing + side*1.16;
+            camera.pitch = 0.42;
         }
-        self.doc.camera.target = center;
-        self.doc.camera.distance = ((hi - lo).length() * 1.75 / angle.sin()).clamp(0.05, 1e6);
-        self.camera_changed(ctx);
+        camera.target = center;
+        camera.distance = ((hi - lo).length() * 1.75 / angle.sin()).clamp(0.05, 1e6);
+        self.transition_to_view(camera, ctx);
     }
 
     pub(super) fn joinery_depth_axis(&self) -> usize { self.draft_settings().depth_axis }
@@ -1447,6 +1500,75 @@ mod tests {
         app.refresh_joint_preview();
         assert!(app.apply_joint_preview(&ctx));
         assert!(app.doc.model.has_joinery_between(members));
+    }
+
+    #[test]
+    fn reversing_joint_separation_preserves_the_current_pose() {
+        let (mut app, ctx, _) = fixture();
+        let mut frame = |time, exploded| {
+            app.doc.display.joinery_exploded = exploded;
+            let mut frame = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                app.update_joint_separation(ui.ctx());
+            });
+            frame.textures_delta.clear();
+            app.joinery_dialog.separation
+        };
+        assert_eq!(frame(0., false), 0.);
+        let mut t = 0.;
+        let mut amount = 0.;
+        for _ in 0..9 { t += 0.016; amount = frame(t, true); }
+        assert!((0.2..0.8).contains(&amount));
+        t += 0.016;
+        let reversed = frame(t, false);
+        assert!(reversed < amount && amount - reversed < 0.12);
+        t += 0.016;
+        let resumed = frame(t, true);
+        assert!(resumed > reversed && resumed - reversed < 0.12);
+        for _ in 0..30 { t += 0.016; amount = frame(t, true); }
+        assert_eq!(amount, 1.);
+        for _ in 0..30 { t += 0.016; amount = frame(t, false); }
+        assert_eq!(amount, 0.);
+    }
+
+    #[test]
+    fn orbit_and_explosion_follow_the_active_joint_without_moving_stock() {
+        let (mut app, ctx, first) = fixture();
+        let copy = app.doc.model.copy_entities(&first.into_iter().collect());
+        let ids = app.doc.model.paste_entities(&copy, DVec3::X * 25.);
+        let second: [u64; 2] = ids.into_iter().collect::<Vec<_>>().try_into().unwrap();
+        for members in [first, second] {
+            app.doc.model.add_connection(Connection {
+                members, entry_face: None, operation: ConnectionOperation::Joinery(Default::default()),
+            }).unwrap();
+        }
+        let original = app.doc.model.clone();
+        app.main_section = MainSection::Joinery;
+        app.viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+        for pair in [first, second] {
+            app.selected = pair.into_iter().collect();
+            app.connection_sidebar_selection(&ctx);
+            app.focus_stage_joint(&ctx);
+            let members = app.joinery_edit_members().unwrap();
+            let stock = original.prepare_joinery(members).unwrap();
+            let overlap = stock.overlap();
+            let origin = overlap.frame.world((overlap.bounds.0 + overlap.bounds.1) * 0.5);
+            let detail = detail_view(&ctx, &original, &original, members, app.joinery_depth_axis(), true, 1, None).unwrap();
+            let first_vertex = detail.moving_vertices[0];
+            let start = detail.model.vertices[&first_vertex].position;
+            let mut drag = Some(DVec3::splat(100.));
+            for t in [0., 0.35, 0.2, 0.65, 1., 0.] {
+                app.joinery_dialog.separation = t;
+                let center = origin + detail.travel * (0.5 * t);
+                assert!(app.orbit_center().distance(center) < 1e-9);
+                let point = detail.posed(&ctx, t).vertices[&first_vertex].position;
+                assert!(point.distance(start + detail.travel * t) < 1e-9);
+                let before = app.doc.camera.eye().distance(center);
+                app.navigate(&ctx, DVec2::new(7., 1.), &mut drag, Some(egui::PointerButton::Middle));
+                assert!((app.doc.camera.eye().distance(center) - before).abs() < 1e-8);
+            }
+        }
+        assert_eq!(app.doc.model, original);
+        assert!(app.doc.history.undo_label().is_none());
     }
 
     #[test]

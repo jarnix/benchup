@@ -1292,10 +1292,15 @@ pub(super) fn set_section_open(ctx: &egui::Context, key: &str, open: bool) {
 impl BenchUpApp {
     pub(super) fn request_outliner_search(&mut self, ctx: &egui::Context) {
         self.inspector = true;
+        if self.main_section == MainSection::Joinery {
+            set_section_open(ctx, joinery_stage::JoinerySection::Joints.key(), true);
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("joinery_stage/search")));
+            ctx.request_repaint();
+            return;
+        }
         self.focus_outliner_search = true;
         let key = match self.main_section {
             MainSection::Shaping => shaping_stage::ShapingSection::Outliner.key(),
-            MainSection::Joinery => joinery_stage::JoinerySection::Outliner.key(),
             MainSection::CutList => cut_list_stage::CutListSection::Parts.key(),
             _ => InspectorSection::Outliner.key(),
         };

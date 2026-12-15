@@ -226,7 +226,10 @@ impl BenchUpApp {
             return;
         }
         let (view_bar, rail) = if self.main_section == MainSection::Joinery {
-            self.stage_view_controls(ui, rect)
+            let views = self.quick_view_bar(ui, rect);
+            let overlays = self.stage_view_controls(ui, rect, views);
+            self.update_joint_separation(&ctx);
+            overlays
         } else {
             let views = self.quick_view_bar(ui, rect);
             if self.main_section == MainSection::Shaping {
