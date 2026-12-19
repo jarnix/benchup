@@ -1,5 +1,6 @@
 //! In-app cutting plan preview. Marks, sheets and quantities come from CuttingPlan::view,
 //! so the preview and the PDF draw the same layout.
+use super::workshop_controls::{report_card, section_title};
 use super::{currency, stock_settings};
 use crate::cutting_layout::{self, Settings as LayoutSettings};
 use crate::cutting_plan::{
@@ -62,6 +63,10 @@ impl Cache {
             self.start(ctx, model, (revision, selected.clone(), settings));
         }
         self.current.as_ref().map(|(_, result)| result)
+    }
+
+    pub(super) fn current_for(&self, revision: u64, scope: &BTreeSet<u64>, settings: LayoutSettings) -> Option<&CutResult> {
+        self.current.as_ref().filter(|(key, _)| key.0 == revision && key.1 == *scope && key.2 == settings).map(|(_, view)| view)
     }
 
     fn start(&mut self, ctx: &egui::Context, model: &Arc<Model>, key: Key) {
@@ -153,7 +158,7 @@ pub(crate) fn show(
     for (index, section) in view.sections.iter().enumerate() {
         let material_color = catalog.wood_color(section.material_id, &section.material);
         let sheets = section.sheets();
-        cut_card(ui, |ui| {
+        report_card(ui, |ui| {
             ui.text_label(section_title(ui, tr!(
                 "cutting_view.material_heading",
                 section.material.name.as_str(),
@@ -260,7 +265,7 @@ pub(crate) fn show(
             }
         });
         for (number, stock) in section.layout.stock.iter().enumerate() {
-            cut_card(ui, |ui| {
+            report_card(ui, |ui| {
                 ui.text_weak(egui::RichText::new(tr!(
                     "cutting_plan.stock_page_heading",
                     tr!("cutting_plan.stock"),
@@ -282,7 +287,7 @@ pub(crate) fn show(
             });
         }
         if !section.layout.oversized.is_empty() {
-            cut_card(ui, |ui| {
+            report_card(ui, |ui| {
                 ui.text_label(section_title(ui, tr!("cutting_plan.does_not_fit_selected_stock")));
                 for piece in &section.layout.oversized {
                     ui.text_label(tr!(
@@ -318,6 +323,14 @@ pub(crate) struct Totals {
     /// Share of the bought stock left over, from 0 to 100, when any stock is needed.
     pub waste: Option<f64>,
     costs: CostSummary,
+}
+
+impl Totals {
+    pub(crate) fn unpriced_sheets(&self) -> usize { self.costs.unpriced }
+
+    pub(crate) fn purchase_amount(&self, currency: &str) -> String {
+        self.costs.amount(currency, self.costs.whole_total)
+    }
 }
 
 pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Totals {
@@ -366,6 +379,7 @@ fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
 pub(crate) fn stock_to_buy(ui: &mut egui::Ui, view: &CutView, totals: &Totals, currency_name: &str) {
     let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (section, cost)) in view.sections.iter().zip(&totals.costs.rows).enumerate() {
+        if cost.sheets == 0 { continue; }
         table.row(ui, ("cut_stock", index), |column, cell| {
             if column == 0 {
                 cell.text_label(section.material.name.as_str());
@@ -447,14 +461,8 @@ fn size_text(row: &CutRow) -> String {
 /// Thickness, width and length in tenths of a millimetre, written as length ×
 /// width × thickness in millimetres, such as "591.3 × 363 × 15 mm". Pieces and
 /// stock share this order and unit so they read like the cut table's columns.
-fn dimensions_mm(dimensions: [u64; 3]) -> String {
-    let [t, w, l] = dimensions.map(|tenths| {
-        if tenths.is_multiple_of(10) {
-            (tenths / 10).to_string()
-        } else {
-            format!("{}.{}", tenths / 10, tenths % 10)
-        }
-    });
+pub(super) fn dimensions_mm(dimensions: [u64; 3]) -> String {
+    let [t, w, l] = dimensions.map(cutting_plan::millimetre_value);
     tr!("cutting_view.dimensions_mm", l, w, t)
 }
 
@@ -514,26 +522,6 @@ fn cost_summary(view: &CutView, catalog: &stock_settings::Settings) -> CostSumma
     summary
 }
 
-fn section_title(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text)
-        .font(crate::theme::sidebar_title_font(ui.style()))
-        .size(15.)
-        .variation(b"wght", 700.)
-}
-
-fn cut_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let colors = crate::theme::Palette::for_ui(ui);
-    egui::Frame::new()
-        .fill(crate::theme::Palette::sidebar_fill(ui))
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            contents(ui);
-        });
-}
-
 fn swatch(ui: &mut egui::Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.), Sense::hover());
     ui.painter().rect_filled(rect, 2., color);
@@ -560,7 +548,44 @@ fn draw_sheet(
     let rgb = egui::Rgba::from(material_color);
     let luminance = 0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b();
     let ink = if luminance > 0.179 { Color32::BLACK } else { Color32::WHITE };
+    painter.rect_stroke(rect, 2., Stroke::new(1., material_color.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
     let pointer = response.hover_pos();
+    let mut offcut_hint = None;
+    let paper = crate::theme::Palette::sidebar_fill(ui).lerp_to_gamma(material_color, 0.08);
+    let green = colors.green;
+    let label_color = green.lerp_to_gamma(colors.ink, 0.30);
+    for r in stock.reusable_offcuts() {
+        let offcut = Rect::from_min_size(
+            rect.min + Vec2::new(r.x as f32, r.y as f32) * scale,
+            Vec2::new(r.length as f32, r.width as f32) * scale,
+        );
+        if !ui.is_rect_visible(offcut) {
+            continue;
+        }
+        let clipped = painter.with_clip_rect(painter.clip_rect().intersect(offcut));
+        clipped.rect_filled(offcut, 0., paper);
+        let hatch = Stroke::new(0.7, paper.lerp_to_gamma(green, 0.29));
+        for [a, b] in cutting_plan::hatch_lines(offcut.width().into(), offcut.height().into(), 8.) {
+            let point = |[x, y]: [f64; 2]| offcut.min + Vec2::new(x as f32, y as f32);
+            clipped.line_segment([point(a), point(b)], hatch);
+        }
+        if offcut.width() > 1. && offcut.height() > 1. {
+            let edge = offcut.shrink(0.5);
+            let corners = [edge.left_top(), edge.right_top(), edge.right_bottom(), edge.left_bottom(), edge.left_top()];
+            clipped.extend(Shape::dashed_line(&corners, Stroke::new(1., green), 4., 3.));
+        }
+        let label = cutting_plan::offcut_label(r);
+        let galley = clipped.layout_no_wrap(label.clone(), FontId::proportional(11.), label_color);
+        if offcut.width() >= galley.size().x + 8. && offcut.height() >= galley.size().y + 4. {
+            clipped.galley(offcut.min + Vec2::new(4., 2.), galley, label_color);
+        }
+        if pointer.is_some_and(|p| offcut.contains(p)) {
+            offcut_hint = Some(label);
+        }
+    }
     let mut hovered = None;
     let mut outlines = Vec::new();
     for placement in &stock.placements {
@@ -610,8 +635,12 @@ fn draw_sheet(
     for piece in outlines {
         painter.rect_stroke(piece, 0., Stroke::new(2., colors.accent), egui::StrokeKind::Inside);
     }
-    painter.rect_stroke(rect, 2., Stroke::new(1., material_color.gamma_multiply(0.35)), egui::StrokeKind::Inside);
-    let (row, object, piece) = hovered?;
+    let Some((row, object, piece)) = hovered else {
+        if let Some(label) = offcut_hint {
+            response.on_hover_text(label);
+        }
+        return None;
+    };
     if object.is_some() {
         painter.rect_stroke(piece, 0., Stroke::new(1.5, ink), egui::StrokeKind::Inside);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

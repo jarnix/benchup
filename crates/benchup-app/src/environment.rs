@@ -1,3 +1,4 @@
+use crate::theme::ControlUi as _;
 use benchup_core::tr;
 use crate::natural_text::TextUi as _;
 use crate::inspector_table::{Column, InspectorTable};
@@ -221,10 +222,10 @@ pub fn controls(ui: &mut egui::Ui, display: &mut DisplaySettings) {
             if column == 0 {
                 match row {
                     0 => {
-                        ui.checkbox(&mut display.sky, label);
+                        ui.control_checkbox(&mut display.sky, label);
                     }
                     1 => {
-                        ui.checkbox(&mut display.ground, label);
+                        ui.control_checkbox(&mut display.ground, label);
                     }
                     _ => {
                         ui.text_label(label);

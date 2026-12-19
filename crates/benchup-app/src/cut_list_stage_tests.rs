@@ -77,7 +77,7 @@ fn view(model: &Model) -> CutView {
 
 /// The sidebar widths of the stage, which keeps room for the cut table.
 fn side_widths(available: f32, left: Option<f32>, right: Option<f32>) -> [f32; 2] {
-    sidebar::stage_side_widths(available, CENTRE_MIN_WIDTH, left, right)
+    sidebar::stage_side_widths(available, CENTRE_MIN_WIDTH, left, right, EMPTY_INSPECTOR_WIDTH)
 }
 
 fn pick(objects: &[u64], additive: bool) -> Pick {
@@ -360,8 +360,8 @@ fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
         &tr!("cutting_view.stock_to_buy").to_uppercase(),
         &tr!("cutting_view.summary").to_uppercase(),
         &tr!("cutting_view.layout_options").to_uppercase(),
-        tr!("projects.generate_pdf"),
-        tr!("projects.workshop_labels"),
+        tr!("common.export_pdf"),
+        tr!("common.labels"),
     ] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
     }
@@ -411,11 +411,22 @@ fn collapsed_stage_sections_are_remembered_without_a_model_edit() {
     let (app, _) = app_with_bench();
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
+    let exports = |frame: &egui::FullOutput| {
+        [tr!("common.labels"), tr!("common.export_pdf")].map(|label| {
+            let positions = texts(frame, label);
+            assert_eq!(positions.len(), 1);
+            positions[0]
+        })
+    };
+    let buttons = exports(&output);
+    assert!(buttons[0].x > 1440. - stage.app.inspector_width && buttons[0].x < buttons[1].x);
+    assert!(buttons.iter().all(|p| (840. ..900.).contains(&p.y)));
     let pieces = tr!("cutting_view.pieces");
     assert!(find_text(&output, pieces).is_some());
     stage.click(find_text(&output, &tr!("cutting_view.summary").to_uppercase()).unwrap(), egui::Modifiers::NONE);
     let output = stage.frame(vec![]);
     assert!(find_text(&output, pieces).is_none(), "Summary collapses");
+    assert_eq!(exports(&output), buttons);
 
     let storage = stage.saved_preferences();
     assert!(!stage.app.project.modified);
@@ -564,7 +575,8 @@ fn cut_list_sections_dock_like_design_and_their_layout_is_remembered() {
     // Drop Stock to buy on the bottom edge of the right sidebar to split it into a new area.
     let output = stage.frame(vec![]);
     let stock = header(&stage, &output, Stock, false);
-    stage.drag(stock, egui::pos2(1440. - right_width / 2., 895.));
+    let footer = find_text(&output, tr!("common.export_pdf")).unwrap();
+    stage.drag(stock, egui::pos2(1440. - right_width / 2., footer.y - 33.));
     assert_eq!(areas(&stage), [vec![vec![Parts, Layout]], vec![vec![Summary], vec![Stock]]]);
     assert!(!stage.app.project.modified);
     assert!(stage.app.doc.history.undo_label().is_none());
@@ -613,27 +625,41 @@ fn areas_use_square_metres_and_the_summary_names_the_total_of_several_materials(
 }
 
 #[test]
-fn cut_list_and_design_share_parts_grouping_filter_and_selection() {
+fn cut_list_and_design_share_parts_grouping_and_filter_but_keep_separate_selections() {
     let (mut app, bench) = app_with_bench();
+    let tag = app.doc.model.add_tag("Shelf stock").unwrap();
+    app.doc.model.assign_tag(&BTreeSet::from([bench.shelf]), Some(tag)).unwrap();
     app.outliner_filter = "hel".into();
+    app.switch_main_section(MainSection::CutList, &egui::Context::default());
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
-    stage.click(find_text(&output, tr!("sidebar.materials")).unwrap(), egui::Modifiers::NONE);
-    assert!(stage.app.parts_by_material);
+    stage.click(find_text(&output, tr!("design.shape")).unwrap(), egui::Modifiers::NONE);
     let output = stage.frame(vec![]);
+    stage.click(find_text(&output, tr!("sidebar.tags")).unwrap(), egui::Modifiers::NONE);
+    assert_eq!(stage.app.parts_grouping, PartsGrouping::Tags);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "Shelf stock").is_some());
     let shelf = find_text(&output, "Shelf").unwrap();
     assert!(shelf.x < stage.app.left_inspector_width);
     stage.click(shelf, egui::Modifiers::NONE);
-    stage.app.main_section = MainSection::Design;
+    stage.app.switch_main_section(MainSection::Design, &stage.ctx);
     let output = stage.frame(vec![]);
     assert!(find_text(&output, "Shelf").is_some());
+    assert!(stage.app.selected.is_empty());
+    assert!(find_text(&output, "Shelf stock").is_some());
+    stage.app.switch_main_section(MainSection::Estimate, &stage.ctx);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "Shelf stock").is_some());
+    assert!(find_text(&output, tr!("sidebar.tags")).is_some());
+    stage.app.switch_main_section(MainSection::CutList, &stage.ctx);
+    stage.frame(vec![]);
     assert_eq!(stage.app.selected, BTreeSet::from([bench.shelf]));
     assert_eq!(stage.app.outliner_filter, "hel");
     assert!(!stage.app.project.modified);
     let storage = stage.saved_preferences();
     let (mut restored, _) = app_with_bench();
     restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-    assert!(restored.parts_by_material);
+    assert_eq!(restored.parts_grouping, PartsGrouping::Tags);
     assert_eq!(restored.outliner_filter, "hel");
 }
 

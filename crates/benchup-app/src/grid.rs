@@ -23,7 +23,7 @@ pub(super) struct GridLine {
     pub level: usize,
 }
 
-fn clip_polygon(polygon: &[DVec3], distance: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
+pub(super) fn clip_polygon(polygon: &[DVec3], distance: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
     let mut result = Vec::with_capacity(polygon.len() + 1);
     for i in 0..polygon.len() {
         let a = polygon[i];

@@ -1,6 +1,30 @@
 use glam::{DMat4, DQuat, DVec2, DVec3, DVec4};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrbitOrigin {
+    #[default]
+    VisibleModel,
+    Selection,
+    World,
+    View,
+    Focused,
+}
+
+impl OrbitOrigin {
+    pub const ALL: [Self; 5] = [Self::VisibleModel, Self::Selection, Self::World, Self::View, Self::Focused];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::VisibleModel => tr!("orbit.visible_model_center"),
+            Self::Selection => tr!("orbit.selection_center"),
+            Self::World => tr!("orbit.world_origin"),
+            Self::View => tr!("orbit.view_center"),
+            Self::Focused => tr!("orbit.focused"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Camera {

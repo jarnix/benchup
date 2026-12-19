@@ -92,8 +92,8 @@ impl Section {
     }
 
     fn button(self, ui: &mut egui::Ui, selected: bool) -> egui::Response {
-        let colors = Palette::for_ui(ui);
-        let color = if selected { colors.accent } else { colors.ink };
+        let colors = ControlPalette::for_ui(ui);
+        let color = if selected { colors.ink } else { colors.muted };
         let width = ui.available_width();
         let label = ui.painter().layout(
             self.label().to_owned(),
@@ -433,12 +433,12 @@ impl BenchUpApp {
                         .response
                 },
             );
-            ui.checkbox(&mut self.general_settings.hold_v_to_orbit, tr!("settings.hold_v_to_orbit"));
+            ui.control_checkbox(&mut self.general_settings.hold_v_to_orbit, tr!("settings.hold_v_to_orbit"));
             ui.text_weak(tr!("settings.hold_v_to_orbit_hint"));
         }
         if navigation_type == NavigationType::SpaceMouse {
             let space_mouse = &mut self.general_settings.space_mouse;
-            ui.checkbox(&mut space_mouse.enabled, tr!("settings.enable_3d_mouse"));
+            ui.control_checkbox(&mut space_mouse.enabled, tr!("settings.enable_3d_mouse"));
             #[cfg(target_arch = "wasm32")]
             ui.add_enabled_ui(space_mouse.enabled, |ui| {
                 if ui
@@ -477,7 +477,7 @@ impl BenchUpApp {
                     .into_iter()
                     .zip(self.general_settings.navigation_inversions_mut())
                 {
-                    ui.checkbox(value, label);
+                    ui.control_checkbox(value, label);
                 }
             });
             // Separate widget state prevents an in-progress slider edit from
@@ -680,12 +680,12 @@ impl BenchUpApp {
             Section::ExportScales => self.general_settings.export_scale.settings_ui(ui),
             Section::AgentConnection => self.agent_link_settings(ui),
             Section::Tools => {
-                ui.checkbox(
+                ui.control_checkbox(
                     &mut self.general_settings.reset_axis_locks_on_action,
                     tr!("settings.reset_axis_locks_on_each_action"),
                 )
                 .on_hover_text(tr!("settings.clear_both_axis_locks_after_completing_an_edit"));
-                ui.checkbox(
+                ui.control_checkbox(
                     &mut self.general_settings.auto_group_new_shapes,
                     tr!("settings.automatically_group_new_shapes"),
                 )
@@ -693,9 +693,9 @@ impl BenchUpApp {
                 self.reference_volume_settings(ui);
             }
             Section::Rendering => {
-                ui.checkbox(&mut self.doc.display.shadow_antialiasing, tr!("settings.shadow_antialiasing"))
+                ui.control_checkbox(&mut self.doc.display.shadow_antialiasing, tr!("settings.shadow_antialiasing"))
                     .on_hover_text(tr!("settings.smooth_shadow_boundaries_with_4_multisampling_only_shadows"));
-                ui.checkbox(&mut self.general_settings.show_fps, tr!("settings.show_frames_per_second"))
+                ui.control_checkbox(&mut self.general_settings.show_fps, tr!("settings.show_frames_per_second"))
                     .on_hover_text(tr!("settings.display_the_rendering_frame_rate_in_the_lower"));
             }
             Section::SurfaceTreatment => {
@@ -827,13 +827,13 @@ impl BenchUpApp {
             }
             Section::Grid => {
                 inspector_field(ui, "settings/grid/show", tr!("settings.show_grid"), |ui| {
-                    ui.checkbox(&mut self.doc.display.grid, "")
+                    ui.control_checkbox(&mut self.doc.display.grid, "")
                 });
                 inspector_field(ui, "settings/grid/snap", tr!("settings.snap_to_grid"), |ui| {
-                    ui.checkbox(&mut self.snap_to_grid, "")
+                    ui.control_checkbox(&mut self.snap_to_grid, "")
                 });
                 inspector_field(ui, "settings/grid/infinite", tr!("settings.infinite_grid"), |ui| {
-                    ui.checkbox(&mut self.doc.display.grid_infinite, "")
+                    ui.control_checkbox(&mut self.doc.display.grid_infinite, "")
                 });
                 let unit = self.doc.display.units.length;
                 if !self.doc.display.grid_infinite {
@@ -850,7 +850,7 @@ impl BenchUpApp {
                     ui,
                     "settings/grid/auto_size",
                     tr!("settings.automatically_size_grid_when_zooming"),
-                    |ui| ui.checkbox(&mut self.doc.display.grid_auto_size, ""),
+                    |ui| ui.control_checkbox(&mut self.doc.display.grid_auto_size, ""),
                 );
                 ui.add_enabled_ui(!self.doc.display.grid_auto_size, |ui| {
                     grid_length_control(
@@ -866,7 +866,7 @@ impl BenchUpApp {
                     ui,
                     "settings/grid/fade_beyond_model",
                     tr!("settings.fade_grid_beyond_visible_model"),
-                    |ui| ui.checkbox(&mut self.doc.display.grid_fade_beyond_model, ""),
+                    |ui| ui.control_checkbox(&mut self.doc.display.grid_fade_beyond_model, ""),
                 );
             }
         }

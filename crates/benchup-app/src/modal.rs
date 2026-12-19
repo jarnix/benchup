@@ -567,6 +567,15 @@ impl ModalSlots<'_> {
 }
 
 pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    primary_button_with_icon(ui, label, enabled, None)
+}
+
+pub(crate) fn primary_button_with_icon(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+    icon: Option<&'static str>,
+) -> egui::Response {
     let colors = crate::theme::ControlPalette::for_ui(ui);
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
@@ -582,10 +591,12 @@ pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> e
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1., border);
         }
-        ui.add_enabled(
-            enabled,
-            egui::Button::new(egui::RichText::new(label).color(colors.surface).strong()),
-        )
+        let label = egui::RichText::new(label).color(colors.surface).strong();
+        let button = match icon {
+            Some(icon) => icons::labeled_button(icon, label, colors.surface),
+            None => egui::Button::new(label),
+        };
+        ui.add_enabled(enabled, button)
     })
     .inner
 }

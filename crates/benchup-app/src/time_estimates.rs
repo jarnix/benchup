@@ -27,6 +27,10 @@ use std::collections::{BTreeMap, BTreeSet};
 type WoodMaterials =
     std::collections::BTreeMap<benchup_core::MaterialId, benchup_core::StockMaterial>;
 
+#[path = "estimate_dashboard.rs"]
+mod dashboard;
+pub(super) use dashboard::{Pricing, QuoteOptions, QuoteRender};
+
 pub(super) use benchup_core::surface_treatment::{Duration, Settings, Step};
 
 pub(super) const JOINERY_SECTION_KEY: &str = "time_estimates_joinery";
@@ -51,7 +55,7 @@ impl JoineryRates {
             JointKind::Rabbet => 5.,
             JointKind::Dovetail => 25.,
             JointKind::Finger => 15.,
-            JointKind::Biscuit | JointKind::Domino => 5.,
+            JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino => 5.,
             JointKind::Groove => 5.,
             JointKind::LooseTongue => 8.,
         }
@@ -96,6 +100,10 @@ impl Default for RouterRates {
 }
 
 impl RouterRates {
+    pub(super) fn work_minutes(&self, profiles: usize, meters: f64) -> f64 {
+        self.setup_minutes * profiles as f64 + meters * self.minutes_per_meter
+    }
+
     pub(super) fn sanitize(&mut self) {
         let defaults = Self::default();
         if !self.setup_minutes.is_finite() || self.setup_minutes < 0. {
@@ -115,7 +123,7 @@ struct RouterRow {
 
 impl RouterRow {
     fn work_minutes(&self, rates: &RouterRates) -> f64 {
-        rates.setup_minutes + self.meters * rates.minutes_per_meter
+        rates.work_minutes(1, self.meters)
     }
 }
 
@@ -236,6 +244,30 @@ impl EstimateCache {
             self.area = Some((wood, area));
         }
         self.area.as_ref().unwrap().1.values().sum()
+    }
+
+    pub(super) fn plan_timing(
+        &mut self,
+        model: &Model,
+        catalog: &stock_settings::Settings,
+        settings: &Settings,
+        joints: &JoineryRates,
+        router: &RouterRates,
+    ) -> (Duration, Vec<String>) {
+        let empty = BTreeMap::new();
+        let areas = if settings.any_enabled() || model.objects.values().any(|o| o.surface_treatment.any_enabled()) {
+            self.area(model, &BTreeSet::new(), catalog);
+            &self.area.as_ref().unwrap().1
+        } else {
+            &empty
+        };
+        let report = time_breakdown(model, areas, settings, joints, router);
+        let rows = report.finishing.into_iter().map(|(task, duration, count)| {
+            format!("{} · {} {} · {} {}", tr!("time_estimates.objects", count = count, title = task.label()),
+                tr!("time_estimates.hands_on_work"), format_minutes(duration.work),
+                tr!("time_estimates.drying_waiting"), format_minutes(duration.wait))
+        }).collect();
+        (report.duration, rows)
     }
 
     fn glue_area(&mut self, model: &Model, selected: &BTreeSet<u64>) -> f64 {
@@ -569,7 +601,7 @@ fn glue_area_value(area: f64) -> String {
     tr!("wood_glue.area_m2", value = value)
 }
 
-fn format_minutes(minutes: f64) -> String {
+pub(super) fn format_minutes(minutes: f64) -> String {
     // Keep fractional-minute work visible without inflating the total of zero steps.
     if !minutes.is_finite() || minutes >= u64::MAX as f64 {
         return tr!("time_estimates.exceeds_estimate_range").into();
@@ -579,6 +611,13 @@ fn format_minutes(minutes: f64) -> String {
     }
     let rounded = minutes.round() as u64;
     tr!("time_estimates.h_min", rounded / 60, rounded % 60)
+}
+
+fn inspector_inset(ui: &mut egui::Ui, border: bool, body: impl FnOnce(&mut egui::Ui)) {
+    let colors = Palette::for_ui(ui);
+    let mut frame = egui::Frame::new().fill(colors.canvas).corner_radius(5).inner_margin(10);
+    if border { frame = frame.stroke(Stroke::new(1., colors.border)); }
+    frame.show(ui, body);
 }
 
 fn joinery_controls(ui: &mut egui::Ui, rows: &[JoineryRow], rates: &mut JoineryRates) {
@@ -652,76 +691,90 @@ fn router_controls(
         tr!("time_estimates.router_whole_project"),
         ROUTER_SECTION_KEY,
         false,
-        |ui| {
-            ui.text_weak(tr!("time_estimates.router_scope"));
-            for (id, label, minutes) in [
-                (
-                    "router_setup",
-                    tr!("time_estimates.router_setup"),
-                    &mut rates.setup_minutes,
-                ),
-                (
-                    "router_rate",
-                    tr!("time_estimates.router_rate"),
-                    &mut rates.minutes_per_meter,
-                ),
-            ] {
-                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), ui.spacing().interact_size.y],
-                        egui::DragValue::new(minutes)
-                            .range(0. ..=f64::MAX)
-                            .speed(0.1),
-                    )
-                })
-                .changed()
-                {
-                    ui.ctx().request_repaint();
-                }
-            }
-            let mut table = InspectorTable::new(
-                ui.available_width(),
-                [
-                    Column::flex(0.32),
-                    Column::flex(0.14),
-                    Column::flex(0.27),
-                    Column::flex(0.27),
-                ],
-            )
-            .striped();
-            table.header(
-                ui,
-                [
-                    tr!("router.profile"),
-                    tr!("time_estimates.count"),
-                    tr!("app.length"),
-                    tr!("time_estimates.hands_on"),
-                ],
-            );
-            for row in rows {
-                table.row(ui, row.profile as u8, |column, ui| {
-                    ui.text_label(match column {
-                        0 => row.profile.label().to_owned(),
-                        1 => row.count.to_string(),
-                        2 => units.format_length(row.meters),
-                        _ => format_minutes(row.work_minutes(rates)),
-                    });
-                });
-            }
-            let work = rows.iter().map(|row| row.work_minutes(rates)).sum::<f64>();
-            table.row(ui, "router_total", |column, ui| {
-                ui.text_label(match column {
-                    0 => tr!("time_estimates.total").to_owned(),
-                    3 => format_minutes(work),
-                    _ => String::new(),
-                });
-            });
-            if rows.is_empty() {
-                ui.text_weak(tr!("time_estimates.router_empty"));
-            }
-            ui.text_weak(tr!("time_estimates.router_allowance"));
-        },
+        |ui| router_estimate_contents(ui, rows, rates, units),
     );
+}
+
+impl BenchUpApp {
+    pub(super) fn shaping_estimate_contents(&mut self, ui: &mut egui::Ui) {
+        let rows = router_rows(&self.doc.model);
+        router_estimate_contents(ui, &rows, &mut self.router_rates, &self.doc.display.units);
+    }
+}
+
+fn router_estimate_contents(
+    ui: &mut egui::Ui,
+    rows: &[RouterRow],
+    rates: &mut RouterRates,
+    units: &benchup_core::UnitSettings,
+) {
+    ui.text_weak(tr!("time_estimates.router_scope"));
+    for (id, label, minutes) in [
+        (
+            "router_setup",
+            tr!("time_estimates.router_setup"),
+            &mut rates.setup_minutes,
+        ),
+        (
+            "router_rate",
+            tr!("time_estimates.router_rate"),
+            &mut rates.minutes_per_meter,
+        ),
+    ] {
+        if crate::inspector_table::inspector_field(ui, id, label, |ui| {
+            ui.add_sized(
+                [ui.available_width(), ui.spacing().interact_size.y],
+                egui::DragValue::new(minutes)
+                    .range(0. ..=f64::MAX)
+                    .speed(0.1),
+            )
+        })
+        .changed()
+        {
+            ui.ctx().request_repaint();
+        }
+    }
+    let mut table = InspectorTable::new(
+        ui.available_width(),
+        [
+            Column::flex(0.32),
+            Column::flex(0.14),
+            Column::flex(0.27),
+            Column::flex(0.27),
+        ],
+    )
+    .striped();
+    table.header(
+        ui,
+        [
+            tr!("router.profile"),
+            tr!("time_estimates.count"),
+            tr!("app.length"),
+            tr!("time_estimates.hands_on"),
+        ],
+    );
+    for row in rows {
+        table.row(ui, row.profile as u8, |column, ui| {
+            ui.text_label(match column {
+                0 => row.profile.label().to_owned(),
+                1 => row.count.to_string(),
+                2 => units.format_length(row.meters),
+                _ => format_minutes(row.work_minutes(rates)),
+            });
+        });
+    }
+    let work = rows.iter().map(|row| row.work_minutes(rates)).sum::<f64>();
+    table.row(ui, "router_total", |column, ui| {
+        ui.text_label(match column {
+            0 => tr!("time_estimates.total").to_owned(),
+            3 => format_minutes(work),
+            _ => String::new(),
+        });
+    });
+    if rows.is_empty() {
+        ui.text_weak(tr!("time_estimates.router_empty"));
+    }
+    ui.text_weak(tr!("time_estimates.router_allowance"));
 }
 
 fn rate_input(ui: &mut egui::Ui, rate: &mut f64) {
@@ -748,7 +801,7 @@ fn finish_controls(
     stage: finish_settings::FinishType,
 ) {
     sidebar::inspector_section(ui, title, key, false, |ui| {
-        ui.checkbox(&mut step.enabled, tr!("finish_settings.apply_step"));
+        ui.control_checkbox(&mut step.enabled, tr!("finish_settings.apply_step"));
         if !step.enabled {
             return;
         }
@@ -797,7 +850,7 @@ fn finish_controls(
         }
         let mut separate = step.final_drying_hours.is_some();
         if ui
-            .checkbox(&mut separate, tr!("time_estimates.different_wait_after_final_coat"))
+            .control_checkbox(&mut separate, tr!("time_estimates.different_wait_after_final_coat"))
             .changed()
         {
             step.final_drying_hours = separate.then_some(step.drying_hours);
@@ -862,7 +915,7 @@ pub(super) fn treatment_controls(
                 &tr!("time_estimates.grit_2", grit = grit),
                 &section_key,
                 |ui| {
-                    ui.checkbox(&mut settings.sanding[i].enabled, tr!("finish_settings.apply_step"));
+                    ui.control_checkbox(&mut settings.sanding[i].enabled, tr!("finish_settings.apply_step"));
                     let mut table = InspectorTable::new(
                         ui.available_width(),
                         [Column::flex(0.4), Column::flex(0.6)],
@@ -891,7 +944,7 @@ pub(super) fn treatment_controls(
                                         });
                                 }
                                 _ => {
-                                    ui.checkbox(&mut settings.sanding_after_varnish[i], "")
+                                    ui.control_checkbox(&mut settings.sanding_after_varnish[i], "")
                                         .on_hover_text(tr!("time_estimates.between_varnish_coats_sand_after_each_coat_except"));
                                 }
                             }
@@ -1017,6 +1070,8 @@ pub(super) struct PdfInput {
     joinery_rates: JoineryRates,
     #[serde(default)]
     router_rates: RouterRates,
+    #[serde(default)]
+    pricing: Pricing,
     stock: stock_settings::Settings,
     layout: crate::cutting_layout::Settings,
 }
@@ -1030,6 +1085,7 @@ impl PdfInput {
         app.time_estimates = self.settings;
         app.joinery_rates = self.joinery_rates;
         app.router_rates = self.router_rates;
+        app.estimate_pricing = self.pricing;
         app.general_settings.stock = self.stock;
         app.project.cutting_plan_layout = self.layout;
         crate::estimate_pdf::render(&app.time_estimate_report())
@@ -1051,6 +1107,7 @@ impl BenchUpApp {
             selected: self.selected.clone(), display: self.doc.display.clone(),
             settings: self.time_estimates.clone(), joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            pricing: self.estimate_pricing,
             stock: self.general_settings.stock.clone(), layout: self.project.cutting_plan_layout,
         }
     }
@@ -1265,6 +1322,12 @@ impl BenchUpApp {
             format_minutes(duration.work),
             format_minutes(duration.wait),
         ];
+        if self.estimate_pricing != Pricing::default() {
+            let prices = self.estimate_pricing.totals(total, duration.work, partial);
+            for (label, value) in prices.labels() {
+                report.notes.push(format!("{label} · {}", dashboard::money(&catalog.currency, value)));
+            }
+        }
         if partial {
             report.notes.insert(0, tr!("time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with").into());
         }
@@ -1319,109 +1382,101 @@ impl BenchUpApp {
             || plan.skipped > 0
             || finish_costs.iter().any(|cost| cost.amount.is_none());
 
-        egui::Frame::new()
-            .fill(colors.canvas)
-            .stroke(Stroke::new(1., colors.border))
-            .corner_radius(5)
-            .inner_margin(10)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.text_label(RichText::new(tr!("time_estimates.cost_estimate")).small().color(colors.muted));
-                ui.separator();
-                let mut table = InspectorTable::new(
-                    ui.available_width(),
-                    [
-                        Column::flex(0.4),
-                        Column::flex(0.14),
-                        Column::flex(0.23),
-                        Column::flex(0.23),
-                    ],
-                )
-                .striped();
-                let currency = currency::code(&catalog.currency);
-                let headers = [
-                    tr!("time_estimates.item").to_owned(),
-                    tr!("time_estimates.quantity").to_owned(),
-                    tr!("time_estimates.unit_price", currency = currency),
-                    tr!("time_estimates.amount", currency = currency),
+        inspector_inset(ui, true, |ui| {
+            ui.set_min_width(ui.available_width());
+            let title = tr!("time_estimates.cost_estimate");
+            ui.text_label(RichText::new(title).small().color(colors.muted));
+            ui.separator();
+            let mut table = InspectorTable::new(
+                ui.available_width(),
+                [
+                    Column::flex(0.4),
+                    Column::flex(0.14),
+                    Column::flex(0.23),
+                    Column::flex(0.23),
+                ],
+            )
+            .striped();
+            let currency = currency::code(&catalog.currency);
+            let headers = [
+                tr!("time_estimates.item").to_owned(),
+                tr!("time_estimates.quantity").to_owned(),
+                tr!("time_estimates.unit_price", currency = currency),
+                tr!("time_estimates.amount", currency = currency),
+            ];
+            table.header(ui, headers.each_ref().map(String::as_str));
+            if !requirements.is_empty() { cost_group(ui, tr!("time_estimates.wood_stock")); }
+            for (required, price) in &requirements {
+                let values = [
+                    required.quantity.to_string(),
+                    price
+                        .map(|price| currency::format_value(&catalog.currency, price))
+                        .unwrap_or_else(|| "—".into()),
+                    price
+                        .map(|price| {
+                            currency::format_value(
+                                &catalog.currency,
+                                required.quantity as f64 * price,
+                            )
+                        })
+                        .unwrap_or_else(|| "—".into()),
                 ];
-                table.header(ui, headers.each_ref().map(String::as_str));
-                if !requirements.is_empty() { cost_group(ui, tr!("time_estimates.wood_stock")); }
-                for (required, price) in &requirements {
-                    let values = [
-                        required.quantity.to_string(),
-                        price
-                            .map(|price| currency::format_value(&catalog.currency, price))
-                            .unwrap_or_else(|| "—".into()),
-                        price
-                            .map(|price| {
-                                currency::format_value(
-                                    &catalog.currency,
-                                    required.quantity as f64 * price,
-                                )
-                            })
-                            .unwrap_or_else(|| "—".into()),
-                    ];
-                    table.row(
-                        ui,
-                        ("material_cost", &required.material.name),
-                        |column, ui| {
-                            if column == 0 {
-                                let mut lines =
-                                    vec![RichText::new(&required.material.name).strong()];
-                                if price.is_none() {
-                                    lines.push(
-                                        RichText::new(tr!("time_estimates.price_unavailable"))
-                                            .small()
-                                            .color(colors.accent),
-                                    );
-                                }
-                                if required.excluded > 0 {
-                                    lines.push(
-                                        RichText::new(tr!(
-                                            "time_estimates.cuts_excluded_label",
-                                            count = required.excluded,
-                                        ))
+                table.row(
+                    ui,
+                    ("material_cost", &required.material.name),
+                    |column, ui| {
+                        if column == 0 {
+                            let mut lines =
+                                vec![RichText::new(&required.material.name).strong()];
+                            if price.is_none() {
+                                lines.push(
+                                    RichText::new(tr!("time_estimates.price_unavailable"))
                                         .small()
                                         .color(colors.accent),
-                                    );
-                                }
-                                product_cell_text(ui, lines);
-                            } else {
-                                price_text(ui, RichText::new(&values[column - 1]).strong());
+                                );
                             }
-                        },
-                    );
-                }
-                finishing_cost_rows(ui, &mut table, &finish_costs, currency);
-                if let Some(message) = stock_issue {
-                    ui.text_label(RichText::new(tr!("time_estimates.no_stock_estimate_yet")).small().color(colors.muted))
-                        .on_hover_text(message);
-                }
-                if !finish_costs.is_empty() {
-                    ui.text_label(RichText::new(tr!("time_estimates.finishes_whole_containers_needs_combined_across_objects_and"))
-                        .small().color(colors.muted));
-                }
-            });
+                            if required.excluded > 0 {
+                                lines.push(
+                                    RichText::new(tr!(
+                                        "time_estimates.cuts_excluded_label",
+                                        count = required.excluded,
+                                    ))
+                                    .small()
+                                    .color(colors.accent),
+                                );
+                            }
+                            product_cell_text(ui, lines);
+                        } else {
+                            price_text(ui, RichText::new(&values[column - 1]).strong());
+                        }
+                    },
+                );
+            }
+            finishing_cost_rows(ui, &mut table, &finish_costs, currency);
+            if let Some(message) = stock_issue {
+                ui.text_label(RichText::new(tr!("time_estimates.no_stock_estimate_yet")).small().color(colors.muted))
+                    .on_hover_text(message);
+            }
+            if !finish_costs.is_empty() {
+                ui.text_label(RichText::new(tr!("time_estimates.finishes_whole_containers_needs_combined_across_objects_and"))
+                    .small().color(colors.muted));
+            }
+        });
         ui.add_space(6.);
         if partial {
-            egui::Frame::new()
-                .fill(colors.canvas)
-                .corner_radius(5)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.text_label(RichText::new(tr!("time_estimates.estimate_incomplete")).strong().color(colors.accent));
-                    if unpriced > 0 {
-                        ui.text_label(tr!("time_estimates.stock_pieces_without_price", count = unpriced));
-                    }
-                    if excluded > 0 {
-                        ui.text_label(tr!("time_estimates.some_cuts_need_larger_stock_their_cost_is"));
-                    }
-                    if plan.skipped > 0 {
-                        ui.text_label(tr!("time_estimates.assigned_items_omitted", count = plan.skipped));
-                    }
-                });
+            inspector_inset(ui, false, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.text_label(RichText::new(tr!("time_estimates.estimate_incomplete")).strong().color(colors.accent));
+                if unpriced > 0 {
+                    ui.text_label(tr!("time_estimates.stock_pieces_without_price", count = unpriced));
+                }
+                if excluded > 0 {
+                    ui.text_label(tr!("time_estimates.some_cuts_need_larger_stock_their_cost_is"));
+                }
+                if plan.skipped > 0 {
+                    ui.text_label(tr!("time_estimates.assigned_items_omitted", count = plan.skipped));
+                }
+            });
             ui.add_space(6.);
         }
         ui.text_label(RichText::new(tr!("time_estimates.kerf_rotation",
@@ -1494,102 +1549,100 @@ impl BenchUpApp {
             ),
             Err(_) => tr!("time_estimates.unavailable").to_owned(),
         };
-        let mut summary = InspectorTable::new(
-            ui.available_width(),
-            [Column::flex(1.), Column::flex(1.)],
-        )
-        .striped()
-        .cell_padding(8.);
-        summary.header(ui, [tr!("time_estimates.estimate"), tr!("time_estimates.value")]);
-        for (key, label, value, accent) in [
-            ("price", tr!("time_estimates.price"), material_summary, colors.green),
-            (
-                "work",
-                tr!("time_estimates.hands_on_work"),
-                format_minutes(duration.work),
-                colors.accent,
-            ),
-            (
-                "wait",
-                tr!("time_estimates.drying_waiting"),
-                format_minutes(duration.wait),
-                colors.muted,
-            ),
-            (
-                "wood_glue",
-                tr!("wood_glue.estimate_label"),
-                glue_area_value(self.estimate_cache.glue_area(&self.doc.model, &self.selected)),
-                colors.muted,
-            ),
-        ] {
-            // Darken accents in the light theme to keep normal-sized values readable.
-            let value_color = if ui.visuals().dark_mode {
-                accent
-            } else {
-                let darken = |channel: u8, ink: u8| {
-                    (channel as f32 * 0.65 + ink as f32 * 0.35).round() as u8
-                };
-                egui::Color32::from_rgb(
-                    darken(accent.r(), colors.ink.r()),
-                    darken(accent.g(), colors.ink.g()),
-                    darken(accent.b(), colors.ink.b()),
-                )
-            };
-            summary.row(ui, ("estimate_summary", key), |column, cell| {
-                cell.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    if column == 0 {
-                        ui.text_label(label);
-                    } else {
-                        let text = RichText::new(&value).strong().color(value_color);
-                        if key == "price" {
-                            price_text(ui, text);
-                        } else {
-                            ui.text_label(text);
-                        }
-                    }
-                });
-            });
-        }
-        ui.text_label(
-            RichText::new(if self.selected.is_empty() {
-                tr!("time_estimates.materials_all_visible_parts")
-            } else {
-                tr!("time_estimates.materials_selected_parts")
-            })
-            .small()
-            .color(colors.muted),
-        );
-        ui.add_space(8.);
-        ui.text_label(
-            RichText::new(
-                tr!("time_estimates.time_includes_whole_project_joinery_sanding_finishing_and"),
+        {
+            let mut summary = InspectorTable::new(
+                ui.available_width(),
+                [Column::flex(1.), Column::flex(1.)],
             )
-            .small()
-            .color(colors.muted),
-        );
-        ui.add_space(8.);
-        ui.separator();
-        ui.add_space(4.);
-        ui.horizontal_wrapped(|ui| {
-            ui.text_label(RichText::new(self.doc.display.units.format_area(area)).strong());
+            .striped()
+            .cell_padding(8.);
+            summary.header(ui, [tr!("time_estimates.estimate"), tr!("time_estimates.value")]);
+            for (key, label, value, accent) in [
+                ("price", tr!("time_estimates.price"), material_summary, colors.green),
+                (
+                    "work",
+                    tr!("time_estimates.hands_on_work"),
+                    format_minutes(duration.work),
+                    colors.accent,
+                ),
+                (
+                    "wait",
+                    tr!("time_estimates.drying_waiting"),
+                    format_minutes(duration.wait),
+                    colors.muted,
+                ),
+                (
+                    "wood_glue",
+                    tr!("wood_glue.estimate_label"),
+                    glue_area_value(self.estimate_cache.glue_area(&self.doc.model, &self.selected)),
+                    colors.muted,
+                ),
+            ] {
+                // Darken accents in the light theme to keep normal-sized values readable.
+                let value_color = if ui.visuals().dark_mode {
+                    accent
+                } else {
+                    let darken = |channel: u8, ink: u8| {
+                        (channel as f32 * 0.65 + ink as f32 * 0.35).round() as u8
+                    };
+                    egui::Color32::from_rgb(
+                        darken(accent.r(), colors.ink.r()),
+                        darken(accent.g(), colors.ink.g()),
+                        darken(accent.b(), colors.ink.b()),
+                    )
+                };
+                summary.row(ui, ("estimate_summary", key), |column, cell| {
+                    cell.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        if column == 0 {
+                            ui.text_label(label);
+                        } else {
+                            let text = RichText::new(&value).strong().color(value_color);
+                            if key == "price" {
+                                price_text(ui, text);
+                            } else {
+                                ui.text_label(text);
+                            }
+                        }
+                    });
+                });
+            }
             ui.text_label(
                 RichText::new(if self.selected.is_empty() {
-                    tr!("time_estimates.visible_wood_surfaces")
+                    tr!("time_estimates.materials_all_visible_parts")
                 } else {
-                    tr!("time_estimates.selected_wood_surfaces")
+                    tr!("time_estimates.materials_selected_parts")
                 })
                 .small()
                 .color(colors.muted),
             );
-        });
-        ui.text_label(RichText::new(tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material")).small().color(colors.muted));
-        ui.add_space(6.);
-        egui::Frame::new()
-            .fill(colors.canvas)
-            .stroke(Stroke::new(1., colors.border))
-            .corner_radius(5)
-            .inner_margin(10)
-            .show(ui, |ui| {
+            ui.add_space(8.);
+            ui.text_label(
+                RichText::new(
+                    tr!("time_estimates.time_includes_whole_project_joinery_sanding_finishing_and"),
+                )
+                .small()
+                .color(colors.muted),
+            );
+        }
+        {
+            ui.add_space(8.);
+            ui.separator();
+            ui.add_space(4.);
+        }
+        {
+            ui.horizontal_wrapped(|ui| {
+                let area = self.doc.display.units.format_area(area);
+                let label = if self.selected.is_empty() {
+                    tr!("time_estimates.visible_wood_surfaces")
+                } else {
+                    tr!("time_estimates.selected_wood_surfaces")
+                };
+                ui.text_strong(area);
+                ui.text_label(RichText::new(label).small().color(colors.muted));
+            });
+            ui.text_label(RichText::new(tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material")).small().color(colors.muted));
+            ui.add_space(6.);
+            inspector_inset(ui, true, |ui| {
                 ui.set_min_width(ui.available_width());
                 if area <= 0. && !time.has_joints() && !time.has_routes() {
                     crate::empty_state::EmptyState::new(tr!("time_estimates.no_surfaces_to_estimate"),
@@ -1681,6 +1734,7 @@ impl BenchUpApp {
                     );
                 }
             });
+        }
         ui.add_space(8.);
         self.material_cost_estimate_contents(ui);
         ui.add_space(8.);

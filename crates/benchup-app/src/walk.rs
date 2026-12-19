@@ -61,8 +61,6 @@ impl BenchUpApp {
                 egui::Button::new(icon)
                     .min_size(egui::vec2(32., 32.))
                     .frame_when_inactive(active)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(5)
                     .selected(active),
             )
             .accessible_name(tr!("walk.walk"))
@@ -143,7 +141,6 @@ impl BenchUpApp {
             || self.object_creation.is_some()
             || self.object_rename.is_some()
             || self.text_editor.is_some()
-            || self.joinery.open
             || self.fasteners.open
             || self.sharing.preferences.open
             || egui::Popup::is_any_open(ctx)

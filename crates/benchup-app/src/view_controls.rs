@@ -34,194 +34,299 @@ impl DisplayMenuTab {
     }
 }
 
-fn viewport_settings_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    icon: &'static str,
-    selected: bool,
-) -> egui::Response {
-    let colors = Palette::for_ui(ui);
-    let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-        icons::line_icon(ui.painter(), args.rect.center(), icon, colors.muted);
-    });
-    ui.add(
-        egui::Button::new((icon, icons::dropdown_atom(colors.muted)))
-            .min_size(egui::vec2(0., 32.))
-            .selected(selected),
-    )
-    .accessible_name(label)
-    .on_hover_text(label)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewportMenu {
+    Fit,
+    Snap,
+    Paint,
+    Units,
+    Display,
+    Tags,
 }
 
-const VIEWPORT_MENU_HEIGHT_FRACTION: f32 = 0.66;
+#[derive(Clone, Copy, Default)]
+struct ViewportMenus {
+    hovered: Option<ViewportMenu>,
+    transient: Option<ViewportMenu>,
+    preview: bool,
+    close_at: Option<f64>,
+}
 
-fn viewport_settings_popup(
-    ui: &egui::Ui,
-    response: &egui::Response,
-    open: &mut bool,
-    preferred_width: f32,
-    height_fraction: f32,
-    body: impl FnOnce(&mut egui::Ui, f32, f32),
-) {
-    if !*open {
-        return;
+impl ViewportMenu {
+    fn button(self, ui: &mut egui::Ui, selected: bool) -> egui::Response {
+        let (label, icon) = match self {
+            Self::Fit => (tr!("view_controls.camera"), "fit"),
+            Self::Snap => (tr!("app.snapping"), "magnet"),
+            Self::Paint => (tr!("view_controls.color"), "paint"),
+            Self::Units => (tr!("sidebar.units"), "units"),
+            Self::Display => (tr!("sidebar.display"), "display"),
+            Self::Tags => (tr!("sidebar.tags"), "tags"),
+        };
+        let colors = ControlPalette::for_ui(ui);
+        let ink = if selected { colors.ink } else { colors.muted };
+        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+            if self == Self::Paint {
+                icons::rail_tool(ui.painter(), args.rect, Tool::Paint, ink);
+            } else {
+                icons::line_icon(ui.painter(), args.rect.center(), icon, ink);
+            }
+        });
+        let tooltip = if self == Self::Paint {
+            tr!("view_controls.choose_how_to_paint_and_a_paint_color")
+        } else {
+            label
+        };
+        ui.add(
+            egui::Button::new((icon, icons::dropdown_atom(ink)))
+                .min_size(egui::vec2(if self == Self::Snap { 48. } else { 0. }, 32.))
+                .selected(selected),
+        )
+        .accessible_name(label)
+        .on_hover_text(tooltip)
     }
-    let screen = ui.ctx().content_rect();
-    let width = (screen.width() - 36.).clamp(1., preferred_width);
-    let gap = 6.;
-    let frame = egui::Frame::popup(ui.style())
-        .inner_margin(10)
-        .corner_radius(10);
-    let available_height = screen.bottom() - response.rect.bottom() - gap - 4.;
-    let max_height = (available_height.min(screen.height() * height_fraction)
-        - frame.total_margin().sum().y)
-        .floor()
-        .max(0.);
-    // Keep the parent open when choosing from a nested combo box or color picker.
-    let ctx = ui.ctx();
-    let over_nested_popup = ctx
-        .pointer_interact_pos()
-        .and_then(|pos| ctx.layer_id_at(pos))
-        .is_some_and(|layer| egui::Popup::is_id_open(ctx, layer.id));
-    let close_behavior = if over_nested_popup {
-        egui::PopupCloseBehavior::IgnoreClicks
-    } else {
-        egui::PopupCloseBehavior::CloseOnClickOutside
-    };
-    egui::Popup::menu(response)
-        .open_bool(open)
-        .close_behavior(close_behavior)
-        .align(egui::RectAlign::BOTTOM_END)
-        .gap(gap)
-        .width(width + 20.)
-        .frame(frame)
-        .show(|ui| body(ui, width, max_height));
+}
+
+impl ViewportMenus {
+    fn id() -> egui::Id {
+        egui::Id::unique("viewport_menus")
+    }
+
+    fn show(
+        &mut self,
+        ui: &egui::Ui,
+        app: &mut BenchUpApp,
+        buttons: &[(ViewportMenu, egui::Response)],
+        mut active: Option<ViewportMenu>,
+    ) -> Option<ViewportMenu> {
+        let ctx = ui.ctx();
+        let (pointer, can_hover, held, now) = ctx.input(|i| {
+            let held = i.pointer.any_down() || i.any_touches();
+            (
+                i.pointer.hover_pos(),
+                i.focused && !held && !i.pointer.any_released() && !i.key_pressed(Key::Escape),
+                held,
+                i.time,
+            )
+        });
+        let hovered = buttons
+            .iter()
+            .find(|(_, button)| pointer.is_some_and(|p| button.interact_rect.contains(p)));
+        // Track entry even while pressed or dismissed. Escape and click-to-close must
+        // not reopen the menu until the pointer leaves and re-enters the trigger.
+        let was_hovered = std::mem::replace(&mut self.hovered, hovered.map(|(menu, _)| *menu));
+        let previous = active;
+        let clicked = buttons.iter().find(|(_, button)| button.clicked());
+        if let Some(&(menu, _)) = clicked {
+            // A first click confirms a hover preview. A second click toggles it off.
+            active = (self.preview || active != Some(menu)).then_some(menu);
+            self.preview = false;
+        } else if can_hover
+            && self.hovered != was_hovered
+            && let Some((menu, button)) = hovered
+            && button.hovered()
+            && active != Some(*menu)
+        {
+            active = Some(*menu);
+            self.preview = true;
+            // egui measures a newly opened popup in an invisible pass. Finish that
+            // pass now so there is no empty frame between adjacent menus.
+            ctx.request_discard("Measure viewport menu on hover");
+        }
+        if previous != active {
+            self.close_at = None;
+            if let Some((_, button)) = buttons.iter().find(|(menu, _)| Some(*menu) == previous) {
+                egui::Popup::close_id(ctx, egui::Popup::default_response_id(button));
+            }
+        }
+        let (menu, button) = buttons.iter().find(|(menu, _)| Some(*menu) == active)?;
+        let popup_id = egui::Popup::default_response_id(button);
+        // Combo boxes and color pickers live on separate egui popup layers.
+        let nested = ctx
+            .pointer_interact_pos()
+            .and_then(|pos| ctx.layer_id_at(pos))
+            .is_some_and(|layer| layer.id != popup_id && egui::Popup::is_id_open(ctx, layer.id));
+        if !self.preview
+            || held
+            || self.hovered == active
+            || nested
+            || app_menu::pointer_in_menu(ctx, popup_id, pointer)
+        {
+            self.close_at = None;
+        } else {
+            let deadline = *self
+                .close_at
+                .get_or_insert(now + app_menu::MENU_LEAVE_DELAY.as_secs_f64());
+            if now >= deadline {
+                egui::Popup::close_id(ctx, popup_id);
+                ctx.request_repaint();
+                return None;
+            }
+            ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+        }
+        let behavior = if nested || clicked.is_some() {
+            egui::PopupCloseBehavior::IgnoreClicks
+        } else {
+            egui::PopupCloseBehavior::CloseOnClickOutside
+        };
+        let popup = egui::Popup::menu(button).close_behavior(behavior);
+        // Reserve egui's single memory slot for child pickers in the settings and paint menus.
+        let popup = if matches!(menu, ViewportMenu::Fit | ViewportMenu::Snap) {
+            popup.open_memory((previous != active).then_some(egui::SetOpenCommand::Bool(true)))
+        } else {
+            popup.open(true)
+        };
+        let shown = app.show_viewport_menu(ui, *menu, popup)?;
+        if shown.response.should_close() {
+            ctx.request_repaint();
+            return None;
+        }
+        active
+    }
 }
 
 impl BenchUpApp {
-    pub(in crate::app) fn fit_view_menu(&mut self, ui: &mut egui::Ui) {
-        let response = viewport_settings_button(ui, tr!("view_controls.camera"), "fit", false);
-        egui::Popup::menu(&response)
-            .style(Self::menu_style)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                if ui
-                    .add(Self::menu_item_button(
-                        ui,
-                        tr!("app.center_view_on_axis_origin_0_0_0"),
-                        Some("origin"),
-                    ))
-                    .clicked()
-                {
-                    self.fit_origin(ui.ctx());
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(
-                        !self.selected.is_empty(),
-                        Self::menu_item_button(
-                            ui,
-                            tr!("app.fit_selection_to_view"),
-                            Some("fit_selection"),
-                        ),
-                    )
-                    .clicked()
-                {
-                    self.fit_selection(ui.ctx());
-                    ui.close();
-                }
-                if ui
-                    .add(Self::menu_item_button(
-                        ui,
-                        tr!("app.fit_model_to_view"),
-                        Some("fit"),
-                    ))
-                    .clicked()
-                {
-                    self.fit(ui.ctx());
-                    ui.close();
-                }
-            });
+    pub(in crate::app) fn viewport_menu_open(&self, ctx: &egui::Context) -> bool {
+        self.tags_menu_open || self.display_menu_open || self.units_menu_open
+            || ctx.data(|d| d.get_temp::<ViewportMenus>(ViewportMenus::id()))
+                .is_some_and(|state| state.transient.is_some())
     }
 
-    pub(in crate::app) fn display_menu(&mut self, ui: &mut egui::Ui) {
-        let response = viewport_settings_button(
-            ui,
-            tr!("sidebar.display"),
-            "display",
-            self.display_menu_open,
-        );
-        let mut open = self.display_menu_open ^ response.clicked();
-        if response.clicked() && open {
-            self.tags_menu_open = false;
-            self.units_menu_open = false;
-        }
-        viewport_settings_popup(
-            ui,
-            &response,
-            &mut open,
-            360.,
-            VIEWPORT_MENU_HEIGHT_FRACTION,
-            |ui, width, max_height| self.display_menu_contents(ui, width, max_height),
-        );
-        self.display_menu_open = open;
-    }
+    pub(in crate::app) fn viewport_menus(&mut self, ui: &mut egui::Ui) {
+        use ViewportMenu::*;
+        let id = ViewportMenus::id();
+        let mut state = ui
+            .data(|d| d.get_temp::<ViewportMenus>(id))
+            .unwrap_or_default();
+        let active = if self.tags_menu_open {
+            Some(Tags)
+        } else if self.display_menu_open {
+            Some(Display)
+        } else if self.units_menu_open {
+            Some(Units)
+        } else {
+            state.transient
+        };
 
-    pub(in crate::app) fn tags_menu(&mut self, ui: &mut egui::Ui) {
-        let response =
-            viewport_settings_button(ui, tr!("sidebar.tags"), "tags", self.tags_menu_open);
-        let mut open = self.tags_menu_open ^ response.clicked();
-        if response.clicked() && open {
-            self.display_menu_open = false;
-            self.units_menu_open = false;
-        }
-        viewport_settings_popup(
-            ui,
-            &response,
-            &mut open,
-            400.,
-            VIEWPORT_MENU_HEIGHT_FRACTION,
-            |ui, width, max_height| {
-                ui.set_width(width);
-                self.tags_contents(ui, max_height);
-            },
-        );
-        self.tags_menu_open = open;
-        if !open {
+        // Resolve all triggers before drawing a popup so switching in either direction
+        // never paints the previous menu underneath the new one.
+        let buttons = [Fit, Snap, Paint, Units, Display, Tags].map(|menu| {
+            let selected = active == Some(menu) || (menu == Paint && self.tool == Tool::Paint);
+            let response = menu.button(ui, selected);
+            if menu == Fit {
+                ui.separator();
+            }
+            (menu, response)
+        });
+        let active = state.show(ui, self, &buttons, active);
+        state.preview &= active.is_some();
+        if active != Some(Tags) {
             self.tag_rename = None;
         }
+        // Hover alone must never write an open menu into inspector preferences.
+        let confirmed = active.filter(|_| !state.preview);
+        self.tags_menu_open = confirmed == Some(Tags);
+        self.display_menu_open = confirmed == Some(Display);
+        self.units_menu_open = confirmed == Some(Units);
+        state.transient = match confirmed {
+            Some(Tags | Display | Units) => None,
+            _ => active,
+        };
+        ui.data_mut(|d| d.insert_temp(id, state));
     }
 
-    pub(in crate::app) fn units_menu(&mut self, ui: &mut egui::Ui) {
-        let response =
-            viewport_settings_button(ui, tr!("sidebar.units"), "units", self.units_menu_open);
-        self.units_menu_open ^= response.clicked();
-        if response.clicked() && self.units_menu_open {
-            self.display_menu_open = false;
-            self.tags_menu_open = false;
-        }
-        let units = &mut self.doc.display.units;
-        viewport_settings_popup(
-            ui,
-            &response,
-            &mut self.units_menu_open,
-            440.,
-            1.,
-            |ui, width, max_height| {
-                const SCROLL: &str = "viewport/units";
+    fn show_viewport_menu(
+        &mut self,
+        ui: &egui::Ui,
+        menu: ViewportMenu,
+        popup: egui::Popup<'_>,
+    ) -> Option<egui::InnerResponse<()>> {
+        use ViewportMenu::*;
+        let (preferred_width, height_fraction, contents): (
+            f32,
+            f32,
+            fn(&mut Self, &mut egui::Ui, f32),
+        ) = match menu {
+            Fit => {
+                return popup
+                    .style(Self::menu_style)
+                    .show(|ui| self.fit_view_menu_contents(ui));
+            }
+            Snap => return popup.show(|ui| self.snapping_menu_contents(ui)),
+            Paint => return popup.show(|ui| self.paint_menu_contents(ui)),
+            Tags => (400., 0.66, Self::tags_contents),
+            Units => (440., 1., Self::units_menu_contents),
+            Display => (360., 0.66, Self::display_menu_contents),
+        };
+        let screen = ui.ctx().content_rect();
+        let width = (screen.width() - 36.).clamp(1., preferred_width);
+        let gap = 6.;
+        let frame = egui::Frame::popup(ui.style())
+            .inner_margin(10)
+            .corner_radius(10);
+        let available_height = screen.bottom() - popup.get_anchor_rect()?.bottom() - gap - 4.;
+        let max_height = (available_height.min(screen.height() * height_fraction)
+            - frame.total_margin().sum().y)
+            .floor()
+            .max(0.);
+        popup
+            .align(egui::RectAlign::BOTTOM_END)
+            .gap(gap)
+            .width(width + 20.)
+            .frame(frame)
+            .show(|ui| {
                 ui.set_width(width);
-                let scroll = restored_scroll_area(
-                    ui,
-                    SCROLL,
-                    egui::ScrollArea::vertical()
-                        .id_salt(SCROLL)
-                        .max_height(max_height)
-                        .auto_shrink([false, true]),
-                )
-                .show(ui, |ui| Self::unit_settings_contents(ui, units, false));
-                remember_scroll(ui.ctx(), SCROLL, scroll.state.clamped_offset());
-            },
-        );
+                contents(self, ui, max_height);
+            })
+    }
+
+    fn fit_view_menu_contents(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add(Self::menu_item_button(
+                ui,
+                tr!("app.center_view_on_axis_origin_0_0_0"),
+                Some("origin"),
+            ))
+            .clicked()
+        {
+            self.fit_origin(ui.ctx());
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                !self.selected.is_empty(),
+                Self::menu_item_button(ui, tr!("app.fit_selection_to_view"), Some("fit_selection")),
+            )
+            .clicked()
+        {
+            self.fit_selection(ui.ctx());
+            ui.close();
+        }
+        if ui
+            .add(Self::menu_item_button(
+                ui,
+                tr!("app.fit_model_to_view"),
+                Some("fit"),
+            ))
+            .clicked()
+        {
+            self.fit(ui.ctx());
+            ui.close();
+        }
+    }
+
+    fn units_menu_contents(&mut self, ui: &mut egui::Ui, max_height: f32) {
+        let units = &mut self.doc.display.units;
+        const SCROLL: &str = "viewport/units";
+        let scroll = restored_scroll_area(
+            ui,
+            SCROLL,
+            egui::ScrollArea::vertical()
+                .id_salt(SCROLL)
+                .max_height(max_height)
+                .auto_shrink([false, true]),
+        )
+        .show(ui, |ui| Self::unit_settings_contents(ui, units, false));
+        remember_scroll(ui.ctx(), SCROLL, scroll.state.clamped_offset());
     }
 
     pub(in crate::app) fn unit_settings_contents(
@@ -250,8 +355,7 @@ impl BenchUpApp {
         );
     }
 
-    fn display_menu_contents(&mut self, ui: &mut egui::Ui, width: f32, max_height: f32) {
-        ui.set_width(width);
+    fn display_menu_contents(&mut self, ui: &mut egui::Ui, max_height: f32) {
         // egui starts the popup with its size from the preceding frame.
         // Measure this tab against the window's height limit instead.
         ui.set_max_height(max_height);
@@ -608,11 +712,7 @@ fn display_section(
     ui.scope(|ui| {
         let open = restored_header_open(ui, key, default_open);
         let width = ui.available_width();
-        let colors = Palette::for_ui(ui);
-        let visuals = ui.visuals_mut();
-        visuals.collapsing_header_frame = true;
-        visuals.widgets.inactive.weak_bg_fill = colors.paper;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1., colors.border);
+        ui.visuals_mut().collapsing_header_frame = true;
         let section = egui::CollapsingHeader::new(RichText::new(label).strong())
             .id_salt(key)
             .default_open(default_open)
@@ -635,8 +735,6 @@ fn display_style(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         .inner_margin(3)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
-            ui.visuals_mut().selection.bg_fill = colors.selected;
-            ui.visuals_mut().selection.stroke.color = colors.ink;
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                 for style in FaceStyle::ALL {
                     let preview = egui::Atom::paint(egui::vec2(30., 26.), move |ui, args| {
@@ -672,7 +770,7 @@ fn display_style(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         for (index, row) in options.chunks_mut(2).enumerate() {
             table.row(ui, ("edge_options", index), |column, ui| {
                 let (value, label) = &mut row[column];
-                ui.checkbox(&mut **value, *label);
+                ui.control_checkbox(&mut **value, *label);
             });
         }
         ui.add_enabled_ui(display.profiles, |ui| {
@@ -694,8 +792,8 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         },
     );
     display_section(ui, tr!("sidebar.shadows"), "shadows", false, |ui| {
-        ui.checkbox(&mut display.ground_shadow, tr!("sidebar.ground_shadow"));
-        ui.checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
+        ui.control_checkbox(&mut display.ground_shadow, tr!("sidebar.ground_shadow"));
+        ui.control_checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
         ui.add_enabled_ui(display.shadows, |ui| {
             inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {
                 ui.add(
@@ -715,7 +813,7 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         });
     });
     display_section(ui, tr!("sidebar.fog"), "fog", false, |ui| {
-        ui.checkbox(&mut display.fog, tr!("sidebar.display_fog"));
+        ui.control_checkbox(&mut display.fog, tr!("sidebar.display_fog"));
         ui.add_enabled_ui(display.fog, |ui| {
             inspector_field(ui, "fog_start", tr!("sidebar.start"), |ui| {
                 ui.add(
@@ -795,60 +893,45 @@ fn face_style_preview(
 }
 
 impl BenchUpApp {
-    pub(in crate::app) fn paint_menu(&mut self, ui: &mut egui::Ui) {
-        let colors = Palette::for_ui(ui);
-        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-            icons::rail_tool(ui.painter(), args.rect, Tool::Paint, colors.muted);
-        });
-        let response = ui
-            .add(
-                egui::Button::new((icon, icons::dropdown_atom(colors.muted)))
-                .min_size(egui::vec2(0., 32.))
-                .selected(self.tool == Tool::Paint),
-            )
-            .on_hover_text(tr!("view_controls.choose_how_to_paint_and_a_paint_color"));
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("view_controls.color")));
-        egui::Popup::menu(&response)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                Self::menu_style(ui.style_mut());
-                ui.set_width(256.);
-                let padding = ui.spacing().button_padding.x as i8;
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(padding, 6))
-                    .show(ui, |ui| {
-                        ui.text_label(tr!("view_controls.paint_by"));
-                        crate::theme::segment_group(ui, |ui| {
-                            let button_width =
-                                (ui.available_width() - ui.spacing().item_spacing.x).max(0.) / 2.;
-                            for (target, label) in
-                                [(PaintTarget::Face, tr!("view_controls.face")), (PaintTarget::Group, tr!("view_controls.group"))]
-                            {
-                                if ui
-                                    .add_sized(
-                                        [button_width, ui.spacing().interact_size.y],
-                                        egui::Button::new(label)
-                                            .selected(self.paint_target == target)
-                                            .wrap(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.paint_target = target;
-                                    self.set_tool(Tool::Paint);
-                                }
-                            }
-                        });
-                        ui.add_space(4.);
-                        ui.separator();
-                        ui.add_space(4.);
-                        self.paint_color_controls(ui);
-                        if !self.selected.is_empty()
-                            && self.tool != Tool::Image
-                            && self.selected_reference_image().is_none()
+    fn paint_menu_contents(&mut self, ui: &mut egui::Ui) {
+        Self::menu_style(ui.style_mut());
+        ui.set_width(256.);
+        let padding = ui.spacing().button_padding.x as i8;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(padding, 6))
+            .show(ui, |ui| {
+                ui.text_label(tr!("view_controls.paint_by"));
+                crate::theme::segment_group(ui, |ui| {
+                    let button_width =
+                        (ui.available_width() - ui.spacing().item_spacing.x).max(0.) / 2.;
+                    for (target, label) in [
+                        (PaintTarget::Face, tr!("view_controls.face")),
+                        (PaintTarget::Group, tr!("view_controls.group")),
+                    ] {
+                        if ui
+                            .add_sized(
+                                [button_width, ui.spacing().interact_size.y],
+                                egui::Button::new(label)
+                                    .selected(self.paint_target == target)
+                                    .wrap(),
+                            )
+                            .clicked()
                         {
-                            self.clear_selection_color_button(ui);
+                            self.paint_target = target;
+                            self.set_tool(Tool::Paint);
                         }
-                    });
+                    }
+                });
+                ui.add_space(4.);
+                ui.separator();
+                ui.add_space(4.);
+                self.paint_color_controls(ui);
+                if !self.selected.is_empty()
+                    && self.tool != Tool::Image
+                    && self.selected_reference_image().is_none()
+                {
+                    self.clear_selection_color_button(ui);
+                }
             });
     }
 
@@ -943,7 +1026,6 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn sections_menu(&mut self, ui: &mut egui::Ui) {
-        let before = self.doc.display.clone();
         let button = egui::Button::new((Self::menu_item_icon(ui, Some("sections")), tr!("view_controls.sections")))
             .gap(ui.spacing().icon_spacing)
             .right_text(egui::menu::SubMenuButton::arrow_atom(None));
@@ -951,58 +1033,62 @@ impl BenchUpApp {
             .ui(ui, |ui| {
                 Self::menu_style(ui.style_mut());
                 ui.set_width(208.);
-                let d = &mut self.doc.display;
-                Self::menu_checkbox(ui, &mut d.section_cuts, tr!("view_controls.section_cuts"));
-                Self::menu_checkbox(ui, &mut d.section_fill, tr!("view_controls.section_fill"));
-                ui.separator();
-                let padding = ui.spacing().button_padding.x as i8;
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(padding, 0))
-                    .show(ui, |ui| {
-                        use crate::inspector_table::{Column, InspectorTable};
-                        let mut table = InspectorTable::new(
-                            ui.available_width(),
-                            [Column::fixed(112.), Column::flex(1.)],
-                        );
-                        for (axis, label) in [tr!("view_controls.x_vertical"), tr!("view_controls.y_vertical"), tr!("view_controls.z_horizontal")]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            table.row(ui, ("section_axis", axis), |column, cell| {
-                                if column == 0 {
-                                    let response = cell
-                                        .checkbox(&mut d.section_axes[axis], label)
-                                        .on_hover_text(
-                                            tr!("view_controls.keeps_geometry_on_the_negative_side_of_this"),
-                                        );
-                                    let released = response.menu_press_target() == Some(MenuPress::Released);
-                                    if released && !response.changed() {
-                                        d.section_axes[axis] = !d.section_axes[axis];
-                                    }
-                                    if released || response.changed() {
-                                        d.section_planes =
-                                            d.section_axes.iter().any(|&enabled| enabled);
-                                    }
-                                } else {
-                                    let offset = if axis == 2 {
-                                        &mut d.section_height
-                                    } else {
-                                        &mut d.section_offsets[axis]
-                                    };
-                                    cell.add(
-                                        egui::DragValue::new(offset)
-                                            .speed(0.05)
-                                            .range(-1e8..=1e8)
-                                            .suffix(" m"),
-                                    );
-                                }
-                            });
-                        }
-                    });
+                self.section_controls(ui);
             })
             .0
             .on_hover_text(tr!("view_controls.configure_section_planes_cuts_fill_and_axis_positions"));
         response.menu_press_target();
+    }
+
+    pub(in crate::app) fn section_controls(&mut self, ui: &mut egui::Ui) {
+        let before = self.doc.display.clone();
+        let d = &mut self.doc.display;
+        Self::menu_checkbox(ui, &mut d.section_cuts, tr!("view_controls.section_cuts"));
+        Self::menu_checkbox(ui, &mut d.section_fill, tr!("view_controls.section_fill"));
+        ui.separator();
+        let padding = ui.spacing().button_padding.x as i8;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(padding, 0))
+            .show(ui, |ui| {
+                let mut table = InspectorTable::new(
+                    ui.available_width(),
+                    [Column::fixed(112.), Column::flex(1.)],
+                );
+                for (axis, label) in [tr!("view_controls.x_vertical"), tr!("view_controls.y_vertical"), tr!("view_controls.z_horizontal")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    table.row(ui, ("section_axis", axis), |column, cell| {
+                        if column == 0 {
+                            let response = cell
+                                .control_checkbox(&mut d.section_axes[axis], label)
+                                .on_hover_text(
+                                    tr!("view_controls.keeps_geometry_on_the_negative_side_of_this"),
+                                );
+                            let released = response.menu_press_target() == Some(MenuPress::Released);
+                            if released && !response.changed() {
+                                d.section_axes[axis] = !d.section_axes[axis];
+                            }
+                            if released || response.changed() {
+                                d.section_planes =
+                                    d.section_axes.iter().any(|&enabled| enabled);
+                            }
+                        } else {
+                            let offset = if axis == 2 {
+                                &mut d.section_height
+                            } else {
+                                &mut d.section_offsets[axis]
+                            };
+                            cell.add(
+                                egui::DragValue::new(offset)
+                                    .speed(0.05)
+                                    .range(-1e8..=1e8)
+                                    .suffix(" m"),
+                            );
+                        }
+                    });
+                }
+            });
         if self.doc.display != before {
             self.changed(ui.ctx());
         }

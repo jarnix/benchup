@@ -1544,6 +1544,16 @@ fn router_section_shows_profile_length_and_work_with_zero_finishing_area() {
             "missing {label}"
         );
     }
+    for key in [JOINERY_SECTION_KEY, ROUTER_SECTION_KEY] {
+        sidebar::set_section_open(&ctx, key, false);
+    }
+    let page = ctx.run_test_ui(input(), |ui| app.estimate_dashboard(ui));
+    for label in [joinery_scope(), tr!("time_estimates.router_setup"), Profile::Chamfer.label()] {
+        assert!(page.shapes.iter().any(|shape| contains(&shape.shape, label)), "{label}");
+    }
+    for key in [JOINERY_SECTION_KEY, ROUTER_SECTION_KEY] {
+        assert_eq!(sidebar::remembered_section_open(&ctx, key), Some(false));
+    }
     assert!(app.doc.history.is_empty());
     assert_eq!(crate::icons::section_icon(ROUTER_SECTION_KEY), "router");
 }
