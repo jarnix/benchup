@@ -13,6 +13,14 @@ pub const PAPER: Color32 = Color32::from_rgb(250, 251, 247);
 pub const CANVAS: Color32 = Color32::from_rgb(240, 242, 234);
 pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
 
+pub(crate) fn warning_colors(dark: bool) -> (Color32, Color32) {
+    if dark {
+        (Color32::from_rgb(255, 221, 155), Color32::from_rgba_unmultiplied(48, 34, 12, 235))
+    } else {
+        (Color32::from_rgb(94, 52, 0), Color32::from_rgba_unmultiplied(255, 239, 204, 235))
+    }
+}
+
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
 pub(crate) const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
