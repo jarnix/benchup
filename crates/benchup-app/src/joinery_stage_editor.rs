@@ -45,7 +45,7 @@ impl BenchUpApp {
             if let Some(pair) = members && let Ok(options) = self.doc.model.prepare_joinery(pair) {
                 let overlap = options.overlap();
                 let span = (overlap.bounds.1 - overlap.bounds.0).length();
-                let center = self.displayed_joint_center(options);
+                let center = Self::joint_center(options);
                 if self.doc.camera.distance > span * 8. || center.distance(self.doc.camera.target) > span * 2. {
                     self.focus_stage_joint(ctx);
                 }
@@ -220,19 +220,6 @@ impl BenchUpApp {
         if !eligible {
             warning(ui, self.fastener_pair_block_reason(&ctx, original.members));
         }
-        let peers = self
-            .matching_joints(&ctx, id, &original)
-            .into_iter()
-            .filter(|peer| {
-                self.shared_fastener_edit_allowed(
-                    &ctx,
-                    &self.doc.model.connections[peer]
-                        .members
-                        .into_iter()
-                        .collect(),
-                )
-            })
-            .collect::<Vec<_>>();
         let revision = self.document_revision(&ctx);
         let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
 
@@ -256,16 +243,11 @@ impl BenchUpApp {
                 false,
             );
         });
-        let dirty = edit.members != original.members || &edit.settings != settings;
-        if !peers.is_empty() {
-            let label = tr!("joinery.apply_matching", count = peers.len() + 1);
-            ui.control_checkbox(&mut self.joinery.apply_matching, label);
+        if ui.add_enabled(eligible, egui::Button::new(tr!("joinery.swap_parts"))).clicked() {
+            edit.members.swap(0, 1);
         }
-        self.joinery_dialog.matching = if self.joinery.apply_matching {
-            peers
-        } else {
-            Vec::new()
-        };
+        let dirty = edit.members != original.members || &edit.settings != settings;
+        self.update_joint_scope(&ctx);
         if dirty && eligible {
             if self.refresh_joint_preview() {
                 ctx.request_repaint();
@@ -289,7 +271,10 @@ impl BenchUpApp {
                 .weak()
                 .strong(),
         );
-        if valid {
+        let fault = self.inspect_joint(revision);
+        if fault.is_some() {
+            warning(ui, self.defect_message());
+        } else if valid {
             ui.text_weak(tr!("joinery.geometry_valid"));
         }
         if let Some(Preview {
@@ -303,7 +288,7 @@ impl BenchUpApp {
                 Some(&mut self.joinery_geometry),
                 revision,
             );
-            if !self
+            if fault.is_none() && !self
                 .joinery_dialog
                 .diagnostics
                 .errors
@@ -360,66 +345,7 @@ impl BenchUpApp {
                 },
             );
         }
-        let members = self.joinery_edit_members().unwrap_or(original.members);
-        let draft = self.draft_settings().clone();
-        let collision = if draft.kind == JointKind::MortiseTenon && (valid || !dirty) {
-            type Cached = ((u64, [u64; 2], JointSettings, Vec<u64>), bool);
-            let key = egui::Id::unique("joinery_collision_check");
-            let stamp = (
-                revision,
-                members,
-                draft,
-                self.joinery_dialog.matching.clone(),
-            );
-            ctx.data(|d|d.get_temp::<Cached>(key)).filter(|e| e.0 == stamp).map(|e|e.1).unwrap_or_else(|| {
-                let evaluated = self.joinery_dialog.preview_model().or_else(||self.joinery_geometry.result.as_ref().map(|r| &r.model));
-                let collision = evaluated.is_some_and(|model| adjoining_boards(&self.doc.model,members).iter().any(|&other|
-                    self.doc.model.connections.values().any(|c| c.members == [other,members[1]] &&
-                        matches!(&c.operation,ConnectionOperation::Joinery(s) if s.kind == JointKind::MortiseTenon)) &&
-                    model.tenons_collide(&self.doc.model,members[0],other,members[1])));
-                if evaluated.is_some() { ctx.data_mut(|d|d.insert_temp(key,(stamp,collision))); }
-                collision
-            })
-        } else {
-            false
-        };
-        self.joinery_dialog.collision = collision;
-        if collision {
-            warning(ui, tr!("joinery.collision"));
-        }
-        let action_size = egui::vec2(
-            (ui.available_width() - ui.spacing().item_spacing.x) * 0.5,
-            32.,
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    eligible && valid,
-                    egui::Button::new(tr!("common.apply")).min_size(action_size),
-                )
-                .clicked()
-            {
-                self.apply_joint_preview(&ctx);
-            }
-            if ui
-                .add_enabled(
-                    dirty,
-                    egui::Button::new(tr!("joinery.revert")).min_size(action_size),
-                )
-                .clicked()
-            {
-                self.joinery_dialog.saved_edit = None;
-                self.joinery_dialog.preview = None;
-            }
-        });
         ui.separator();
-        if ui
-            .add_enabled(eligible, egui::Button::new(tr!("joinery.swap_parts")))
-            .clicked()
-            && let Some(edit) = self.joinery_dialog.saved_edit.as_mut()
-        {
-            edit.members.swap(0, 1);
-        }
         if ui
             .add_enabled(eligible, egui::Button::new(tr!("joinery.delete_joint")))
             .clicked()
@@ -429,72 +355,75 @@ impl BenchUpApp {
             self.finish_edit(tr!("joinery.edit_dynamic_wood_joint"), before, &ctx);
             self.joinery_dialog.saved_edit = None;
             self.joinery_dialog.preview = None;
+            self.joinery_dialog.matching.clear();
+            self.joinery_dialog.initial_creation = None;
         }
     }
 }
 
 impl BenchUpApp {
-    pub(in crate::app) fn stage_joint_labels(&self, ui: &egui::Ui, rect: Rect) {
+    fn annotation_frame(&self, members: [u64; 2]) -> Option<(benchup_core::joinery::JoineryOptions, [DVec3; 2])> {
+        // Both rendering paths report the actual pose, even when the precision
+        // renderer has already baked its translation into a temporary model.
+        if let Some((stock, pose)) = self.scene_cache.detail_pose.filter(|(_, p)| p.members == members) {
+            return Some((stock, pose.offsets()));
+        }
+        let stock = self.joinery_dialog.orientations.entries.get(&members)?.stock?;
+        Some((stock, [DVec3::ZERO; 2]))
+    }
+
+    pub(in crate::app) fn stage_joint_labels(&mut self, ui: &egui::Ui, rect: Rect) {
         let Some(members) = self.joinery_edit_members() else {
             return;
         };
-        let Some(stock) = self
-            .joinery_dialog
-            .orientations
-            .entries
-            .get(&members)
-            .and_then(|e| e.stock)
-        else {
-            return;
+        let revision = self.document_revision(ui.ctx());
+        self.inspect_joint(revision);
+        let frame = self.annotation_frame(members);
+        let p = ui.painter().with_clip_rect(rect);
+        let offsets = frame.map_or([DVec3::ZERO; 2], |(_, offsets)| offsets);
+        let defect = self.paint_defect(&p, rect, members, offsets);
+        let mut occupied = Vec::<Rect>::with_capacity(6);
+        let mut chip = |point: Pos2, text: String, color: Color32, alert: bool| {
+            let text = p.layout_no_wrap(text, FontId::proportional(11.), color);
+            let size = text.size() + egui::vec2(13., 6.);
+            let inset = (size * 0.5 + egui::Vec2::splat(4.)).min(rect.size() * 0.5);
+            let place = |dy| Rect::from_center_size(rect.shrink2(inset).clamp(point + egui::vec2(0., dy)), size);
+            let bounds = [0., -24., 24., -48., 48., -72., 72.].into_iter().map(place)
+                .find(|r| !occupied.iter().any(|b| b.intersects(*r))).unwrap_or_else(|| place(0.));
+            occupied.push(bounds.expand(2.));
+            if alert {
+                p.rect_filled(bounds, 10, Color32::from_rgb(203, 45, 35));
+            } else {
+                p.rect(bounds, 6, ui.visuals().panel_fill,
+                    Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
+            }
+            p.galley(bounds.center() - text.size() * 0.5, text, color);
+            bounds.center()
         };
-        if self.joinery_dialog.separation > 0. {
-            return;
+        if let Some((anchor, message)) = defect {
+            let target = anchor - egui::vec2(0., 62.);
+            p.line_segment([anchor, target], Stroke::new(1.3, Color32::from_rgb(203, 45, 35)));
+            chip(target, message, Color32::WHITE, true);
         }
+        let Some((stock, _)) = frame else { return; };
         let overlap = stock.overlap();
         let (lo, hi) = overlap.bounds;
         let size = hi - lo;
         let center = (lo + hi) * 0.5;
-        let p = ui.painter().with_clip_rect(rect);
-        let screen = |local| {
+        let screen = |local, offset| {
             self.doc
                 .camera
-                .project(overlap.frame.world(local), dv(rect.size()))
+                .project(overlap.frame.world(local) + offset, dv(rect.size()))
                 .map(|pt| rect.min + pv(pt))
         };
-        let chip = |point: Pos2, text: String, color: Color32| {
-            let text = p.layout_no_wrap(text, FontId::proportional(11.), color);
-            let bounds = Rect::from_center_size(point, text.size() + egui::vec2(13., 6.));
-            if !rect.shrink(4.).contains_rect(bounds) {
-                return;
-            }
-            p.rect(
-                bounds,
-                6,
-                ui.visuals().panel_fill,
-                Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color),
-                egui::StrokeKind::Inside,
-            );
-            p.galley(point - text.size() * 0.5, text, color);
-        };
         for (index, id) in members.into_iter().enumerate() {
-            let Some(board) = self.doc.model.objects.get(&id) else {
-                continue;
-            };
+            let Some(board) = self.doc.model.objects.get(&id) else { continue; };
             let (a, b) = stock.board_bounds()[index];
             let direction = (a + b) * 0.5 - center;
             let local = center + direction.clamp_length_max(size.length() * 1.05);
-            if let Some(pt) = screen(local) {
-                chip(pt, board.name.clone(), ui.visuals().text_color());
+            if let Some(pt) = screen(local, offsets[index]) {
+                chip(pt, board.name.clone(), ui.visuals().text_color(), false);
             }
-        }
-        if self.joinery_dialog.collision
-            && let Some(point) = screen(center)
-        {
-            chip(
-                point + egui::vec2(0., -52.),
-                tr!("joinery.collision").to_owned(),
-                Color32::from_rgb(201, 52, 43),
-            );
         }
         let s = self.draft_settings();
         if s.kind != JointKind::MortiseTenon || !self.doc.display.joinery_preview {
@@ -525,18 +454,22 @@ impl BenchUpApp {
         ] {
             let mut end = start;
             end[axis] += delta;
-            let (Some(a), Some(b)) = (screen(start), screen(end)) else {
+            let (Some(a), Some(b)) = (screen(start, offsets[0]), screen(end, offsets[0])) else {
                 continue;
             };
             let stroke = Stroke::new(0.85, ink);
             p.line_segment([a, a + offset], stroke);
             p.line_segment([b, b + offset], stroke);
             p.line_segment([a + offset, b + offset], stroke);
-            chip(
-                a.lerp(b, 0.5) + offset,
+            let midpoint = a.lerp(b, 0.5) + offset;
+            let label = chip(
+                midpoint,
                 format!("{:.1}", delta.abs() * 1000.),
-                ink,
+                ink, false,
             );
+            if label.distance(midpoint) > 12. {
+                p.line_segment([midpoint, label - (label - midpoint).normalized() * 10.], stroke);
+            }
         }
     }
 }
@@ -545,22 +478,13 @@ impl BenchUpApp {
     pub(in crate::app) fn detail_tenon_edges(&self, mesh: &mut renderer::Mesh) {
         if !self.doc.display.x_ray
             || !self.doc.display.joinery_preview
-            || self.joinery_dialog.separation > 0.
         {
             return;
         }
         let Some(members) = self.joinery_edit_members() else {
             return;
         };
-        let Some(stock) = self
-            .joinery_dialog
-            .orientations
-            .entries
-            .get(&members)
-            .and_then(|entry| entry.stock)
-        else {
-            return;
-        };
+        let Some((stock, offsets)) = self.annotation_frame(members) else { return; };
         let s = self.draft_settings();
         if s.kind != JointKind::MortiseTenon
             || self
@@ -592,7 +516,7 @@ impl BenchUpApp {
             };
             p[u] += (span[u] - width) * 0.5 + if i & 2 == 0 { 0. } else { width };
             p[v] += shoulder + if i & 4 == 0 { 0. } else { height };
-            overlap.frame.world(p)
+            overlap.frame.world(p) + offsets[0]
         });
         for i in 0..8 {
             for bit in [1, 2, 4] {

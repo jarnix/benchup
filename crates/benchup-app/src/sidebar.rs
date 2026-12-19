@@ -257,15 +257,16 @@ mod guide_preference_tests {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        crate::test_ui::add_part(&mut app.doc.model);
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.drawings, drawings::Preferences::default());
         app.main_section = MainSection::Drawings;
-        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"units":"inches","fraction":"fractional"}"#).unwrap();
+        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional"}"#).unwrap();
         app.drawings.preferences = prefs;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
         assert!(!app.project.modified);
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        let mut restored = BenchUpApp::with_document(app.doc.clone(), None, true);
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, MainSection::Drawings);
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
@@ -323,6 +324,7 @@ mod guide_preference_tests {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        crate::test_ui::add_part(&mut app.doc.model);
         assert_eq!(app.main_section, MainSection::Design);
         for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Drawings, MainSection::CutList, MainSection::Estimate, MainSection::Plan, MainSection::Design] {
             app.main_section = section;
@@ -333,9 +335,37 @@ mod guide_preference_tests {
             assert!(app.dirty_since.is_none());
             let saved: SavedSelection = eframe::get_value(&storage, PREFERENCE_KEY).unwrap();
             assert_eq!(saved.main_section, section);
-            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            let mut restored = BenchUpApp::with_document(app.doc.clone(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.main_section, section);
+        }
+    }
+
+    #[test]
+    fn planning_tabs_fall_back_without_overwriting_the_last_valid_section() {
+        let ctx = egui::Context::default();
+        let mut valid = Document::default();
+        crate::test_ui::add_part(&mut valid.model);
+        for section in MainSection::PLANNING {
+            let mut storage = Storage::default();
+            let mut app = BenchUpApp::with_document(valid.clone(), None, true);
+            app.switch_main_section(section, &ctx);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let mut empty = BenchUpApp::with_document(Document::default(), None, true);
+            empty.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(empty.main_section, MainSection::Design);
+            empty.inspector = !empty.inspector;
+            empty.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let mut restored = BenchUpApp::with_document(valid.clone(), None, true);
+            restored.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(restored.main_section, section);
+            restored.replace_project(Document::default(), None, &ctx);
+            assert_eq!(restored.main_section, MainSection::Design);
+            restored.replace_project(valid.clone(), None, &ctx);
+            assert_eq!(restored.main_section, section);
+            empty.switch_main_section(MainSection::Shaping, &ctx);
+            empty.replace_project(valid.clone(), None, &ctx);
+            assert_eq!(empty.main_section, MainSection::Shaping);
         }
     }
 
@@ -1389,6 +1419,7 @@ impl BenchUpApp {
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
         self.main_section = preferences.main_section;
+        self.deferred_section = None;
         if first_launch {
             self.general_settings.language = detect_language().into();
         }
@@ -1723,7 +1754,7 @@ impl BenchUpApp {
                     .clone()
             }),
             agent_setup_tab: self.agent_link.setup_tab,
-            main_section: self.main_section,
+            main_section: self.deferred_section.unwrap_or(self.main_section),
         }
     }
 
@@ -6345,6 +6376,7 @@ impl InspectorSection {
 }
 
 pub(super) const INSPECTOR_MARGIN: i8 = 10;
+const FLUSH_BODY_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
 const HEADER_CHEVRON_WIDTH: f32 = 36.;
 const HEADER_ACTION_SIZE: f32 = 32.;
@@ -6383,15 +6415,15 @@ fn nested_inspector_header(ui: &egui::Ui) -> bool {
         .any(|stack| stack.tags().contains(INSPECTOR_BODY))
 }
 
+fn inspector_header_height(ui: &egui::Ui, nested: bool) -> f32 {
+    let (padding, minimum) = if nested { (8., 28.) } else { (16., 36.) };
+    (ui.text_style_height(&egui::TextStyle::Button) + padding).max(minimum)
+}
+
 fn inspector_header_rect(ui: &mut egui::Ui) -> Rect {
     let nested = nested_inspector_header(ui);
-    let padding = if nested { 8. } else { 16. };
     let indent = if nested { 10. } else { 0. };
-    let height = (ui.text_style_height(&egui::TextStyle::Button) + padding).max(if nested {
-        28.
-    } else {
-        36.
-    });
+    let height = inspector_header_height(ui, nested);
     let mut rect = ui
         .allocate_space(egui::vec2(ui.available_width(), height))
         .1;
@@ -6436,7 +6468,14 @@ fn inspector_header(
     } else {
         Sense::hover()
     };
-    let mut header = ui.interact(rect, id, sense);
+    let trailing_edge = if matches!(action, InspectorHeaderAction::AtRight) {
+        (rect.right() - parts_header_width(ui)).max(rect.left())
+    } else {
+        rect.right()
+    };
+    let mut hit_rect = rect;
+    hit_rect.max.x = trailing_edge;
+    let mut header = ui.interact(hit_rect, id, sense);
     let openness = if let Some(state) = state {
         if header.clicked() {
             state.toggle(ui);
@@ -6479,11 +6518,6 @@ fn inspector_header(
         } else {
             2.
         };
-    let trailing_edge = if matches!(action, InspectorHeaderAction::AtRight) {
-        rect.right() - parts_header_width(ui)
-    } else {
-        rect.right()
-    };
     let title_right = match action {
         InspectorHeaderAction::BeforeChevron => inspector_header_action_rect(rect, HEADER_ACTION_SIZE).left(),
         InspectorHeaderAction::AddBeforeChevron => inspector_header_action_rect(rect, MATERIAL_ADD_WIDTH).left(),
@@ -6705,7 +6739,7 @@ fn inspector_section_styled<R>(
             }
         } else if flush {
             ui.spacing_mut().item_spacing.y = 4.;
-            egui::Margin::symmetric(4, 2)
+            FLUSH_BODY_MARGIN
         } else if compact {
             egui::Margin::symmetric(6, 4)
         } else {

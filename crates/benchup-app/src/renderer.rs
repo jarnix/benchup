@@ -269,6 +269,7 @@ impl ModelSnapshot {
 #[derive(Clone, PartialEq)]
 pub struct SceneKey {
     pub stage_joint: bool,
+    pub highlight_routes: bool,
     pub joinery_members: Option<[u64; 2]>,
     pub joint_preview: Option<([u64; 2], benchup_core::joinery::JointSettings)>,
     pub model_revision: u64,
@@ -281,6 +282,7 @@ pub struct SceneKey {
     pub dark: bool,
     pub tool: benchup_core::Tool,
     pub selected: std::collections::BTreeSet<u64>,
+    pub hidden_wireframes: std::collections::BTreeSet<u64>,
     pub hover: Option<u64>,
     pub outliner_hover: std::collections::BTreeSet<u64>,
     pub erasing: std::collections::BTreeSet<u64>,
@@ -300,9 +302,24 @@ pub(crate) fn include_reference_bounds(
     }
 }
 
+/// Translation still to apply to the cached, isolated joint geometry.
+/// The precision renderer has already moved its vertices, so its offset is zero.
+#[derive(Clone, Copy)]
+pub(crate) struct JointPose {
+    pub members: [u64; 2],
+    pub first_offset: DVec3,
+}
+
+impl JointPose {
+    pub fn offsets(self) -> [DVec3; 2] {
+        [self.first_offset, -self.first_offset]
+    }
+}
+
 #[derive(Default)]
 pub struct SceneCache {
-    pub(crate) joint_offset: Option<(u64, DVec3)>,
+    pub(crate) joint_pose: Option<JointPose>,
+    pub(crate) detail_pose: Option<(benchup_core::joinery::JoineryOptions, JointPose)>,
     pub(crate) scale_transform: Option<ScaleTransform>,
     pub(crate) ground_shadow: ground_shadow::Cache,
     pub(crate) agent_effects: agent_effects::Frame,
@@ -334,10 +351,11 @@ pub(crate) struct ScaleTransform {
 pub(crate) fn scale_preview_supported(camera: &Camera, display: &benchup_core::DisplaySettings,
     model: &Model, faces: &FaceCache) -> bool {
     resident_supported(&SceneKey {
-        stage_joint: false, joinery_members: None, joint_preview: None, model_revision: 0,
+        stage_joint: false, highlight_routes: false, joinery_members: None, joint_preview: None, model_revision: 0,
         edit_context: model.edit_context, camera: camera.clone(), size: DVec2::ONE,
         pixels_per_point: 1., display: display.clone(), surface_catalog: None, dark: false,
         tool: benchup_core::Tool::Scale, selected: Default::default(), hover: None,
+        hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), erasing: Default::default(), reference_bounds: None,
     }, model, faces)
 }
@@ -458,7 +476,6 @@ pub struct Mesh {
     occlusion: Occlusion,
     size: DVec2,
     pixels_per_point: f64,
-    paper_ink: bool,
     parallel: bool,
     image_depth_bounds: Option<(f64, f64)>,
     reference_bounds: Option<(DVec3, DVec3)>,
@@ -522,7 +539,6 @@ impl Mesh {
             occlusion: Occlusion::default(),
             size,
             pixels_per_point: 1.,
-            paper_ink: false,
             parallel: camera.projection == benchup_core::Projection::Parallel,
             image_depth_bounds: None,
             reference_bounds: None,
@@ -635,8 +651,11 @@ impl Mesh {
         self.occlusion.entity = entity;
         self.selection_occlusion.entity = entity;
     }
-    pub fn set_paper_ink(&mut self, paper_ink: bool) {
-        self.paper_ink = paper_ink;
+    // The face and its outline snap independently to the rasterizer's
+    // subpixel grid. Bound that error in physical pixels, then project
+    // it onto the incident surface only. Keep f64 visibility unbiased.
+    fn stroke_raster_tolerance(&self) -> f64 {
+        if self.gpu_edge_occlusion { 1. / (128. * self.pixels_per_point) } else { 0. }
     }
     pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
         self.pixels_per_point = f64::from(pixels_per_point).max(0.01);
@@ -1393,7 +1412,6 @@ impl Mesh {
         mesh.agent_effects = self.agent_effects.clone();
         mesh.display = self.display.clone();
         mesh.pixels_per_point = self.pixels_per_point;
-        mesh.paper_ink = self.paper_ink;
         mesh.gpu_edge_occlusion = self.gpu_edge_occlusion;
         mesh.record_annotation_occluders = self.record_annotation_occluders;
         mesh.clip_stroke_footprints = self.clip_stroke_footprints;
@@ -1651,9 +1669,11 @@ impl Mesh {
                 let normal = DVec2::new(-direction.y, direction.x);
                 let fringe = (normal.x.abs() + normal.y.abs()) / self.pixels_per_point;
                 let offset = normal * (width + fringe) * 0.5;
+                let tolerance = self.stroke_raster_tolerance();
                 surfaces
                     .iter()
-                    .map(|surface| surface.gradient.dot(offset).abs())
+                    .map(|surface| surface.gradient.dot(offset).abs()
+                        + tolerance * surface.gradient.abs().element_sum())
                     .fold(0_f64, f64::max)
                     + 4. * f64::from(f32::EPSILON)
             });
@@ -1714,6 +1734,7 @@ impl Mesh {
             } else {
                 (&[(0, 1.), (0, -1.), (1, 1.), (1, -1.)], &[0, 1, 2, 2, 1, 3])
             };
+        let raster_tolerance = if surfaces.is_empty() { 0. } else { self.stroke_raster_tolerance() };
         if self.clip_stroke_footprints && depths.iter().all(|&z| z > 0. && z < 1.) {
             // Clipping just the centerline leaves corners of a wide or oblique
             // selection strip protruding across the foreground edge. Clip each
@@ -1744,6 +1765,7 @@ impl Mesh {
                     a,
                     n,
                     color,
+                    raster_tolerance,
                 );
             }
             return;
@@ -1777,10 +1799,6 @@ impl Mesh {
                 }
             }
         }
-        // Rasterization snaps triangle positions to the GPU's subpixel grid.
-        // Separately tessellated faces and their ink strips can then disagree
-        // about the depth of the same sloping plane by a fraction of a pixel.
-        let raster_tolerance = if self.paper_ink { 1. / (128. * self.pixels_per_point) } else { 0. };
         let color = color.to_array();
         for &(endpoint, lateral) in strip {
             let p = [a, b][endpoint] + n * lateral;
@@ -1807,9 +1825,14 @@ impl Mesh {
         a: DVec2,
         n: DVec2,
         color: Color32,
+        raster_tolerance: f64,
     ) {
+        let raster_origin = origin - DVec3::Z * (raster_tolerance * gradient.abs().element_sum());
         for polygon in self.visible_stroke_polygons_with_depth(polygon, origin, gradient, self.gpu_edge_occlusion) {
-            self.emit_stroke_polygon(&polygon, origin, gradient, a, n, color);
+            self.emit_stroke_geometry(&polygon, raster_origin, gradient, a, n, color, None);
+            if color.a() == 255 && self.record_annotation_occluders {
+                self.queue_annotation_polygon(&polygon, origin, gradient);
+            }
         }
     }
 
@@ -2522,7 +2545,7 @@ impl Mesh {
 // A hierarchy rejects whole groups of faces by position and depth. Queries
 // subtract hidden spans immediately and stop once the edge is fully hidden.
 #[derive(Default)]
-struct Occlusion {
+pub(crate) struct Occlusion {
     entity: Option<u64>,
     outline_order: bool,
     // Workers share the completed hierarchy. Mutations occur only while
@@ -2710,7 +2733,7 @@ impl Occlusion {
         self.line_cursor = 0;
     }
 
-    fn insert(&mut self, points: [DVec3; 3]) {
+    pub(crate) fn insert(&mut self, points: [DVec3; 3]) {
         let index = self.insertion_cursor.unwrap_or(self.triangles.len());
         if self
             .triangles
@@ -2953,6 +2976,12 @@ impl Occlusion {
     #[cfg(test)]
     fn visible_polygons(&mut self, polygon: Vec<DVec2>, depth: f64) -> Vec<Vec<DVec2>> {
         self.visible_surface_polygons(polygon, DVec3::new(0., 0., depth), DVec2::ZERO)
+    }
+
+    /// Clip an annotation triangle against this view's foreground surfaces.
+    pub(crate) fn visible_triangle(&mut self, triangle: [DVec3; 3]) -> Vec<Vec<DVec2>> {
+        let Some(gradient) = depth_gradient(triangle) else { return Vec::new(); };
+        self.visible_surface_polygons(triangle.map(DVec3::truncate).into(), triangle[0], gradient)
     }
 
     fn visible_surface_polygons(
@@ -7859,7 +7888,7 @@ pub struct EntityState {
     pub locked: bool,
     pub context: Option<u64>,
     pub entity_hidden: bool,
-    pub object_hidden: bool,
+    pub hidden_object: Option<u64>,
     pub geometry_hidden: bool,
     pub tag_hidden: bool,
     pub tag_color: Option<[u8; 3]>,
@@ -7868,8 +7897,12 @@ pub struct EntityState {
 impl EntityState {
     pub fn displayed(self, d: &benchup_core::DisplaySettings) -> bool {
         !self.tag_hidden
-            && (!self.object_hidden || d.hidden_objects)
+            && (self.hidden_object.is_none() || d.hidden_objects)
             && (!self.geometry_hidden || d.hidden_geometry)
+    }
+
+    pub fn hidden_wireframe_owner(self) -> Option<u64> {
+        self.hidden_object.filter(|_| !self.tag_hidden && !self.geometry_hidden)
     }
 }
 
@@ -7988,14 +8021,16 @@ impl EntityCache {
         let mut current = id;
         let mut hidden = false;
         let mut locked = false;
-        let mut object_hidden = false;
+        let mut hidden_object = None;
         let mut geometry_hidden = false;
         let mut tag_hidden = false;
         let mut tag_color = None;
         let mut context = None;
         loop {
             hidden |= self.hidden.contains(&current);
-            object_hidden |= self.hidden.contains(&current) && model.objects.contains_key(&current);
+            if hidden_object.is_none() && self.hidden.contains(&current) && model.objects.contains_key(&current) {
+                hidden_object = Some(current);
+            }
             geometry_hidden |=
                 self.hidden.contains(&current) && !model.objects.contains_key(&current);
             if let Some(tag) = model
@@ -8019,7 +8054,7 @@ impl EntityCache {
         EntityState {
             hidden: hidden || tag_hidden,
             entity_hidden: hidden,
-            object_hidden,
+            hidden_object,
             geometry_hidden,
             tag_hidden,
             tag_color,
@@ -8203,7 +8238,7 @@ impl EntityCache {
             .unwrap_or_else(|| EntityState {
                 hidden: self.hidden.contains(&id),
                 entity_hidden: self.hidden.contains(&id),
-                object_hidden: false,
+                hidden_object: None,
                 geometry_hidden: self.hidden.contains(&id),
                 tag_hidden: false,
                 tag_color: None,

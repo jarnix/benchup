@@ -113,7 +113,7 @@ fn joinery_rail_only_shows_select_and_orbit_and_remembers_clicks() {
 }
 
 #[test]
-fn shaping_rail_only_shows_select_and_orbit_and_remembers_clicks() {
+fn shaping_rail_places_profiles_and_tools_after_navigation_and_remembers_clicks() {
     check_navigation_rail(MainSection::Shaping);
 }
 
@@ -137,14 +137,26 @@ fn check_navigation_rail(section: MainSection) {
             _ => None,
         })
         .collect();
-    assert_eq!(labels, [Tool::Select.label(), Tool::Orbit.label()]);
+    let mut choices = vec![(Tool::Select, None), (Tool::Orbit, None)];
+    if section == MainSection::Shaping {
+        choices.extend(router::SHAPING_PROFILES.map(|profile| (Tool::Router, Some(profile))));
+        choices.extend([Tool::Router, Tool::Arc, Tool::Freehand, Tool::Circle, Tool::PushPull]
+            .map(|tool| (tool, None)));
+    } else {
+        assert!(rail.width() < design_rail.width());
+    }
+    let expected: Vec<_> = choices.iter().map(|(tool, profile)|
+        profile.map_or_else(|| tool.label(), |p| p.label())).collect();
+    assert_eq!(labels, expected);
     assert_eq!(rail.center(), design_rail.center());
-    assert!(rail.width() < design_rail.width());
     let mut storage = MemoryStorage::default();
-    for tool in [Tool::Orbit, Tool::Select] {
-        let button = harness.label_in(tool.label(), rail);
+    // Change the initial selection so even the first click must be saved.
+    harness.app.set_tool(Tool::Orbit);
+    for ((tool, profile), label) in choices.into_iter().zip(expected) {
+        let button = harness.label_in(label, rail);
         harness.click(button);
         assert_eq!(harness.app.tool, tool);
+        assert_eq!(harness.app.shaping_brush_profile(), profile);
         assert_eq!(harness.app.rail_groups, design_groups);
         assert!(!harness.app.project.modified);
         harness.app.persist_inspector_changes(&harness.ctx, Some(&mut storage), false);
@@ -152,8 +164,11 @@ fn check_navigation_rail(section: MainSection) {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, section);
         assert_eq!(restored.tool, tool);
-        assert_eq!(restored.joinery.orbit, section == MainSection::Joinery && tool == Tool::Orbit);
-        assert_eq!(restored.router.shaping_orbit, section == MainSection::Shaping && tool == Tool::Orbit);
+        assert_eq!(restored.shaping_brush_profile(), profile);
+        if matches!(tool, Tool::Select | Tool::Orbit) {
+            assert_eq!(restored.joinery.orbit, section == MainSection::Joinery && tool == Tool::Orbit);
+            assert_eq!(restored.router.shaping_orbit, section == MainSection::Shaping && tool == Tool::Orbit);
+        }
         assert_eq!(restored.rail_groups, design_groups);
     }
     harness.app.main_section = MainSection::Design;

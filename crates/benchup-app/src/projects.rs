@@ -245,7 +245,11 @@ impl BenchUpApp {
         path: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
-        if self.project.start_open { self.main_section = MainSection::Design; }
+        if let Some(section) = self.deferred_section.take() {
+            self.main_section = section;
+        } else if self.project.start_open {
+            self.main_section = MainSection::Design;
+        }
         self.project.start_open = false;
         self.reset_image_project();
         self.router_editor = Default::default();

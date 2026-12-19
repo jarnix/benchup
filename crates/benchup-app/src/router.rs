@@ -130,14 +130,15 @@ fn profile_selector(ui: &mut egui::Ui, current: &mut Profile, shaping: bool) -> 
             Profile::Groove,
             Profile::Bead,
         ];
-        let mut result = profile_grid(ui, current, true, &SHAPING_PROFILES);
+        // Quick profiles already live in the Shaping rail. Keep the other bits here.
+        let mut result = ProfileInteraction::default();
         sidebar::inspector_section(
             ui,
             tr!("shaping.more_profiles"),
             "shaping/more_profiles",
             false,
             |ui| {
-                result.activated |= profile_grid(ui, current, true, &other).activated;
+                result = profile_grid(ui, current, true, &other);
             },
         );
         return result;
@@ -959,8 +960,9 @@ impl BenchUpApp {
                 ui.text_weak(&id.name);
             }
             ui.separator();
+        } else {
+            ui.text_label(tr!("router.profile"));
         }
-        ui.text_label(tr!("router.profile"));
         let interaction = profile_selector(ui, &mut settings.profile, shaping);
         if shaping {
             ui.separator();

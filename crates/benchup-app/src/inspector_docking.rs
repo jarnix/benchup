@@ -2578,14 +2578,64 @@ mod tests {
             app.joinery_sidebar.dock_section(Editor, InspectorSide::Left, DropTarget {
                 pane: 0, side: Side::Center, index: 1, preview: Rect::NOTHING,
             });
+            app.joinery_sidebar.dock_section(Contacts, InspectorSide::Right, DropTarget {
+                pane: 0, side: Side::Center, index: 0, preview: Rect::NOTHING,
+            });
+            set_section_open(&ctx, Contacts.key(), true);
+            app.joinery.contacts_search = "rail".into();
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushes > flushes);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert!(!Outliner.visible(()));
-            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints, Editor, Contacts]]);
+            assert!(!Outliner.visible(true));
+            assert!(!Contacts.visible(true));
+            assert_eq!(restored.joinery_sidebar.areas(InspectorSide::Left), [vec![Outliner, Joints, Editor]]);
+            assert!(restored.joinery_sidebar.is_empty(InspectorSide::Right));
+            assert_eq!(restored.joinery.contacts_search, "rail");
+            assert_eq!(restored.footer_list(InspectorSide::Left), Some(Contacts));
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
+        }
+
+        #[test]
+        fn joinery_empty_project_collapses_only_the_editor_split_and_preserves_its_state() {
+            use crate::app::joinery_stage::JoinerySection::{Contacts, Editor, Joints, Outliner};
+            let saved = SidebarDocking {
+                left: Some(DockLayout::Split {
+                    id: 1, horizontal: false, ratio: 0.4,
+                    first: Box::new(DockLayout::stack(&[Outliner, Editor])),
+                    second: Box::new(DockLayout::Stack { id: 2, sections: vec![Joints, Contacts] }),
+                }),
+                right: Some(DockLayout::stack(&[])),
+            };
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            let ctx = egui::Context::default();
+            app.switch_main_section(MainSection::Joinery, &ctx);
+            app.joinery_sidebar = SidebarLayout::restore_stage(&saved);
+            set_section_open(&ctx, Editor.key(), false);
+            for has_geometry in [false, true, false] {
+                if has_geometry { crate::test_ui::add_part(&mut app.doc.model); }
+                else { app.doc.model = Model::default(); }
+                let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                    app.joinery_stage_sidebars(ui);
+                    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.));
+                    let mut panes = Vec::new();
+                    let side = InspectorSide::Left;
+                    let visibility = app.joinery_sidebar.visibility;
+                    app.joinery_sidebar.dock_mut(side).panes(ui, side, rect, &mut panes, false, visibility);
+                    if has_geometry {
+                        assert_eq!(panes.len(), 2);
+                        assert_eq!(panes[0].sections, [Editor]);
+                        assert_eq!(panes[1].sections, [Joints]);
+                    } else {
+                        assert_eq!(panes.len(), 1);
+                        assert_eq!(panes[0].sections, [Joints]);
+                        assert_eq!(panes[0].rect, rect);
+                    }
+                });
+                assert_eq!(app.joinery_sidebar.saved(), saved);
+                assert_eq!(remembered_section_open(&ctx, Editor.key()), Some(false));
+            }
         }
 
         #[test]
@@ -2597,10 +2647,10 @@ mod tests {
                     id: 1,
                     horizontal: false,
                     ratio: 0.4,
-                    first: Box::new(DockLayout::stack(&[History, CrossSection, Outliner])),
+                    first: Box::new(DockLayout::stack(&[Tools, History, CrossSection, Outliner])),
                     second: Box::new(DockLayout::Stack {
                         id: 2,
-                        sections: vec![Editor, Tools, Estimate],
+                        sections: vec![Editor, Estimate],
                     }),
                 }),
             };
@@ -2612,7 +2662,7 @@ mod tests {
                 layout.dock_mut(side).panes(ui, side, rect, &mut panes, false, ());
                 assert_eq!(panes.len(), 1);
                 assert_eq!(panes[0].rect, rect);
-                assert_eq!(panes[0].sections, [Editor, Tools, Estimate]);
+                assert_eq!(panes[0].sections, [Editor, Estimate]);
             });
             assert_eq!(layout.saved(), saved);
         }

@@ -497,6 +497,8 @@ pub struct BenchUpApp {
     doc_epoch: u64,
     project: projects::Project,
     main_section: MainSection,
+    // An automatic fallback on an empty project isn't a new section preference.
+    deferred_section: Option<MainSection>,
     section_selection_dirty: bool,
     pending_theme: Option<egui::Theme>,
     screenshot: screenshot_dialog::ScreenshotDialog,
@@ -746,6 +748,7 @@ impl BenchUpApp {
                 ..Default::default()
             },
             main_section: MainSection::default(),
+            deferred_section: None,
             section_selection_dirty: false,
             pending_theme: None,
             screenshot: screenshot_dialog::ScreenshotDialog::default(),
@@ -911,6 +914,7 @@ impl BenchUpApp {
         }
     }
     fn changed(&mut self, ctx: &egui::Context) {
+        self.ensure_section_available(ctx);
         self.document_model_frame = None;
         self.document_model_dirty = true;
         self.project.modified = true;
@@ -1070,10 +1074,25 @@ impl BenchUpApp {
         self.navigate_context(parent, ctx);
     }
     fn finish_context_state_edit(&mut self, label: &str, before: Model, ctx: &egui::Context) {
+        self.finish_context_state_edit_with_selection(label, before, ctx, None);
+    }
+
+    fn finish_context_state_edit_with_selection(
+        &mut self,
+        label: &str,
+        before: Model,
+        ctx: &egui::Context,
+        keep_hidden: Option<u64>,
+    ) {
         if let Err(message) = self.doc.model.synchronize_edit_context() {
             self.doc.model = before;
             self.say(ctx, message);
         } else {
+            if let Some(id) = keep_hidden {
+                self.doc.section_selections.entry(self.main_section.selection_key().into())
+                    .or_default().hidden_in_inspector.insert(id);
+                self.section_selection_dirty = true;
+            }
             self.finish_edit(label, before, ctx);
         }
     }
@@ -1108,8 +1127,12 @@ impl BenchUpApp {
         self.measurement = None;
         self.modeling = None;
         self.reset_axis_locks_after_action();
+        self.prune_inspector_hidden_selections();
+        let model = &self.doc.model;
+        let kept = self.doc.section_selections.get(self.main_section.selection_key())
+            .map(|saved| &saved.hidden_in_inspector);
         self.selected.retain(|id| {
-            self.doc.model.entity_in_context(*id) == Some(*id) && !self.doc.model.is_hidden(*id)
+            Self::selection_can_restore(model, *id, kept)
         });
         if geometry_changed {
             self.changed(ctx);
@@ -1175,6 +1198,7 @@ impl BenchUpApp {
             });
             self.selected.clear();
             self.hover = None;
+            self.prune_inspector_hidden_selections();
             self.changed(ctx);
             self.persist_edit();
         }
@@ -3701,7 +3725,10 @@ impl BenchUpApp {
                     egui::vec2(width, height - 2. * GROUP_PADDING),
                 );
                 x = rect.right();
-                let button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                if !self.section_available(button) {
+                    button_ui.disable();
+                }
                 let response = button_ui.interact(
                     rect,
                     ui.make_persistent_id(("main_section", button)),
@@ -3760,7 +3787,10 @@ impl BenchUpApp {
             } else {
                 rect.center()
             };
-            let foreground = if selected || response.hovered() {
+            // These icons and labels use the parent painter, outside button_ui.
+            let foreground = if !self.section_available(button) {
+                ui.visuals().disable(controls.muted)
+            } else if selected || response.hovered() {
                 controls.ink
             } else {
                 controls.muted
@@ -4155,6 +4185,11 @@ impl BenchUpApp {
             };
             ui.text_strong(title);
             ui.text_label(tool.instructions());
+            if self.main_section == MainSection::Shaping
+                && matches!(tool, Tool::Arc | Tool::Circle | Tool::Freehand | Tool::PushPull)
+            {
+                ui.text_weak(tr!("shaping.cut_outline"));
+            }
         })
     }
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
@@ -4440,7 +4475,7 @@ impl BenchUpApp {
         let visibility = if hidden {
             (tr!("context_menu.unhide"), "eye", ContextAction::Unhide)
         } else {
-            (tr!("context_menu.hide"), "eye_closed", ContextAction::Hide)
+            (tr!("context_menu.hide"), "eye_closed", ContextAction::HideFromInspector)
         };
         let actions = [
             (
@@ -4978,6 +5013,7 @@ impl BenchUpApp {
             && self.selected_part_id() == part
         {
             self.context_action(ui.ctx(), action);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -5123,7 +5159,17 @@ impl BenchUpApp {
             self.construction_snap(pos, start, constraint).or(base)
         }
     }
+    fn rendered_joint_pose(&self) -> Option<renderer::JointPose> {
+        self.scene_cache.joint_pose.filter(|pose|
+            self.tool == Tool::Orbit && self.joinery_edit_members() == Some(pose.members))
+    }
+
     fn pick_at(&mut self, pixel: DVec2, size: DVec2, include_faces: bool) -> Option<u64> {
+        if let Some(pose) = self.rendered_joint_pose() {
+            return self.render_picking_cache.joint_hit(
+                &self.render_face_cache, &self.render_entity_cache, self.doc.camera.ray(pixel, size), pose,
+            ).map(|(member, _)| member);
+        }
         if self.doc.display.guides
             && matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale | Tool::Erase)
             && let Some(id) = selection::pick_guide(&self.doc.model, &self.doc.camera, size, pixel, 8.)
@@ -5542,6 +5588,13 @@ impl BenchUpApp {
         let point = dv(pos - self.viewport.min);
         let size = dv(self.viewport.size());
         let ray = self.doc.camera.ray(point, size);
+        if let Some(pose) = self.rendered_joint_pose() {
+            let surface = self.render_picking_cache.joint_hit(
+                &self.render_face_cache, &self.render_entity_cache, ray, pose,
+            ).map(|(_, point)| point);
+            self.doc.camera.zoom_to_surface(scroll * self.general_settings.mouse_zoom_speed(), point, size, surface);
+            return;
+        }
         let (faces, entities, picking) = if !self.doc.model.has_machining() && self.doc.model.connections.is_empty() {
             self.prepare_picking();
             (&self.face_cache, &self.entity_cache, &self.picking_cache)
@@ -6232,8 +6285,10 @@ impl BenchUpApp {
         show_live_snap: bool,
         axis_lock_bar: Option<Rect>,
     ) {
-        self.scene_cache.joint_offset = None;
+        self.scene_cache.joint_pose = None;
+        self.scene_cache.detail_pose = None;
         let evaluated = self.history_preview.is_some()
+            || (self.tool == Tool::Orbit && self.joinery_edit_members().is_some())
             || self
                 .modeling
                 .as_ref()
@@ -6345,6 +6400,7 @@ impl BenchUpApp {
                 .and_then(|edit| edit.preview.as_ref())
                 .unwrap_or(&self.doc.model)
         });
+        let source_stock = model;
         let evaluated = !model.connections.is_empty() || !model.routes.is_empty();
         if evaluated {
             #[cfg(not(target_arch = "wasm32"))]
@@ -6371,16 +6427,17 @@ impl BenchUpApp {
         let detail = (self.main_section == MainSection::Joinery && self.tool == Tool::Orbit && committed)
             .then(|| self.joinery_edit_members()).flatten().and_then(|members|
                 joinery::detail_view(ui.ctx(), model, &self.doc.model, members,
-                    self.joinery_depth_axis(), self.joinery_dialog.separation > 0., machining_revision.or(source_revision)?, joint_preview.clone()));
+                    self.joinery_depth_axis(), machining_revision.or(source_revision)?, joint_preview.clone()));
         // Solid detail uses the resident renderer's per-owner vertex translation.
         // Translucent faces and section cuts need the precision renderer's depth ordering.
         let display = &self.doc.display;
         let solid_detail = detail.is_some() && !display.x_ray && !display.section_cuts
             && !display.section_planes && !display.back_edges && !display.fog && !display.hidden_geometry
             && matches!(display.face_style, benchup_core::FaceStyle::Shaded | benchup_core::FaceStyle::Materials);
-        self.scene_cache.joint_offset = detail.as_ref().filter(|_| solid_detail)
-            .zip(self.joinery_edit_members()).map(|(detail, members)|
-                (members[0], detail.travel * self.joinery_dialog.separation));
+        self.scene_cache.detail_pose = detail.as_ref().map(|d|
+            (d.stock, d.pose(self.joinery_dialog.separation)));
+        self.scene_cache.joint_pose = detail.as_ref().map(|detail|
+            detail.pose(if solid_detail { self.joinery_dialog.separation } else { 0. }));
         let pose = detail.as_ref().map(|d| if solid_detail { d.model.clone() }
             else { d.posed(ui.ctx(), self.joinery_dialog.separation) });
         let model = pose.as_deref().unwrap_or(model);
@@ -6394,7 +6451,7 @@ impl BenchUpApp {
                 self.render_model.update(model)
             };
         let empty_selection = BTreeSet::new();
-        let selected = if self.history_preview.is_some() || solid_detail {
+        let source_selection = if self.history_preview.is_some() || solid_detail {
             &empty_selection
         } else {
             &self.selected
@@ -6402,7 +6459,7 @@ impl BenchUpApp {
         // Translate stock selection through cached machining provenance. The
         // document keeps its original IDs. Faces resolve to the machined solid;
         // routed edges retain their original path and endpoint controls.
-        let rendered_selection = model.routing_appearance.selection_entities(selected);
+        let rendered_selection = model.routing_appearance.selection_entities(source_selection);
         let selected = &rendered_selection;
         let mut rendered_hover = model.routing_appearance.render_entities(&self.outliner_hover);
         if self.history_preview.is_none() && self.tool != Tool::Router
@@ -6422,6 +6479,14 @@ impl BenchUpApp {
             .unwrap_or(model_revision);
         self.entity_cache.update_for_revision(model, cache_revision);
         let entities = &self.entity_cache;
+        let hidden_wireframes: BTreeSet<_> = if background && !self.doc.display.hidden_objects {
+            source_selection.intersection(&model.hidden).copied().filter(|&id| {
+                model.objects.contains_key(&id) && entities.get(id).context == Some(id)
+                    && Self::inspector_hidden_part(model, id)
+            }).collect()
+        } else {
+            BTreeSet::new()
+        };
         let joinery_parts = self.joinery_edit_members().map(|members| members.map(|id|
             model.expand_entities(&BTreeSet::from([id]))));
         let stage_joint = self.main_section == MainSection::Joinery && joinery_parts.is_some();
@@ -6476,12 +6541,15 @@ impl BenchUpApp {
         } else {
             self.render_model.visible_bounds()
         };
+        let routed = !model.routing_appearance.faces.is_empty();
         let surface_catalog = (display.face_style == benchup_core::FaceStyle::Materials
             && !display.color_by_tag
-            && joinery_parts.is_none()
-            && self.render_model.has_assigned_stock())
+            && (self.render_model.has_assigned_stock() || routed))
             .then(|| surface_appearance::Catalog::for_viewport(
                 ui.ctx(), &self.general_settings.stock, &self.time_estimates,
+                (self.main_section == MainSection::Joinery || routed)
+                    .then_some((model_revision, source_stock)),
+                self.main_section,
             ));
         if background {
             crate::environment::paint(&p, rect, camera, display, ui.visuals().dark_mode, self.doc.display.shadows);
@@ -6506,6 +6574,7 @@ impl BenchUpApp {
             });
         let reference_bounds = self.general_settings.volume.visible
             .then(|| self.general_settings.volume.bounds());
+        let highlight_routes = self.main_section == MainSection::Shaping && routed;
         let key = ((self.modeling.is_none() || self.tool == Tool::Scale)
             && self.grain_anchor.is_none()
             && self.paste_preview.is_none()
@@ -6513,7 +6582,7 @@ impl BenchUpApp {
                 || matches!(self.tool, Tool::TapeMeasure | Tool::Protractor))
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
-            stage_joint, joinery_members: self.joinery_edit_members(),
+            stage_joint, highlight_routes, joinery_members: self.joinery_edit_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -6530,6 +6599,7 @@ impl BenchUpApp {
             reference_bounds,
             tool: self.tool,
             selected: selected.clone(),
+            hidden_wireframes: hidden_wireframes.clone(),
             hover,
             outliner_hover: rendered_hover.clone(),
             erasing: match &self.gesture {
@@ -6624,7 +6694,6 @@ impl BenchUpApp {
             mesh.reference_image_depth_bounds(model);
             mesh.set_pixels_per_point(ui.ctx().pixels_per_point());
             mesh.set_display(display);
-            mesh.set_paper_ink(!background && display.face_style == benchup_core::FaceStyle::HiddenLine);
             mesh.enable_gpu_edge_occlusion();
             mesh.set_annotation_occlusion_enabled(
                 !model.dimensions.is_empty()
@@ -6714,23 +6783,14 @@ impl BenchUpApp {
                 let entity = entities.get(face.id);
                 let cached = self.face_cache.get(face.id);
                 let normal = cached.normal;
-                let tag_color = entity.tag_color;
                 let outliner_hover = entities.in_set(face.id,&rendered_hover);
                 let erasing_face = erasing.is_some_and(|ids| {
                     entity.context.is_some_and(|id| ids.contains(&id))
                 });
-                let surface = (entity.context.is_some() && !erasing_face
-                    && !display.x_ray && !entity.entity_hidden
-                    && (!move_x_ray || selected_entities.contains(&face.id))
-                    && !model.face_colors.contains_key(&face.id))
-                    .then(|| materials.for_face(face.id)).flatten();
-                let rgb = if display.color_by_tag {
-                    tag_color.as_ref()
-                } else if display.face_style == benchup_core::FaceStyle::Materials {
-                    model.face_colors.get(&face.id)
-                } else {
-                    None
-                };
+                let show_finish = entity.context.is_some() && !erasing_face
+                    && (!display.x_ray || self.main_section == MainSection::Joinery) && !entity.entity_hidden
+                    && (!move_x_ray || selected_entities.contains(&face.id));
+                let (surface, rgb) = materials.appearance(face.id, display, highlight_routes, show_finish);
                 let material = if display.face_style == benchup_core::FaceStyle::HiddenLine {
                     let bg = display.background;
                     Color32::from_rgb(bg[0], bg[1], bg[2])
@@ -6739,13 +6799,7 @@ impl BenchUpApp {
                         < 0.
                 {
                     faces.back
-                } else if model.routing_appearance.faces.contains(&face.id) {
-                    let [r, g, b] = benchup_core::router::CUT_COLOR;
-                    Color32::from_rgb(r, g, b)
-                } else if let Some(rgb) = rgb {
-                    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
-                } else if let Some(surface) = surface {
-                    let [r, g, b] = surface.color;
+                } else if let Some([r, g, b]) = rgb {
                     Color32::from_rgb(r, g, b)
                 } else {
                     faces.front
@@ -6853,17 +6907,29 @@ impl BenchUpApp {
             for selected_pass in [false, true] {
                 if selected_pass {
                     mesh.begin_selected_edges();
-                    if selected_entities.is_empty() { continue; }
+                    if selected_entities.is_empty() && hidden_wireframes.is_empty() { continue; }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 let style_profile = viewport_benchmark::scope("edge_styles");
                 let mut edge_draws = Vec::new();
-                for e in renderer::stroke_edges(model)
-                    .filter(|e| entities.get(e.id).displayed(display))
-                    .filter(|e| selected_entities.contains(&e.id) == selected_pass)
-                {
+                let mut wireframe_draws = Vec::new();
+                for e in renderer::stroke_edges(model) {
                     let entity = entities.get(e.id);
+                    if !entity.displayed(display) {
+                        if selected_pass && !hidden_wireframes.is_empty()
+                            && entity.hidden_wireframe_owner().is_some_and(|owner| hidden_wireframes.contains(&owner))
+                        {
+                            let (a, b) = model.points(e);
+                            wireframe_draws.push(renderer::EdgeDraw {
+                                id: e.id, key: (e.a.min(e.b), e.a.max(e.b)), points: [a, b],
+                                width: 3., color: ACCENT, back: false, visible: true,
+                                overlay: display.x_ray || display.face_style == benchup_core::FaceStyle::Wireframe,
+                            });
+                        }
+                        continue;
+                    }
                     let selected = selected_entities.contains(&e.id);
+                    if selected != selected_pass { continue; }
                     let emphasized = emphasized_entities.contains(&e.id);
                     if stage_joint && !emphasized { continue; }
                     let root = entity.context;
@@ -6940,6 +7006,9 @@ impl BenchUpApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 drop(style_profile);
                 mesh.draw_edges(&edge_draws, display.extensions, display.endpoints);
+                if !wireframe_draws.is_empty() {
+                    mesh.draw_edges(&wireframe_draws, false, false);
+                }
             }
             self.add_route_selection(&mut mesh, camera, model, colors.accent, colors.green);
             self.add_drawing_preview(&mut mesh, camera, ui);
@@ -7869,6 +7938,23 @@ impl BenchUpApp {
         }
     }
 
+    fn section_available(&self, section: MainSection) -> bool {
+        // Parts counts every object in the project, independent of the current
+        // outliner filters, visibility and edit context. Loose geometry isn't a part.
+        section.has_modeling_tools() || !self.doc.model.objects.is_empty()
+    }
+
+    fn ensure_section_available(&mut self, ctx: &egui::Context) {
+        if !self.section_available(self.main_section) {
+            let previous = self.main_section;
+            self.switch_main_section(MainSection::Design, ctx);
+            self.deferred_section = Some(previous);
+        } else if !self.doc.model.objects.is_empty() {
+            // Creating the first part enables the tabs without switching away from Design.
+            self.deferred_section = None;
+        }
+    }
+
     fn switch_main_section(&mut self, section: MainSection, ctx: &egui::Context) {
         if !self.switch_section_selection(section, false) {
             return;
@@ -7886,6 +7972,10 @@ impl BenchUpApp {
 
     /// Explicit commands such as Duplicate need the source parts in the destination.
     fn switch_section_selection(&mut self, section: MainSection, carry_selection: bool) -> bool {
+        if !self.section_available(section) {
+            return false;
+        }
+        self.deferred_section = None;
         if section == self.main_section {
             return false;
         }
@@ -7894,6 +7984,7 @@ impl BenchUpApp {
         if !self.doc.section_selections.contains_key(source.selection_key()) {
             self.remember_section_selection();
         }
+        self.component_library_open = false;
         self.main_section = section;
         self.section_selection_dirty = true;
         self.outliner_anchor = None;
@@ -7911,9 +8002,15 @@ impl BenchUpApp {
         self.document_model_frame = None;
         // Opening Cut List from Design for the first time scopes the report to its parts.
         let initial_cut_scope = source == MainSection::Design && section == MainSection::CutList;
-        if !carry_selection && !self.restore_section_selection() && !initial_cut_scope {
-            self.selected.clear();
-            self.doc.model.edit_context = None;
+        if carry_selection || !self.restore_section_selection() {
+            if carry_selection || initial_cut_scope {
+                // The inspector's hidden selection belongs to the source section.
+                let saved = &self.doc.section_selections[source.selection_key()];
+                self.selected.retain(|id| !saved.hidden_in_inspector.contains(id));
+            } else {
+                self.selected.clear();
+                self.doc.model.edit_context = None;
+            }
         }
         if source == MainSection::Joinery || section == MainSection::Joinery {
             self.joinery_dialog = Default::default();
@@ -7955,7 +8052,7 @@ impl BenchUpApp {
             benchup_core::document::SectionSelection {
                 selected: self.doc.selection.clone(),
                 context: self.doc.selection_context,
-                view: None,
+                ..Default::default()
             }
         });
         saved.view = Some(view);
@@ -7989,6 +8086,11 @@ impl BenchUpApp {
     }
 
     fn restore_initial_section_selection(&mut self) {
+        // Resolve the destination before applying the new project's saved selection.
+        if !self.section_available(self.main_section) {
+            self.deferred_section = Some(self.main_section);
+            self.main_section = MainSection::Design;
+        }
         self.section_selection_dirty = false;
         // Legacy projects store only the active selection, with no section keys.
         if !self.doc.section_selections.is_empty() && !self.restore_section_selection() {
@@ -7997,6 +8099,7 @@ impl BenchUpApp {
             self.doc.model.edit_context = None;
             self.selected.clear();
         }
+        self.prune_inspector_hidden_selections();
         self.restore_section_view();
     }
 
@@ -8006,37 +8109,72 @@ impl BenchUpApp {
         };
         self.doc.selection.clone_from(&saved.selected);
         self.doc.selection_context = saved.context;
-        self.selected = Self::restore_document_selection(&mut self.doc);
+        self.selected = Self::restore_selection(&mut self.doc, Some(self.main_section));
         true
     }
 
     fn restore_document_selection(doc: &mut Document) -> BTreeSet<u64> {
+        Self::restore_selection(doc, None)
+    }
+
+    fn restore_selection(doc: &mut Document, section: Option<MainSection>) -> BTreeSet<u64> {
         doc.selection_context = doc.selection_context.filter(|id| {
             doc.model.objects.contains_key(id)
                 && !doc.model.is_locked(*id)
                 && !doc.model.is_hidden(*id)
         });
         doc.model.edit_context = doc.selection_context;
-        doc.selection.retain(|id| {
-            doc.model.entity_in_context(*id) == Some(*id) && !doc.model.is_hidden(*id)
-        });
+        let kept = section.and_then(|section| doc.section_selections.get(section.selection_key()))
+            .map(|saved| &saved.hidden_in_inspector);
+        doc.selection.retain(|id| Self::selection_can_restore(&doc.model, *id, kept));
         doc.selection.clone()
+    }
+
+    fn inspector_hidden_part(model: &Model, id: u64) -> bool {
+        model.hidden.contains(&id)
+            && model.objects.contains_key(&id)
+            && !model.is_tag_hidden(id)
+            && model.parent(id).is_none_or(|parent| !model.is_entity_hidden(parent))
+    }
+
+    fn selection_can_restore(model: &Model, id: u64, kept: Option<&BTreeSet<u64>>) -> bool {
+        model.entity_in_context(id) == Some(id)
+            && (!model.is_hidden(id)
+                || kept.is_some_and(|ids| ids.contains(&id)) && Self::inspector_hidden_part(model, id))
+    }
+
+    fn prune_inspector_hidden_selections(&mut self) {
+        let model = &self.doc.model;
+        let active = self.main_section.selection_key();
+        for (key, saved) in &mut self.doc.section_selections {
+            let context = if key == active { model.edit_context } else { saved.context };
+            let count = saved.hidden_in_inspector.len();
+            saved.hidden_in_inspector.retain(|&id| {
+                Self::inspector_hidden_part(model, id) && model.parent(id) == context
+            });
+            self.section_selection_dirty |= count != saved.hidden_in_inspector.len();
+        }
     }
 
     /// Keep project-specific selection out of the reusable inspector preferences.
     fn sync_selection(&mut self) -> bool {
+        let key = self.main_section.selection_key();
+        if let Some(saved) = self.doc.section_selections.get_mut(key) {
+            let count = saved.hidden_in_inspector.len();
+            saved.hidden_in_inspector.retain(|id| self.selected.contains(id));
+            self.section_selection_dirty |= count != saved.hidden_in_inspector.len();
+        }
         let desired = self.shared_selection_to_remember().unwrap_or(&self.selected);
         if !self.section_selection_dirty && self.doc.selection == *desired
             && self.doc.selection_context == self.doc.model.edit_context
         {
             return false;
         }
+        let kept = self.doc.section_selections.get(key).map(|saved| &saved.hidden_in_inspector);
         let selection: BTreeSet<_> = desired
             .iter()
             .copied()
-            .filter(|id| {
-                self.doc.model.entity_in_context(*id) == Some(*id) && !self.doc.model.is_hidden(*id)
-            })
+            .filter(|id| Self::selection_can_restore(&self.doc.model, *id, kept))
             .collect();
         let changed = self.section_selection_dirty || self.doc.selection != selection
             || self.doc.selection_context != self.doc.model.edit_context;
@@ -8142,6 +8280,7 @@ impl eframe::App for BenchUpApp {
                 return;
             }
         }
+        self.ensure_section_available(&ctx);
         self.sync_material_tools();
         self.keyboard(&ctx);
         if self.project.blocked() || self.screenshot.open {

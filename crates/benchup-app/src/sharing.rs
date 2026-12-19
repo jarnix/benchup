@@ -402,12 +402,12 @@ impl BenchUpApp {
         self.doc.name = doc.name;
         self.doc.history = doc.history;
         self.doc.shared_project = doc.shared_project;
-        self.sharing.desired.retain(|id| {
-            self.doc.model.entity_in_context(*id) == Some(*id) && !self.doc.model.is_hidden(*id)
-        });
-        self.sharing.confirmed.retain(|id| {
-            self.doc.model.entity_in_context(*id) == Some(*id) && !self.doc.model.is_hidden(*id)
-        });
+        self.prune_inspector_hidden_selections();
+        let kept = self.doc.section_selections.get(self.main_section.selection_key())
+            .map(|saved| &saved.hidden_in_inspector);
+        let restorable = |id: &u64| Self::selection_can_restore(&self.doc.model, *id, kept);
+        self.sharing.desired.retain(restorable);
+        self.sharing.confirmed.retain(restorable);
         self.selected = self.sharing.desired.clone();
         self.doc.selection = self.sharing.desired.clone();
         self.doc.selection_context = self.doc.model.edit_context;

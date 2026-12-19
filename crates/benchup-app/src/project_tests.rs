@@ -250,6 +250,7 @@ fn section_views_open_legacy_joinery_with_a_separate_starting_view_for_shaping()
 fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
     let ctx = egui::Context::default();
     let mut doc = Document::default();
+    crate::test_ui::add_part(&mut doc.model);
     let sections: Vec<_> = MainSection::NUMBERED.into_iter().chain(MainSection::PLANNING)
         .enumerate().map(|(i, section)| {
             let start = DVec3::Y * i as f64;
@@ -708,6 +709,7 @@ fn invalid_import_keeps_current_geometry_selection_and_history() {
 #[test]
 fn cutting_plan_section_defaults_to_selection_and_keeps_project_actions_available() {
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    crate::test_ui::add_part(&mut app.doc.model);
     assert!(app.project.cutting_plan_layout.allow_rotation);
     app.prepare_cut_report(CutReport::CuttingPlan);
     assert_eq!(app.main_section, MainSection::CutList);
@@ -722,6 +724,7 @@ fn cutting_plan_section_defaults_to_selection_and_keeps_project_actions_availabl
 fn cutting_plan_remembers_scope_and_falls_back_when_no_parts_are_selected() {
     let ctx = egui::Context::default();
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    crate::test_ui::add_part(&mut app.doc.model);
     app.project.cutting_plan_selection_preference = Some(true);
     app.prepare_cut_report(CutReport::CuttingPlan);
     assert!(!app.cut_report_selection());

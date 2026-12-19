@@ -60,13 +60,13 @@ impl DockSection for ShapingSection {
 
     // Keep hidden sections in saved layouts so existing splits and section order survive.
     fn visible(self, _: ()) -> bool {
-        !matches!(self, Self::Outliner | Self::History | Self::CrossSection)
+        !matches!(self, Self::Outliner | Self::Tools | Self::History | Self::CrossSection)
     }
 
     fn default_open(self) -> bool {
         matches!(
             self,
-            Self::Tools | Self::Editor | Self::Routes | Self::Estimate
+            Self::Editor | Self::Routes | Self::Estimate
         )
     }
 
@@ -115,7 +115,7 @@ impl SectionContents<ShapingSection> for BenchUpApp {
             ShapingSection::Estimate => self.shaping_estimate_contents(ui),
             ShapingSection::History => self.history_contents(ui),
             ShapingSection::CrossSection => self.section_controls(ui),
-            ShapingSection::Tools => self.shaping_tools(ui),
+            ShapingSection::Tools => {} // Retired, kept for saved layouts.
         }
     }
 
@@ -132,49 +132,21 @@ impl SectionContents<ShapingSection> for BenchUpApp {
 }
 
 impl BenchUpApp {
-    fn shaping_tools(&mut self, ui: &mut egui::Ui) {
-        let [roundover, chamfer, cove, ogee] = router::SHAPING_PROFILES;
-        let choices = [
-            (Tool::Router, Some(roundover)),
-            (Tool::Router, Some(chamfer)),
-            (Tool::Router, Some(cove)),
-            (Tool::Router, Some(ogee)),
-            (Tool::Router, None),
-            (Tool::Arc, None),
-            (Tool::Freehand, None),
-            (Tool::Circle, None),
-            (Tool::PushPull, None),
-        ];
-        let brush = self.shaping_brush_profile();
-        workshop_controls::tile_grid(ui, &choices, |ui, (tool, profile), size| {
-            let selected = self.tool == tool && (tool != Tool::Router || brush == profile);
-            let label = profile.map_or_else(|| tool.label(), |profile| profile.label());
-            let tile = workshop_controls::tile(ui, label, selected, size, |ui, rect, ink| {
-                if let Some(profile) = profile {
-                    router::profile_tile_icon(ui.painter(), rect, profile, ink);
-                } else {
-                    icons::rail_tool(ui.painter(), rect, tool, ink);
-                }
-            });
-            let hint = if profile.is_some() {
-                tr!("shaping.apply_profile")
-            } else {
-                tool.instructions()
-            };
-            if tile.on_hover_text(hint).clicked() {
-                self.set_tool(tool);
-                self.router.brush = profile.is_some();
-                if let Some(profile) = profile {
-                    self.shaping_profile_choice(profile, ui.ctx());
-                }
-            }
-        });
-        ui.text_weak(tr!("shaping.cut_outline"));
-    }
-
     fn shaping_routes(&mut self, ui: &mut egui::Ui) {
         if self.doc.model.routes.is_empty() {
-            ui.text_weak(tr!("shaping.no_routes"));
+            if !self.shaping_filter.trim().is_empty() {
+                ui.text_weak(tr!("shaping.no_matches"));
+            } else if !self.model_has_list_geometry() {
+                crate::empty_state::EmptyState::empty_parts().show(ui);
+            } else {
+                crate::empty_state::EmptyState::new(tr!("shaping.no_routes"), tr!("router.click_edges"))
+                    .show_with_actions(ui, 1, |ui| {
+                        if ui.button(tr!("sidebar.choose_edge")).clicked() {
+                            self.set_tool(Tool::Router);
+                            self.router.brush = false;
+                        }
+                    });
+            }
             return;
         }
         let revision = self.document_revision(ui.ctx());

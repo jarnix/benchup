@@ -736,12 +736,33 @@ impl SectionView {
 pub struct SectionSelection {
     pub selected: BTreeSet<u64>,
     pub context: Option<u64>,
+    /// Objects kept selected after Hide in this section's inspector.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_in_inspector: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<SectionView>,
 }
 
+/// Commercial details are scoped to the project, including its exported copies.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuoteDetails {
+    pub reference: String,
+    pub client_email: String,
+    pub issuer_email: String,
+    pub description: String,
+    pub validity: String,
+    pub payment: String,
+    pub notes: String,
+}
+impl QuoteDetails {
+    fn is_empty(&self) -> bool { self == &Self::default() }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
+    #[serde(default, skip_serializing_if = "QuoteDetails::is_empty")]
+    pub quote: QuoteDetails,
     #[serde(default)]
     pub drawings: DrawingSet,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -784,6 +805,7 @@ fn enabled() -> bool {
 impl Default for Document {
     fn default() -> Self {
         Self {
+            quote: QuoteDetails::default(),
             drawings: DrawingSet::default(),
             project_id: None,
             shared_project: None,
@@ -808,6 +830,7 @@ impl Document {
     /// the original import in history on every mouse click.
     pub fn checkpoint(&self, base_model: &Model, base_history: &History) -> DocumentCheckpoint {
         let metadata = Self {
+            quote: self.quote.clone(),
             drawings: self.drawings.clone(),
             shared_project: self.shared_project.clone(),
             project_author: self.project_author.clone(),

@@ -19,8 +19,10 @@ struct Camera {
     edge_normal: vec4<f32>,
     marker_fill: vec4<f32>,
     scale_pivot: vec4<f32>,
-    scale_factors: vec4<f32>,
-    joint_offset: vec4<f32>,
+    scale_factors: vec3<f32>,
+    joint_first: u32,
+    joint_offset: vec3<f32>,
+    joint_second: u32,
     agent_effect: vec4<f32>,
     volume_low: vec4<f32>,
     volume_high: vec4<f32>,
@@ -55,7 +57,8 @@ fn preview_factors(state: u32) -> vec3<f32> {
         camera.scale_pivot.w > 0.0 && (state&1u)!=0u);
 }
 fn preview_point(point: vec3<f32>, state: u32, owner: u32) -> vec3<f32> {
-    let offset = select(vec3<f32>(0.0), camera.joint_offset.xyz, owner != 0u && owner == u32(camera.joint_offset.w));
+    let sign = select(0.0, 1.0, owner == camera.joint_first) - select(0.0, 1.0, owner == camera.joint_second);
+    let offset = camera.joint_offset * select(0.0, sign, owner != 0u);
     return offset + select(point, camera.scale_pivot.xyz + (point-camera.scale_pivot.xyz)*camera.scale_factors.xyz,
         camera.scale_pivot.w > 0.0 && (state&1u)!=0u);
 }
@@ -218,11 +221,8 @@ fn face_depth_offset(a: vec3<f32>, normal: vec3<f32>, inward: vec3<f32>, clip: v
     // The face and its ink strip snap independently to the rasterizer's
     // subpixel grid. Account for that screen-space error on the incident
     // plane; hidden_center still tests the original, unbiased centerline.
-    var raster_error = 0.0;
-    if camera.flags.z != 0.0 {
-        let ndc_per_pixel = 2.0 / (camera.viewport.xy * camera.viewport.z);
-        raster_error = dot(abs(plane.xy / plane.z), ndc_per_pixel) / 128.0;
-    }
+    let ndc_per_pixel = 2.0 / (camera.viewport.xy * camera.viewport.z);
+    let raster_error = dot(abs(plane.xy / plane.z), ndc_per_pixel) / 128.0;
     return vec2<f32>(depth_offset - raster_error, 1.0);
 }
 @vertex
@@ -234,10 +234,7 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     @location(10) color: vec4<f32>, @location(11) width: f32, @location(12) faces: vec4<u32>, @location(13) interaction: vec2<u32>,
     @builtin(vertex_index) vertex: u32) -> Output {
     let state=interaction_state(interaction);
-    let factors=preview_factors(state);
-    let transformed_a=preview_point(world_a,state,interaction.x);
-    var a = camera.matrix * vec4<f32>(transformed_a,1.0);
-    var b = camera.matrix * vec4<f32>(preview_point(world_b,state,interaction.x),1.0);
+    let wireframe = width == -3.0;
     var output: Output;
     let stroke_active=(state&35u)!=0u;
     let outside=camera.interaction.y!=0u && (state&4u)==0u;
@@ -248,8 +245,8 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     else if (state&16u)!=0u {edge_color=vec4<f32>(90.0/255.0,133.0/255.0,176.0/255.0,1.0);}
     else if (state&1u)!=0u {edge_color=camera.edge_selected;}
     else if (state&2u)!=0u {edge_color=select(camera.edge_hovered,camera.edge_selected,(camera.interaction.w&1u)!=0u && (state&8u)==0u);}
-    output.color = target_color(edge_color);
-    output.stamp = agent_stamp(interaction);
+    output.color = target_color(select(edge_color, camera.edge_selected, wireframe));
+    output.stamp = select(agent_stamp(interaction), -1.0, wireframe);
     output.clip = vec3<f32>(0.0,0.0,1.0);
     output.center = vec3<f32>(0.0);
     output.faces = faces;
@@ -259,8 +256,12 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     // direct hover can reveal it; selecting the containing object cannot.
     if width == -2.0 && (slot_state(interaction.y)&1u)==0u && camera.interaction.x!=interaction.y {return output;}
     if (state&64u)!=0u && (camera.interaction.w&4u)==0u {return output;}
-    // Negative widths mark annotations, independent of the Edges option.
+    // Annotation and hidden selection strokes are independent of the Edges option.
     if width>=0.0 && camera.interaction.z==0u && camera.interaction.y==0u && !stroke_active {return output;}
+    let factors=preview_factors(state);
+    let transformed_a=preview_point(world_a,state,interaction.x);
+    var a = camera.matrix * vec4<f32>(transformed_a,1.0);
+    var b = camera.matrix * vec4<f32>(preview_point(world_b,state,interaction.x),1.0);
     if a.z < 0.0 && b.z < 0.0 { return output; }
     if a.z < 0.0 { a = mix(a,b,a.z/(a.z-b.z)); }
     if b.z < 0.0 { b = mix(b,a,b.z/(b.z-a.z)); }
@@ -268,7 +269,7 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     if dot(screen_delta,screen_delta) < 0.01 { return output; }
     let normal = normalize(vec2<f32>(-screen_delta.y,screen_delta.x));
     let fringe = (abs(normal.x) + abs(normal.y)) / camera.viewport.z;
-    let stroke_width=select(select(abs(width),3.0,stroke_active),1.0,outside);
+    let stroke_width=select(select(abs(width),3.0,stroke_active),1.0,outside && !wireframe);
     let radius = (stroke_width + fringe) * 0.5;
     let offsets = array<vec2<f32>,12>(
         vec2<f32>(0.0,1.0),vec2<f32>(0.0,0.0),vec2<f32>(1.0,1.0),

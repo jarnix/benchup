@@ -12,7 +12,7 @@ pub(super) enum JoinerySection {
 }
 
 impl DockSection for JoinerySection {
-    type Visibility = ();
+    type Visibility = bool;
     const SECTIONS: &'static [Self] = &[Self::Outliner, Self::Editor, Self::Joints, Self::Contacts];
     const ID_SALT: &'static str = "joinery_stage";
 
@@ -39,8 +39,16 @@ impl DockSection for JoinerySection {
     }
 
     // Keep the serialized variant so old split layouts can be restored.
-    fn visible(self, _: ()) -> bool {
-        self != Self::Outliner
+    fn visible(self, has_geometry: bool) -> bool {
+        match self {
+            Self::Editor => has_geometry,
+            Self::Joints => true,
+            Self::Outliner | Self::Contacts => false,
+        }
+    }
+
+    fn reserve_empty_side(has_geometry: bool) -> bool {
+        has_geometry
     }
 
     fn default_open(self) -> bool {
@@ -67,6 +75,19 @@ impl DockSection for JoinerySection {
 }
 
 impl SectionContents<JoinerySection> for BenchUpApp {
+    fn stage_visibility(&self) -> bool {
+        self.model_has_list_geometry()
+    }
+
+    fn scrolls_own_body(&self, section: JoinerySection, size: Vec2) -> bool {
+        section == JoinerySection::Editor && self.joinery_edit_members().is_some()
+            && size.y >= 250. && size.x >= 220.
+    }
+
+    fn footer_list(&self, side: InspectorSide) -> Option<JoinerySection> {
+        (side == InspectorSide::Left).then_some(JoinerySection::Contacts)
+    }
+
     fn context_title(&self, section: JoinerySection) -> Option<String> {
         if section != JoinerySection::Editor {
             return None;
@@ -90,7 +111,7 @@ impl SectionContents<JoinerySection> for BenchUpApp {
 
     fn sidebar_list(&self, section: JoinerySection) -> Option<sidebar::SidebarList<Self>> {
         if section == JoinerySection::Contacts {
-            // Contact discovery runs only when the section opens.
+            // Reuse the contact count computed by the list or a new joint draft.
             return Some(sidebar::SidebarList::new(section, self.cached_contact_count(), |app: &mut Self| {
                 sidebar::ListSearch::new("joinery_stage/contacts/search", tr!("design.find_part"), &mut app.joinery.contacts_search)
             }));
@@ -135,7 +156,7 @@ impl SectionContents<JoinerySection> for BenchUpApp {
                 ui.spacing_mut().item_spacing.y = 6.;
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(4, 0))
-                    .show(ui, |ui| self.wood_joinery_contents(ui));
+                    .show(ui, |ui| self.wood_joinery_panel(ui, fill_pane));
             }
         }
     }

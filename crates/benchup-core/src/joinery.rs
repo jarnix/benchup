@@ -14,6 +14,9 @@ pub use stock_frame::JoineryFrame;
 #[path = "joinery_trim.rs"]
 mod trimming;
 use trimming::trim_excess;
+#[path = "joinery_validation.rs"]
+mod validation;
+pub use validation::{JointDefect, JointFault};
 #[path = "joinery_slots.rs"]
 mod slots;
 #[cfg(test)]
@@ -396,21 +399,6 @@ impl Model {
                 [a, b]
             })
             .collect())
-    }
-
-    /// Measure actual overlap of two machined tenons inside their uncut receiver.
-    pub fn tenons_collide(&self, stock: &Model, first: u64, other: u64, receiver: u64) -> bool {
-        let a = self.copy_entities(&[first].into_iter().collect());
-        let b = self.copy_entities(&[other].into_iter().collect());
-        let c = stock.copy_entities(&[receiver].into_iter().collect());
-        let volume = || -> Result<bool,&'static str> {
-            let frame = Frame::new(&[&a,&b,&c])?;
-            let intersection = csg::apply(solids::import(&a,frame)?,solids::import(&b,frame)?,Boolean::Intersect,frame.epsilon)?;
-            if intersection.is_empty() {return Ok(false);}
-            let inside = csg::apply(intersection,solids::import(&c,frame)?,Boolean::Intersect,frame.epsilon)?;
-            Ok(csg::volume(&inside).abs() > frame.epsilon.powi(3)*8.)
-        };
-        volume().unwrap_or(false)
     }
 
     /// Build a small, capped inspection snapshot of already machined boards.

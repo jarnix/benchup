@@ -23,6 +23,37 @@ pub(super) fn orient(camera: &mut Camera) {
     camera.pitch = 26_f64.to_radians();
 }
 
+// The fixed camera looks toward the three positive faces of each stock box.
+const FACES: [[usize; 4]; 3] = [[1, 3, 7, 5], [2, 3, 7, 6], [4, 5, 7, 6]];
+
+struct Board {
+    corners: [DVec3; 8],
+    bounds: Rect,
+    depth: f64,
+    active: bool,
+}
+
+/// Portion of a selected face whose ray to the eye crosses a nearer face.
+/// Clip in stock coordinates, so a long rail can pass both in front of and
+/// behind a post regardless of the order of their centres.
+fn covered(face: &[DVec3; 4], cover: &Board, axis: usize, eye: DVec3) -> Vec<DVec3> {
+    let [lo, hi] = [cover.corners[0], cover.corners[7]];
+    let distance = |p: DVec3| (hi[axis] - p[axis]) / eye[axis];
+    if face.iter().all(|&p| distance(p) <= 0.) {
+        return Vec::new();
+    }
+    let mut polygon = grid::clip_polygon(face, distance);
+    for edge in [(axis + 1) % 3, (axis + 2) % 3] {
+        let at_cover = |p: DVec3| p[edge] + eye[edge] * distance(p);
+        polygon = grid::clip_polygon(&polygon, |p| at_cover(p) - lo[edge]);
+        polygon = grid::clip_polygon(&polygon, |p| hi[edge] - at_cover(p));
+        if polygon.len() < 3 {
+            break;
+        }
+    }
+    polygon
+}
+
 fn plan(model: &Model, key: Key) -> Plan {
     let mut camera = Camera::default();
     orient(&mut camera);
@@ -42,53 +73,83 @@ fn plan(model: &Model, key: Key) -> Plan {
             continue;
         }
         if let Some((lo, hi)) = model.selection_bounds(&BTreeSet::from([id])) {
-            let corners: [Pos2; 8] = std::array::from_fn(|n| {
-                project(DVec3::new(
+            let corners = std::array::from_fn(|n| {
+                DVec3::new(
                     if n & 1 == 0 { lo.x } else { hi.x },
                     if n & 2 == 0 { lo.y } else { hi.y },
                     if n & 4 == 0 { lo.z } else { hi.z },
-                ))
+                )
             });
-            for p in corners {
-                bounds.extend_with(p);
-            }
-            boards.push(((lo + hi).dot(toward_eye), id, corners));
+            let footprint = Rect::from_points(&corners.map(project));
+            bounds = bounds.union(footprint);
+            boards.push(Board {
+                corners,
+                bounds: footprint,
+                depth: (lo + hi).dot(toward_eye),
+                active: key.members.contains(&id),
+            });
         }
     }
     let scale = (key.rect.width() / bounds.width().max(0.001))
         .min(key.rect.height() / bounds.height().max(0.001));
     let screen = |p: Pos2| key.rect.center() + (p - bounds.center()) * scale;
     let mut mesh = egui::Mesh::default();
-    boards.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, id, corners) in boards {
-        let color = if key.members.contains(&id) {
-            Color32::from_rgb(188, 119, 68)
-        } else if key.dark {
-            Color32::from_rgb(130, 118, 99)
-        } else {
-            Color32::from_rgb(220, 210, 190)
-        };
-        for (face, shade) in [
-            ([1, 3, 7, 5], 0.76),
-            ([2, 3, 7, 6], 0.87),
-            ([4, 5, 7, 6], 1.),
-        ] {
-            let start = mesh.vertices.len() as u32;
-            for i in face {
-                mesh.colored_vertex(screen(corners[i]), color.linear_multiply(shade));
-            }
-            mesh.add_triangle(start, start + 1, start + 2);
-            mesh.add_triangle(start, start + 2, start + 3);
+    let mut draw = |polygon: &[DVec3], color| {
+        if polygon.len() < 3 {
+            return;
+        }
+        let start = mesh.vertices.len() as u32;
+        for &p in polygon {
+            mesh.colored_vertex(screen(project(p)), color);
+        }
+        for i in 2..polygon.len() as u32 {
+            mesh.add_triangle(start, start + i - 1, start + i);
+        }
+    };
+    let shaded = |base: Color32| [0.12, 0.065, 0.].map(|t| base.lerp_to_gamma(Color32::BLACK, t));
+    let stock = shaded(if key.dark {
+        Color32::from_rgb(130, 118, 99)
+    } else {
+        Color32::from_rgb(220, 210, 190)
+    });
+    let accent = shaded(if key.dark {
+        Color32::from_rgb(239, 151, 80)
+    } else {
+        Color32::from_rgb(188, 119, 68)
+    });
+    boards.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    let context = || boards.iter().filter(|b| !b.active);
+    for board in context() {
+        for (face, color) in FACES.into_iter().zip(stock) {
+            draw(&face.map(|i| board.corners[i]), color);
         }
     }
-    let marker = model.prepare_joinery(key.members).ok().map(|stock| {
-        let overlap = stock.overlap();
-        screen(project(
-            overlap
-                .frame
-                .world((overlap.bounds.0 + overlap.bounds.1) * 0.5),
-        ))
-    });
+    // Only the six selected faces need depth clipping, once per cached plan.
+    // Precompose one layer of wood over the accent. Opaque replacement keeps
+    // stacked boards from dimming the selection with every additional layer.
+    for board in boards.iter().filter(|b| b.active) {
+        for (indices, color) in FACES.into_iter().zip(accent) {
+            let face = indices.map(|i| board.corners[i]);
+            draw(&face, color);
+            for other in context().filter(|b| b.bounds.intersects(board.bounds)) {
+                for (axis, tint) in stock.into_iter().enumerate() {
+                    let patch = covered(&face, other, axis, toward_eye);
+                    draw(&patch, color.lerp_to_gamma(tint, 0.48));
+                }
+            }
+        }
+    }
+    let marker = (boards.iter().filter(|b| b.active).count() == 2)
+        .then(|| model.prepare_joinery(key.members).ok())
+        .flatten()
+        .map(|stock| {
+            let overlap = stock.overlap();
+            screen(project(
+                overlap
+                    .frame
+                    .world((overlap.bounds.0 + overlap.bounds.1) * 0.5),
+            ))
+        });
     Plan {
         key,
         mesh: Arc::new(mesh),
@@ -131,6 +192,74 @@ impl BenchUpApp {
             ui.painter()
                 .circle_stroke(point, 5., Stroke::new(2., ACCENT));
             ui.painter().circle_filled(point, 2., ACCENT);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Resolve the cached triangle colours in submission order, just as egui
+    // does. The inset must not depend on how many layers hide the same point.
+    fn sample(plan: &Plan, point: Pos2) -> Color32 {
+        let mut result = Color32::TRANSPARENT;
+        for indices in plan.mesh.triangles() {
+            let [a, b, c] = indices.map(|i| plan.mesh.vertices[i as usize]);
+            let side = |p: Pos2, q: Pos2| (q - p).rot90().dot(point - p);
+            let signs = [side(a.pos, b.pos), side(b.pos, c.pos), side(c.pos, a.pos)];
+            if signs.iter().all(|&s| s > 0.) || signs.iter().all(|&s| s < 0.) {
+                result = a.color;
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn location_distinguishes_front_and_occluded_stock_without_accumulating_layers() {
+        for dark in [false, true] {
+            let (app, _, members) = super::super::tests::fixture();
+            let mut model = app.doc.model;
+            let key = Key {
+                revision: 1,
+                members,
+                dark,
+                rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(188., 110.)),
+            };
+            let base = plan(&model, key.clone());
+            let marker = base.marker.unwrap();
+            let mut camera = Camera::default();
+            orient(&mut camera);
+            let eye = (camera.eye() - camera.target).normalize();
+            let pair = model.copy_entities(&BTreeSet::from(members));
+            let behind = model.paste_entities(&pair, -eye);
+            let front = model.paste_entities(&pair, eye);
+            let one = plan(&model, key.clone());
+            let next = model.paste_entities(&pair, eye * 2.);
+            let two = plan(&model, key.clone());
+            model.hidden.extend(front);
+            model.hidden.extend(next);
+            let only_behind = plan(&model, key.clone());
+            for view in [&one, &two, &only_behind] {
+                assert!(view.marker.unwrap().distance(marker) < 0.001);
+                assert!(view.mesh.vertices.iter().all(|v| v.color.a() == 255));
+            }
+            // Sample a point on each member away from the overlapping ends.
+            for sign in [-1., 1.] {
+                let p = marker + egui::vec2(sign * 38., -sign * 10.);
+                let visible = sample(&base, p);
+                let covered = sample(&one, p);
+                assert_ne!(visible, Color32::TRANSPARENT);
+                assert_ne!(visible, covered);
+                assert_eq!(sample(&two, p), covered);
+                assert_eq!(sample(&only_behind, p), visible);
+                assert!(covered.r() > covered.b() + 45, "accent lost: {covered:?}");
+            }
+            model.hidden.extend(behind);
+            model.hidden.insert(members[0]);
+            let hidden = plan(&model, key);
+            assert!(hidden.marker.is_none());
+            assert_eq!(hidden.mesh.vertices.len(), 12);
         }
     }
 }

@@ -22,6 +22,7 @@ pub(super) enum ContextAction {
     PasteInPlace,
     Delete,
     Hide,
+    HideFromInspector,
     Unhide,
     Lock,
     Unlock,
@@ -147,27 +148,41 @@ impl BenchUpApp {
                     ctx,
                 );
             }
-            Hide | Lock
+            Hide | HideFromInspector | Lock
                 if !locked
                     || (matches!(action, Lock)
                         && !self.doc.model.selection_locked(&self.selected)) =>
             {
+                let keep_hidden = if matches!(action, HideFromInspector) {
+                    let Some(id) = self.selected_part_id().filter(|&id| !self.doc.model.is_hidden(id)) else {
+                        return;
+                    };
+                    if !self.selected_part_edit_allowed(ctx) {
+                        return;
+                    }
+                    Some(id)
+                } else {
+                    None
+                };
                 let before = self.doc.model.clone();
-                if matches!(action, Hide) {
+                if matches!(action, Hide | HideFromInspector) {
                     self.doc.model.hidden.extend(&self.selected);
-                    self.selected.clear();
+                    if keep_hidden.is_none() {
+                        self.selected.clear();
+                    }
                     self.hover = None;
                 } else {
                     self.doc.model.locked.extend(&self.selected);
                 }
-                self.finish_context_state_edit(
-                    if matches!(action, Hide) {
+                self.finish_context_state_edit_with_selection(
+                    if matches!(action, Hide | HideFromInspector) {
                         tr!("context_menu.hide")
                     } else {
                         tr!("context_menu.lock")
                     },
                     before,
                     ctx,
+                    keep_hidden,
                 );
             }
             Unlock => {
@@ -333,7 +348,7 @@ impl BenchUpApp {
                 ContextAction::Copy | ContextAction::Duplicate => Some("copy"),
                 ContextAction::Paste | ContextAction::PasteInPlace => Some("paste"),
                 ContextAction::Delete => Some("delete"),
-                ContextAction::Hide => Some("eye_closed"),
+                ContextAction::Hide | ContextAction::HideFromInspector => Some("eye_closed"),
                 ContextAction::Unhide => Some("eye"),
                 ContextAction::Lock => Some("lock"),
                 ContextAction::Unlock => Some("unlock"),

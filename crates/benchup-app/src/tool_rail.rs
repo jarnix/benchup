@@ -1,4 +1,5 @@
 use super::*;
+use benchup_core::router::Profile;
 
 const BUTTON_SIZE: Vec2 = egui::vec2(64., 54.);
 const ITEM_GAP: f32 = 2.;
@@ -8,6 +9,15 @@ const FRAME_INSET: f32 = 7.;
 const SCROLLBAR_HEIGHT: f32 = 6.;
 const GROUP_HOVER_SECONDS: f64 = 0.4;
 const NAVIGATION_TOOLS: [Tool; 2] = [Tool::Select, Tool::Orbit];
+const SHAPING_TOOLS: [Tool; 5] = [
+    Tool::Router, Tool::Arc, Tool::Freehand, Tool::Circle, Tool::PushPull,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RailItem {
+    Tool(Tool),
+    Profile(Profile),
+}
 
 // Separate creation and navigation from modeling, then separate the utility tools.
 pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [3, 6];
@@ -86,10 +96,14 @@ impl MainSection {
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
-        if self.main_section.has_navigation_rail() {
-            return Self::rail_width(NAVIGATION_TOOLS.len(), 0);
+        match self.main_section {
+            MainSection::Joinery => Self::rail_width(NAVIGATION_TOOLS.len(), 0),
+            MainSection::Shaping => Self::rail_width(
+                NAVIGATION_TOOLS.len() + router::SHAPING_PROFILES.len() + SHAPING_TOOLS.len(),
+                1,
+            ),
+            _ => Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len()),
         }
-        Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len())
     }
 
     fn rail_width(tools: usize, separators: usize) -> f32 {
@@ -151,6 +165,11 @@ impl BenchUpApp {
                             MainSection::Shaping => "shaping/rail",
                             _ => "sidebar_left",
                         };
+                        let scroll_id = if self.main_section == MainSection::Shaping {
+                            scroll_key
+                        } else {
+                            "tool_scroll"
+                        };
                         let mut draw_tools = |ui: &mut egui::Ui| {
                             ui.horizontal(|ui| {
                                 if navigation {
@@ -179,7 +198,7 @@ impl BenchUpApp {
                             ui,
                             scroll_key,
                             egui::ScrollArea::horizontal()
-                                .id_salt("tool_scroll")
+                                .id_salt(scroll_id)
                                 .max_width(width)
                                 .scroll_bar_visibility(
                                     egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
@@ -507,10 +526,12 @@ impl BenchUpApp {
     fn navigation_rail_contents(&mut self, ui: &mut egui::Ui) {
         let content_left = ui.cursor().left();
         let selection = ui.painter().add(egui::Shape::Noop);
-        let current = self.tool;
-        for tool in NAVIGATION_TOOLS {
+        let shaping = self.main_section == MainSection::Shaping;
+        let current = self.shaping_brush_profile()
+            .map_or(RailItem::Tool(self.tool), RailItem::Profile);
+        let mut button = |ui: &mut egui::Ui, item: RailItem| {
             let (rect, response) = ui.allocate_exact_size(BUTTON_SIZE, Sense::click());
-            let active = current == tool;
+            let active = current == item;
             if active {
                 let rect = slide(
                     ui,
@@ -518,14 +539,55 @@ impl BenchUpApp {
                     content_left,
                     ("navigation_rail_selection", self.main_section),
                 );
-                ui.painter().set(
-                    selection,
-                    egui::Shape::rect_filled(rect, 10, ControlPalette::for_ui(ui).subtle),
-                );
+                let fill = if shaping {
+                    Palette::for_ui(ui).selected
+                } else {
+                    ControlPalette::for_ui(ui).subtle
+                };
+                ui.painter().set(selection, egui::Shape::rect_filled(rect, 10, fill));
             }
-            self.paint_rail_slot(ui, &response, tool, None, active, false);
-            if self.tool_tooltip(response, tool).clicked() {
-                self.set_tool(tool);
+            self.paint_rail_slot(ui, &response, item, None, active, false);
+            match item {
+                RailItem::Profile(profile) => {
+                    let response = if self.doc.display.tool_tooltips {
+                        response.on_hover_ui(|ui| {
+                            ui.text_strong(profile.label());
+                            ui.text_label(tr!("shaping.apply_profile"));
+                        })
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        self.set_tool(Tool::Router);
+                        self.router.brush = true;
+                        self.shaping_profile_choice(profile, ui.ctx());
+                    }
+                }
+                RailItem::Tool(tool) => {
+                    if self.tool_tooltip(response, tool).clicked() {
+                        self.set_tool(tool);
+                        if shaping && SHAPING_TOOLS.contains(&tool) {
+                            self.router.brush = false;
+                        }
+                    }
+                }
+            }
+        };
+        for tool in NAVIGATION_TOOLS {
+            button(ui, RailItem::Tool(tool));
+        }
+        if shaping {
+            let (_, rect) = ui.allocate_space(egui::vec2(SEPARATOR_WIDTH, BUTTON_SIZE.y));
+            ui.painter().vline(
+                rect.center().x,
+                rect.shrink2(egui::vec2(0., 6.)).y_range(),
+                Stroke::new(1., Palette::for_ui(ui).border),
+            );
+            for profile in router::SHAPING_PROFILES {
+                button(ui, RailItem::Profile(profile));
+            }
+            for tool in SHAPING_TOOLS {
+                button(ui, RailItem::Tool(tool));
             }
         }
     }
@@ -534,16 +596,22 @@ impl BenchUpApp {
         &self,
         ui: &egui::Ui,
         response: &egui::Response,
-        tool: Tool,
+        item: RailItem,
         group: Option<GroupKind>,
         active: bool,
         placeholder: bool,
     ) -> Color32 {
         let rect = response.rect;
-        let label = match group {
-            Some(GroupKind::Drawing) => tr!("sketch.tool"),
-            Some(GroupKind::Advanced) => tr!("tools.advanced"),
-            _ => tool.label(),
+        let (label, shortcut) = match item {
+            RailItem::Profile(profile) => (profile.label(), ""),
+            RailItem::Tool(tool) => {
+                let label = match group {
+                    Some(GroupKind::Drawing) => tr!("sketch.tool"),
+                    Some(GroupKind::Advanced) => tr!("tools.advanced"),
+                    _ => tool.label(),
+                };
+                (label, self.general_settings.tool_shortcut(tool))
+            }
         };
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -570,7 +638,9 @@ impl BenchUpApp {
                 egui::StrokeKind::Inside,
             );
         }
-        let color = if active || highlighted {
+        let color = if active && self.main_section == MainSection::Shaping {
+            colors.focus
+        } else if active || highlighted {
             colors.ink
         } else {
             colors.muted
@@ -579,9 +649,12 @@ impl BenchUpApp {
             ui,
             rect,
             label,
-            self.general_settings.tool_shortcut(tool),
+            shortcut,
             color,
-            |painter, icon| icons::rail_tool(painter, icon, tool, color),
+            |painter, icon| match item {
+                RailItem::Profile(profile) => router::profile_tile_icon(painter, icon, profile, color),
+                RailItem::Tool(tool) => icons::rail_tool(painter, icon, tool, color),
+            },
         );
         color
     }
@@ -620,7 +693,7 @@ impl BenchUpApp {
         let color = self.paint_rail_slot(
             ui,
             &response,
-            tool,
+            RailItem::Tool(tool),
             group.as_ref().map(|g| g.kind),
             active,
             placeholder,
