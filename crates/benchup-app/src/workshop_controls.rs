@@ -69,12 +69,40 @@ pub(super) fn tile(
         egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, label)
     });
     let colors = ControlPalette::for_ui(ui);
-    let ink = if selected || response.hovered() {
-        colors.ink
+    let (ink, fill, stroke) = if selected {
+        // Keep the workshop accent on hover. A heavier inset border distinguishes
+        // keyboard focus without changing the tile's size or hit target.
+        let accent = colors.focus;
+        let pressed = response.is_pointer_button_down_on();
+        let (ink, hover) = if ui.visuals().dark_mode {
+            (accent, Palette::for_ui(ui).selected)
+        } else {
+            // Increase contrast for the small label against the tinted surface.
+            (
+                accent.lerp_to_gamma(colors.ink, 0.23),
+                colors.surface.lerp_to_gamma(accent, 0.16),
+            )
+        };
+        let fill = if response.hovered() || pressed {
+            hover
+        } else {
+            colors.surface.lerp_to_gamma(hover, 0.65)
+        };
+        let width = if response.has_focus() || pressed {
+            2.
+        } else {
+            1.
+        };
+        (ink, fill, Stroke::new(width, accent))
     } else {
-        colors.muted
+        let (fill, stroke) = colors.choice(response.widget_state(), false);
+        let ink = if response.hovered() {
+            colors.ink
+        } else {
+            colors.muted
+        };
+        (ink, fill, stroke)
     };
-    let (fill, stroke) = colors.choice(response.widget_state(), selected);
     ui.painter()
         .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
     let mut job = egui::text::LayoutJob::simple(
@@ -238,4 +266,73 @@ pub(super) fn export_pdf_button(ui: &mut egui::Ui, enabled: bool) -> egui::Respo
     ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
         crate::modal::primary_button_with_icon(ui, tr!("common.export_pdf"), enabled, Some("export_pdf"))
     }).inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_ui::ContextExt as _;
+
+    #[test]
+    fn selected_workshop_tile_keeps_its_accent_on_hover_and_focus() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            ctx.set_theme(theme);
+            let colors = ControlPalette::new(theme == egui::Theme::Dark);
+            let mut center = Pos2::ZERO;
+            let mut paint = |events, focus: bool, enabled: bool| {
+                let output = ctx.run_test_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.add_enabled_ui(enabled, |ui| {
+                            let response =
+                                tile(ui, "Tool", true, egui::vec2(72., 64.), |_, _, _| {});
+                            center = response.rect.center();
+                            assert_eq!(response.enabled(), enabled);
+                            if focus {
+                                response.request_focus();
+                            }
+                        });
+                    },
+                );
+                let frame = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.rect.center() == center => {
+                            Some((r.fill, r.stroke))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let label = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == "Tool" => {
+                            Some(t.galley.job.sections[0].format.color)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                (center, frame, label)
+            };
+            let (pos, (fill, border), label) = paint(vec![], false, true);
+            assert_eq!(border, Stroke::new(1., colors.focus));
+            assert!(fill.r() > fill.g() && label.r() > label.g());
+            let (_, (hover, stroke), hovered_label) =
+                paint(vec![egui::Event::PointerMoved(pos)], true, true);
+            assert_eq!(stroke, border);
+            assert_eq!(hovered_label, label);
+            assert!(hover.r() > hover.g() && hover != fill);
+            let (_, (_, focused), _) = paint(vec![egui::Event::PointerGone], false, true);
+            assert_eq!(focused, Stroke::new(2., colors.focus));
+            let (_, (_, disabled), _) = paint(vec![], false, false);
+            assert!(disabled.color.a() < border.color.a());
+        }
+    }
 }
