@@ -86,6 +86,10 @@ pub(in super::super) trait SectionContents<S: DockSection> {
 
     fn stage_visibility(&self) -> S::Visibility { Default::default() }
 
+    fn stage_sidebars_open(&self) -> bool {
+        true
+    }
+
     /// A section with fixed controls can own the scroll area when it has a
     /// pane to itself. Stacks and drag previews retain normal dock scrolling.
     fn scrolls_own_body(&self, _section: S, _size: Vec2) -> bool { false }
@@ -1032,6 +1036,31 @@ impl<S: DockSection> SidebarLayout<S> {
     }
 }
 
+pub(in super::super) fn show_docked_sidebar(
+    ui: &mut egui::Ui,
+    panel: egui::Panel,
+    width: f32,
+    open: bool,
+    contents: impl FnOnce(&mut egui::Ui),
+) -> Option<Rect> {
+    let mut expanded = open;
+    panel
+        .exact_size(width)
+        .resizable(false)
+        .show_separator_line(true)
+        .frame(egui::Frame::new().fill(Palette::sidebar_fill(ui)))
+        .show_collapsible(ui, &mut expanded, |ui| {
+            if !open {
+                let opacity = ui.opacity();
+                ui.disable();
+                ui.set_opacity(opacity);
+            }
+            ui.spacing_mut().scroll.bar_outer_margin = 0.;
+            contents(ui);
+        })
+        .map(|panel| panel.response.rect)
+}
+
 impl<S: DockSection> SidebarLayout<S> {
     /// Shows a stage's docked left and right sidebars. Call it before the stage's
     /// central panel. `widths` holds the left and right sidebar widths shared with
@@ -1047,6 +1076,10 @@ impl<S: DockSection> SidebarLayout<S> {
         self.ensure_restored();
         self.visibility = host.stage_visibility();
         self.begin(ui);
+        let open = host.stage_sidebars_open();
+        if !open {
+            self.cancel_drag(ui.ctx());
+        }
         let footer_lists = SIDES.map(|side| {
             let section = host.footer_list(side)?;
             Some((section, host.sidebar_list(section)?))
@@ -1059,15 +1092,16 @@ impl<S: DockSection> SidebarLayout<S> {
         } else {
             0.
         };
+        let available = ui.available_width();
         let sizes = stage_side_widths(
-            ui.available_width(),
+            available,
             centre_min_width,
             shown[0].then_some(widths[0]),
             shown[1].then_some(widths[1]),
             empty_width,
         );
         let fill = Palette::sidebar_fill(ui);
-        let mut rects = [Rect::NOTHING; 2];
+        let mut rects = [None; 2];
         for (index, side) in SIDES.into_iter().enumerate() {
             if !shown[index] && empty_width == 0. {
                 continue;
@@ -1076,52 +1110,48 @@ impl<S: DockSection> SidebarLayout<S> {
                 InspectorSide::Left => egui::Panel::left((S::ID_SALT, "left_sidebar")),
                 InspectorSide::Right => egui::Panel::right((S::ID_SALT, "right_sidebar")),
             };
-            rects[index] = panel
-                .exact_size(sizes[index])
-                .resizable(false)
-                .show_separator_line(true)
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| {
-                    ui.spacing_mut().scroll.bar_outer_margin = 0.;
-                    let list = footer_lists[index].as_ref();
-                    if host.has_footer(side) || list.is_some() {
-                        let mut footer = egui::Panel::bottom((S::ID_SALT, side, "footer"))
-                            .resizable(false)
-                            .default_size(57.)
-                            .min_size(0.)
-                            .show_separator_line(true);
-                        let margin = if let Some((section, list)) = list {
-                            let margin = list.footer_margin(ui, *section);
-                            footer = footer.exact_size(list.footer_height(ui, *section, margin));
-                            margin
-                        } else {
-                            egui::Margin::symmetric(INSPECTOR_MARGIN + 6, 12)
-                        };
-                        footer.frame(egui::Frame::NONE.fill(fill).inner_margin(margin))
-                            .show(ui, |ui| {
-                                if let Some((section, list)) = list {
-                                    list.show_footer(ui, host, *section);
-                                } else {
-                                    workshop_controls::controls(ui);
-                                    ui.visuals_mut().disabled_alpha = 0.4;
-                                    ui.spacing_mut().interact_size.y = 32.;
-                                    host.section_footer(ui, side);
-                                }
-                            });
-                    }
-                    self.show_side(ui, side, host);
-                })
-                .response
-                .rect;
+            rects[index] = show_docked_sidebar(ui, panel, sizes[index], open, |ui| {
+                let list = footer_lists[index].as_ref();
+                if host.has_footer(side) || list.is_some() {
+                    let mut footer = egui::Panel::bottom((S::ID_SALT, side, "footer"))
+                        .resizable(false)
+                        .default_size(57.)
+                        .min_size(0.)
+                        .show_separator_line(true);
+                    let margin = if let Some((section, list)) = list {
+                        let margin = list.footer_margin(ui, *section);
+                        footer = footer.exact_size(list.footer_height(ui, *section, margin));
+                        margin
+                    } else {
+                        egui::Margin::symmetric(INSPECTOR_MARGIN + 6, 12)
+                    };
+                    footer.frame(egui::Frame::NONE.fill(fill).inner_margin(margin))
+                        .show(ui, |ui| {
+                            if let Some((section, list)) = list {
+                                list.show_footer(ui, host, *section);
+                            } else {
+                                workshop_controls::controls(ui);
+                                ui.visuals_mut().disabled_alpha = 0.4;
+                                ui.spacing_mut().interact_size.y = 32.;
+                                host.section_footer(ui, side);
+                            }
+                        });
+                }
+                self.show_side(ui, side, host);
+            });
         }
         self.finish(ui, host);
-        let maximum = (ui.available_width() + sizes[0] + sizes[1] - centre_min_width)
-            .clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
+        if !open {
+            return;
+        }
+        let maximum = (available - centre_min_width).clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
         for (index, side) in SIDES.into_iter().enumerate() {
             if !shown[index] {
                 continue;
             }
-            let rect = rects[index];
+            let Some(rect) = rects[index] else {
+                continue;
+            };
             let (edge, direction) = match side {
                 InspectorSide::Left => (rect.right(), 1.),
                 InspectorSide::Right => (rect.left(), -1.),

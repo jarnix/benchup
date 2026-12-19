@@ -4882,6 +4882,11 @@ impl BenchUpApp {
                 .default_height(560.)
                 .default_pos(egui::pos2(90., 120.))
                 .show(ui.ctx(), |ui| {
+                    if !self.inspector {
+                        let opacity = ui.opacity();
+                        ui.disable();
+                        ui.set_opacity(opacity);
+                    }
                     let rect = ui.available_rect_before_wrap();
                     let gap = if show_left && show_right { 8. } else { 0. };
                     let available = (rect.width() - gap).max(0.);
@@ -4946,21 +4951,13 @@ impl BenchUpApp {
         } else {
             preferred_width.clamp(MIN_INSPECTOR_WIDTH, maximum_width)
         };
-        let mut open = self.inspector;
-        let panel = panel
-            .exact_size(width)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(egui::Frame::new().fill(Palette::sidebar_fill(ui)))
-            .show_collapsible(ui, &mut open, |ui| {
-                ui.spacing_mut().scroll.bar_outer_margin = 0.;
-                self.sidebar_contents(ui, side);
-            });
-        let Some(panel) = panel.filter(|_| self.inspector && !empty) else {
+        let rect = sidebar::show_docked_sidebar(ui, panel, width, self.inspector, |ui| {
+            self.sidebar_contents(ui, side);
+        });
+        let Some(rect) = rect.filter(|_| self.inspector && !empty) else {
             // Keep the width budget stable while the visible portion changes.
             return width;
         };
-        let rect = panel.response.rect;
         let (edge, direction, preferred_width) = match side {
             InspectorSide::Left => (rect.right(), 1., &mut self.left_inspector_width),
             InspectorSide::Right => (rect.left(), -1., &mut self.inspector_width),
@@ -4988,11 +4985,6 @@ impl BenchUpApp {
     }
 
     fn sidebar_contents(&mut self, ui: &mut egui::Ui, side: sidebar::InspectorSide) {
-        if !self.inspector {
-            let opacity = ui.opacity();
-            ui.disable();
-            ui.set_opacity(opacity);
-        }
         let part = if side == sidebar::InspectorSide::Right {
             self.selected_part_id()
         } else {

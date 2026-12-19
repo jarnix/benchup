@@ -98,6 +98,10 @@ impl DockSection for ShapingSection {
 }
 
 impl SectionContents<ShapingSection> for BenchUpApp {
+    fn stage_sidebars_open(&self) -> bool {
+        self.inspector
+    }
+
     fn sidebar_list(&self, section: ShapingSection) -> Option<sidebar::SidebarList<Self>> {
         (section == ShapingSection::Routes).then(|| sidebar::SidebarList::new(
             section, self.doc.model.routes.len(), |app: &mut Self| sidebar::ListSearch::new(
@@ -229,12 +233,10 @@ impl BenchUpApp {
 
     pub(super) fn shaping_stage_sidebars(&mut self, ui: &mut egui::Ui) {
         self.reveal_router_section(ui.ctx());
-        if self.inspector {
-            let mut layout = std::mem::take(&mut self.shaping_sidebar);
-            let mut widths = [self.left_inspector_width, self.inspector_width];
-            layout.show_stage_sidebars(ui, &mut widths, 300., self);
-            self.shaping_sidebar = layout;
-            [self.left_inspector_width, self.inspector_width] = widths;
-        }
+        let mut layout = std::mem::take(&mut self.shaping_sidebar);
+        let mut widths = [self.left_inspector_width, self.inspector_width];
+        layout.show_stage_sidebars(ui, &mut widths, 300., self);
+        self.shaping_sidebar = layout;
+        [self.left_inspector_width, self.inspector_width] = widths;
     }
 }

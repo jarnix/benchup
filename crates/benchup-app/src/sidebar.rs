@@ -22,6 +22,7 @@ pub(super) use list_section::{ListSearch, SidebarList};
 mod docking;
 pub(super) use docking::{
     DockSection, InspectorLayout, InspectorSide, SectionContents, SidebarDocking, SidebarLayout,
+    show_docked_sidebar,
 };
 #[cfg(test)]
 pub(super) use docking::stage_side_widths;

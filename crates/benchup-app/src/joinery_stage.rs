@@ -75,6 +75,10 @@ impl DockSection for JoinerySection {
 }
 
 impl SectionContents<JoinerySection> for BenchUpApp {
+    fn stage_sidebars_open(&self) -> bool {
+        self.inspector
+    }
+
     fn stage_visibility(&self) -> bool {
         self.model_has_list_geometry()
     }
@@ -165,12 +169,10 @@ impl SectionContents<JoinerySection> for BenchUpApp {
 impl BenchUpApp {
     pub(super) fn joinery_stage_sidebars(&mut self, ui: &mut egui::Ui) {
         self.connection_sidebar_selection(ui.ctx());
-        if self.inspector {
-            let mut layout = std::mem::take(&mut self.joinery_sidebar);
-            let mut widths = [self.left_inspector_width, self.inspector_width];
-            layout.show_stage_sidebars(ui, &mut widths, 300., self);
-            self.joinery_sidebar = layout;
-            [self.left_inspector_width, self.inspector_width] = widths;
-        }
+        let mut layout = std::mem::take(&mut self.joinery_sidebar);
+        let mut widths = [self.left_inspector_width, self.inspector_width];
+        layout.show_stage_sidebars(ui, &mut widths, 300., self);
+        self.joinery_sidebar = layout;
+        [self.left_inspector_width, self.inspector_width] = widths;
     }
 }
