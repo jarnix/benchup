@@ -220,7 +220,7 @@ enum MainSection {
 
 impl MainSection {
     const NUMBERED: [Self; 3] = [Self::Design, Self::Joinery, Self::Shaping];
-    const PLANNING: [Self; 4] = [Self::CutList, Self::Estimate, Self::Plan, Self::Drawings];
+    const PLANNING: [Self; 3] = [Self::CutList, Self::Estimate, Self::Drawings];
     const BADGE_SIZE: f32 = 20.;
 
     fn label(self) -> &'static str {
@@ -530,6 +530,8 @@ pub struct BenchUpApp {
     outliner_anchor: Option<u64>,
     outliner_filter: String,
     shaping_filter: String,
+    sharp_edges_filter: String,
+    shaping_lists: shaping_stage::ShapingLists,
     parts_grouping: PartsGrouping,
     outliner_cache: sidebar::OutlinerCache,
     focus_outliner_search: bool,
@@ -779,6 +781,8 @@ impl BenchUpApp {
             outliner_anchor: None,
             outliner_filter: String::new(),
             shaping_filter: String::new(),
+            sharp_edges_filter: String::new(),
+            shaping_lists: Default::default(),
             parts_grouping: PartsGrouping::Shape,
             outliner_cache: Default::default(),
             focus_outliner_search: false,
@@ -3116,6 +3120,19 @@ impl BenchUpApp {
                     {
                         continue;
                     }
+                    if self.main_section == MainSection::Shaping && !modifiers.any() {
+                        match key {
+                            Key::ArrowUp | Key::ArrowDown => {
+                                self.step_shaping_feature(key == Key::ArrowDown, ctx);
+                                continue;
+                            }
+                            Key::Delete | Key::Backspace => {
+                                self.remove_shaping_feature(ctx);
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     if let Some(tool) = self.general_settings.tool_for_key(key) {
                         self.set_tool(tool);
                         continue;
@@ -3435,7 +3452,7 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui.add(Self::menu_item_button(ui, tr!("app.github"), None)).menu_activated() {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/regenova/benchup"));
+                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/zerobuck3d/benchup"));
                     ui.close();
                 }
                 ui.separator();
@@ -4023,8 +4040,12 @@ impl BenchUpApp {
             }
         } else if self.tool == Tool::PushPull && self.push_pull_new_faces {
             tr!("app.push_pull_new_faces_status")
+        } else if self.shaping_is_duplicating() {
+            tr!("shaping.place_duplicate")
         } else if self.shaping_brush_profile().is_some() {
             tr!("shaping.apply_profile")
+        } else if self.main_section == MainSection::Shaping && self.tool == Tool::Select {
+            tr!("shaping.select_hint")
         } else if self.tool == Tool::Rotate {
             self.rotation_status()
         } else if self.tool == Tool::Move {
@@ -4882,6 +4903,11 @@ impl BenchUpApp {
                 .default_height(560.)
                 .default_pos(egui::pos2(90., 120.))
                 .show(ui.ctx(), |ui| {
+                    if !self.inspector {
+                        let opacity = ui.opacity();
+                        ui.disable();
+                        ui.set_opacity(opacity);
+                    }
                     let rect = ui.available_rect_before_wrap();
                     let gap = if show_left && show_right { 8. } else { 0. };
                     let available = (rect.width() - gap).max(0.);
@@ -4946,21 +4972,13 @@ impl BenchUpApp {
         } else {
             preferred_width.clamp(MIN_INSPECTOR_WIDTH, maximum_width)
         };
-        let mut open = self.inspector;
-        let panel = panel
-            .exact_size(width)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(egui::Frame::new().fill(Palette::sidebar_fill(ui)))
-            .show_collapsible(ui, &mut open, |ui| {
-                ui.spacing_mut().scroll.bar_outer_margin = 0.;
-                self.sidebar_contents(ui, side);
-            });
-        let Some(panel) = panel.filter(|_| self.inspector && !empty) else {
+        let rect = sidebar::show_docked_sidebar(ui, panel, width, self.inspector, |ui| {
+            self.sidebar_contents(ui, side);
+        });
+        let Some(rect) = rect.filter(|_| self.inspector && !empty) else {
             // Keep the width budget stable while the visible portion changes.
             return width;
         };
-        let rect = panel.response.rect;
         let (edge, direction, preferred_width) = match side {
             InspectorSide::Left => (rect.right(), 1., &mut self.left_inspector_width),
             InspectorSide::Right => (rect.left(), -1., &mut self.inspector_width),
@@ -4988,11 +5006,6 @@ impl BenchUpApp {
     }
 
     fn sidebar_contents(&mut self, ui: &mut egui::Ui, side: sidebar::InspectorSide) {
-        if !self.inspector {
-            let opacity = ui.opacity();
-            ui.disable();
-            ui.set_opacity(opacity);
-        }
         let part = if side == sidebar::InspectorSide::Right {
             self.selected_part_id()
         } else {
@@ -5796,13 +5809,18 @@ impl BenchUpApp {
                         self.modeling = None;
                         self.last_move_copy = None;
                         self.length_input.clear();
-                        self.context_position = Some(pos);
+                        self.context_position = (self.main_section != MainSection::Joinery).then_some(pos);
+                        if self.main_section == MainSection::Shaping {
+                            continue;
+                        }
                         let hit = self.pick_at(
                             dv(pos - self.viewport.min),
                             dv(self.viewport.size()),
                             true,
                         );
-                        self.select_context_target(hit);
+                        if self.main_section != MainSection::Joinery || hit.is_some() || self.joinery_edit_members().is_none() {
+                            self.select_context_target(hit);
+                        }
                         continue;
                     }
                     if self.gesture.is_some() {
@@ -6425,9 +6443,15 @@ impl BenchUpApp {
                 }
             });
         let detail = (self.main_section == MainSection::Joinery && self.tool == Tool::Orbit && committed)
-            .then(|| self.joinery_edit_members()).flatten().and_then(|members|
-                joinery::detail_view(ui.ctx(), model, &self.doc.model, members,
-                    self.joinery_depth_axis(), machining_revision.or(source_revision)?, joint_preview.clone()));
+            .then(|| self.joinery_edit_members()).flatten().and_then(|members| {
+                let stock = joint_preview.as_ref().and_then(|_| self.joinery_dialog.preview_stock())
+                    .unwrap_or(&self.doc.model);
+                let connectors = joint_preview.as_ref().map(|(_, settings)| settings)
+                    .or_else(|| self.saved_connector_settings(members));
+                joinery::detail_view(ui.ctx(), model, stock, members,
+                    connectors.map_or_else(|| self.joinery_depth_axis(), |settings| settings.depth_axis),
+                    machining_revision.or(source_revision)?, joint_preview.clone(), connectors)
+            });
         // Solid detail uses the resident renderer's per-owner vertex translation.
         // Translucent faces and section cuts need the precision renderer's depth ordering.
         let display = &self.doc.display;
@@ -6461,6 +6485,9 @@ impl BenchUpApp {
         // routed edges retain their original path and endpoint controls.
         let rendered_selection = model.routing_appearance.selection_entities(source_selection);
         let selected = &rendered_selection;
+        let solid_sidebar_hover = self.main_section == MainSection::Joinery
+            && self.history_preview.is_none()
+            && !self.outliner_hover.is_empty();
         let mut rendered_hover = model.routing_appearance.render_entities(&self.outliner_hover);
         if self.history_preview.is_none() && self.tool != Tool::Router
             && let Some(hover) = self.hover
@@ -6491,9 +6518,14 @@ impl BenchUpApp {
             model.expand_entities(&BTreeSet::from([id]))));
         let stage_joint = self.main_section == MainSection::Joinery && joinery_parts.is_some();
         let joinery_color = |id: u64| joinery_parts.as_ref().and_then(|parts|
-            parts.iter().position(|part| part.contains(&id)).map(Self::joinery_part_color));
+            parts.iter().position(|part| part.contains(&id)).map(|index| JOINERY_PART_COLORS[index]));
 
-        let emphasize_group = joinery_parts.is_some() || (self.doc.display.group_emphasis
+        let shaping_focus = (self.main_section == MainSection::Shaping)
+            .then(|| self.shaping_feature())
+            .flatten()
+            .and_then(|(edge, _)| source_stock.route_board(edge));
+        let is_shaping_context = |id| shaping_focus.is_some_and(|part| entities.parent(id) != Some(part));
+        let emphasize_group = joinery_parts.is_some() || (shaping_focus.is_none() && self.doc.display.group_emphasis
             && model
                 .edit_context
                 .is_some_and(|id| model.contains_entity(&id)));
@@ -6505,6 +6537,9 @@ impl BenchUpApp {
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
+        if shaping_focus.is_some() {
+            themed_display.group_emphasis = false;
+        }
         if joinery_parts.is_some() {
             if themed_display.face_style == benchup_core::FaceStyle::Wireframe {
                 themed_display.face_style = benchup_core::FaceStyle::Shaded;
@@ -6547,9 +6582,7 @@ impl BenchUpApp {
             && (self.render_model.has_assigned_stock() || routed))
             .then(|| surface_appearance::Catalog::for_viewport(
                 ui.ctx(), &self.general_settings.stock, &self.time_estimates,
-                (self.main_section == MainSection::Joinery || routed)
-                    .then_some((model_revision, source_stock)),
-                self.main_section,
+                model_revision, source_stock,
             ));
         if background {
             crate::environment::paint(&p, rect, camera, display, ui.visuals().dark_mode, self.doc.display.shadows);
@@ -6575,6 +6608,7 @@ impl BenchUpApp {
         let reference_bounds = self.general_settings.volume.visible
             .then(|| self.general_settings.volume.bounds());
         let highlight_routes = self.main_section == MainSection::Shaping && routed;
+        let has_joint_preview = joint_preview.is_some();
         let key = ((self.modeling.is_none() || self.tool == Tool::Scale)
             && self.grain_anchor.is_none()
             && self.paste_preview.is_none()
@@ -6582,7 +6616,7 @@ impl BenchUpApp {
                 || matches!(self.tool, Tool::TapeMeasure | Tool::Protractor))
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
-            stage_joint, highlight_routes, joinery_members: self.joinery_edit_members(),
+            stage_joint, highlight_routes, shaping_focus, joinery_members: self.joinery_edit_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -6602,6 +6636,7 @@ impl BenchUpApp {
             hidden_wireframes: hidden_wireframes.clone(),
             hover,
             outliner_hover: rendered_hover.clone(),
+            solid_sidebar_hover,
             erasing: match &self.gesture {
                 Some(Gesture {
                     kind: GestureKind::Erase { ids },
@@ -6637,6 +6672,7 @@ impl BenchUpApp {
                 self.general_settings.volume.paint(&mut references);
             }
             self.add_drawing_preview(&mut references, camera, ui);
+            if has_joint_preview { self.paint_joinery_extension(&mut references); }
             self.scene_cache.paint_resident(key, model, &self.face_cache, entities, ui, rect, references);
             self.picking_cache.update(&self.face_cache);
             self.paint_resident_angle_labels(&p, rect, model);
@@ -6645,7 +6681,9 @@ impl BenchUpApp {
             .is_some_and(|key| self.scene_cache.repaint(key, &p, rect)))
         {
             let emphasized_entities: BTreeSet<u64> = if let Some(parts) = &joinery_parts {
-                parts.iter().flat_map(|part| part.iter().copied()).collect()
+                parts.iter().flat_map(|part| part.iter().copied())
+                    .chain(detail.iter().flat_map(|detail| detail.connectors.iter().copied()))
+                    .collect()
             } else if emphasize_group {
                 model.expand_entities(&model.edit_context.into_iter().collect())
             } else {
@@ -6784,14 +6822,19 @@ impl BenchUpApp {
                 let cached = self.face_cache.get(face.id);
                 let normal = cached.normal;
                 let outliner_hover = entities.in_set(face.id,&rendered_hover);
+                let solid_hover = solid_sidebar_hover && outliner_hover;
                 let erasing_face = erasing.is_some_and(|ids| {
                     entity.context.is_some_and(|id| ids.contains(&id))
                 });
-                let show_finish = entity.context.is_some() && !erasing_face
+                let show_finish = entity.context.is_some() && !erasing_face && !solid_hover
                     && (!display.x_ray || self.main_section == MainSection::Joinery) && !entity.entity_hidden
                     && (!move_x_ray || selected_entities.contains(&face.id));
                 let (surface, rgb) = materials.appearance(face.id, display, highlight_routes, show_finish);
-                let material = if display.face_style == benchup_core::FaceStyle::HiddenLine {
+                let connector_color = detail.as_ref().filter(|detail| detail.connectors.contains(&face.id))
+                    .and_then(|_| model.face_colors.get(&face.id)).copied();
+                let material = if let Some([r, g, b]) = connector_color {
+                    Color32::from_rgb(r, g, b)
+                } else if display.face_style == benchup_core::FaceStyle::HiddenLine {
                     let bg = display.background;
                     Color32::from_rgb(bg[0], bg[1], bg[2])
                 } else if display.face_style == benchup_core::FaceStyle::Monochrome
@@ -6820,15 +6863,11 @@ impl BenchUpApp {
                     && !outliner_hover
                 {
                     material
-                } else if stage_joint && joinery_color(face.id).is_some() {
-                    material
+                } else if solid_hover {
+                    faces.hovered
                 } else if let Some(color) = joinery_color(face.id) {
-                    // Tint the material softly; edge colors retain full strength.
-                    Color32::from_rgb(
-                        ((material.r() as u16 * 3 + color.r() as u16) / 4) as u8,
-                        ((material.g() as u16 * 3 + color.g() as u16) / 4) as u8,
-                        ((material.b() as u16 * 3 + color.b() as u16) / 4) as u8,
-                    )
+                    let tint = if stage_joint { JOINERY_PART_TINT } else { 0.25 };
+                    material.lerp_to_gamma(color, tint)
                 } else if selected_entities.contains(&face.id) {
                     highlight(faces.selected)
                 } else if hover.is_some() && hover == entity.context
@@ -6844,7 +6883,11 @@ impl BenchUpApp {
                 } else {
                     lighting.shade(color, normal, model.vertices[&face.vertices[0]].position)
                 };
-                let transparent = display.x_ray && (!stage_joint || joinery_color(face.id) == Some(Self::joinery_part_color(1)));
+                let transparent = display.x_ray && !solid_hover
+                    && (!stage_joint || joinery_color(face.id) == Some(JOINERY_PART_COLORS[1]));
+                let color = if is_shaping_context(face.id) {
+                    color.lerp_to_gamma(colors.paper, 0.80)
+                } else { color };
                 let color = if transparent || entity.entity_hidden
                     || (move_x_ray && !selected_entities.contains(&face.id))
                 {
@@ -6855,7 +6898,7 @@ impl BenchUpApp {
                 face_draws.push(renderer::FaceDraw {
                     face, cached, color,
                     smooth: model.routing_appearance.faces.contains(&face.id).then_some((model, &lighting)),
-                    surface: surface.map(|mut surface| {
+                    surface: surface.filter(|_| !is_shaping_context(face.id)).map(|mut surface| {
                         surface.params[3] = lighting.finish_highlight(
                             surface.params[3], normal, model.vertices[&face.vertices[0]].position,
                         );
@@ -6934,6 +6977,7 @@ impl BenchUpApp {
                     if stage_joint && !emphasized { continue; }
                     let root = entity.context;
                     let outliner_hover = entities.in_set(e.id,&rendered_hover);
+                    let solid_hover = solid_sidebar_hover && outliner_hover;
                     let hover = outliner_hover || hover.is_some() &&
                         (hover == root || self.tool == Tool::Router && hover == Some(e.id));
                     let pending =
@@ -6948,10 +6992,10 @@ impl BenchUpApp {
                         }
                     } else if pending {
                         Color32::from_rgb(220, 91, 76)
+                    } else if solid_hover {
+                        colors.green
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
-                    } else if stage_joint && emphasized {
-                        Color32::from_rgb(109, 89, 65)
                     } else if let Some(color) = joinery_color(e.id) {
                         color
                     } else if selected {
@@ -6966,7 +7010,7 @@ impl BenchUpApp {
                     let (a, b) = model.points(e);
                     // Emphasis changes the surrounding geometry, preserving interaction feedback.
                     let active = selected || hover || pending;
-                    let width = if stage_joint { 1.1 } else if emphasize_group && !emphasized {
+                    let width = if stage_joint && !solid_hover { 1.1 } else if emphasize_group && !emphasized {
                         1.
                     } else if active {
                         3.
@@ -6991,6 +7035,9 @@ impl BenchUpApp {
                         } else {
                             color
                         };
+                    let color = if !active && is_shaping_context(e.id) {
+                        color.lerp_to_gamma(colors.paper, 0.82)
+                    } else { color };
                     edge_draws.push(renderer::EdgeDraw {
                         id: e.id,
                         key: (e.a.min(e.b), e.a.max(e.b)),
@@ -6999,7 +7046,7 @@ impl BenchUpApp {
                         visible: !entity.entity_hidden && (display.edges || emphasize_group
                             || profiles.contains(&e.id) || active
                             || display.face_style == benchup_core::FaceStyle::Wireframe),
-                        overlay: display.x_ray || (move_x_ray && !selected)
+                        overlay: (display.x_ray && !solid_hover) || (move_x_ray && !selected)
                             || display.face_style == benchup_core::FaceStyle::Wireframe,
                     });
                 }
@@ -7037,7 +7084,8 @@ impl BenchUpApp {
             if let Some((axis, start, end)) = move_axis_guide {
                 mesh.overlay_line(start, end, 1.5, self.axis_color(axis), false);
             }
-            if detail.is_some() { self.detail_tenon_edges(&mut mesh); } else { self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode); }
+            if detail.is_none() { self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode); }
+            if has_joint_preview { self.paint_joinery_extension(&mut mesh); }
             let annotations = {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = viewport_benchmark::scope("annotations");
@@ -8252,7 +8300,7 @@ impl eframe::App for BenchUpApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _profile = viewport_benchmark::scope("ui");
-        // Rebuilt by visible Outliner rows; closing the inspector clears the highlight too.
+        // Rebuilt by hovered sidebar rows each frame.
         self.outliner_hover.clear();
         self.history_preview = None;
         self.account.poll(&ctx);

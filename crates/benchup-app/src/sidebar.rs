@@ -22,6 +22,7 @@ pub(super) use list_section::{ListSearch, SidebarList};
 mod docking;
 pub(super) use docking::{
     DockSection, InspectorLayout, InspectorSide, SectionContents, SidebarDocking, SidebarLayout,
+    show_docked_sidebar,
 };
 #[cfg(test)]
 pub(super) use docking::stage_side_widths;
@@ -62,6 +63,7 @@ pub(super) struct InspectorPreferences {
     component_filter: String,
     outliner_filter: String,
     shaping_filter: String,
+    sharp_edges_filter: String,
     parts_grouping: Option<PartsGrouping>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parts_by_material: Option<bool>,
@@ -169,6 +171,7 @@ impl Default for InspectorPreferences {
             component_filter: String::new(),
             outliner_filter: String::new(),
             shaping_filter: String::new(),
+            sharp_edges_filter: String::new(),
             parts_grouping: None,
             parts_by_material: None,
             shortcut_filter: String::new(),
@@ -326,7 +329,7 @@ mod guide_preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         crate::test_ui::add_part(&mut app.doc.model);
         assert_eq!(app.main_section, MainSection::Design);
-        for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Drawings, MainSection::CutList, MainSection::Estimate, MainSection::Plan, MainSection::Design] {
+        for section in MainSection::NUMBERED.into_iter().chain(MainSection::PLANNING) {
             app.main_section = section;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -338,6 +341,29 @@ mod guide_preference_tests {
             let mut restored = BenchUpApp::with_document(app.doc.clone(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.main_section, section);
+        }
+    }
+
+    #[test]
+    fn saved_plan_view_opens_in_design_and_preserves_preferences() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let saved = InspectorPreferences {
+            main_section: MainSection::Plan,
+            plan_options: serde_json::from_value(serde_json::json!({"step": "cut"})).unwrap(),
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &saved);
+
+        let mut doc = Document::default();
+        crate::test_ui::add_part(&mut doc.model);
+        for initial in [Document::default(), doc.clone()] {
+            let mut app = BenchUpApp::with_document(initial, None, true);
+            app.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(app.main_section, MainSection::Design);
+            assert_eq!(app.plan_options, saved.plan_options);
+            app.replace_project(doc.clone(), None, &ctx);
+            assert_eq!(app.main_section, MainSection::Design);
         }
     }
 
@@ -1418,7 +1444,10 @@ impl BenchUpApp {
         self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
-        self.main_section = preferences.main_section;
+        self.main_section = match preferences.main_section {
+            MainSection::Plan => MainSection::Design,
+            section => section,
+        };
         self.deferred_section = None;
         if first_launch {
             self.general_settings.language = detect_language().into();
@@ -1504,13 +1533,11 @@ impl BenchUpApp {
             };
         self.joinery = preferences.joinery.clone();
         self.joinery.sanitize();
-        self.router = preferences.router;
+        self.router = preferences.router.clone();
         // Tool restoration must honor the saved Selection/Router disclosures.
         self.router_editor.active = false;
         self.router_editor.reveal = false;
-        if !self.router.settings.valid() {
-            self.router.settings = Default::default();
-        }
+        self.router.sanitize();
         self.fasteners = preferences.fasteners.clone();
         self.fasteners.sanitize();
         self.project.export_stl = preferences.export_stl;
@@ -1545,6 +1572,7 @@ impl BenchUpApp {
         self.component_filter = preferences.component_filter.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
         self.shaping_filter = preferences.shaping_filter.clone();
+        self.sharp_edges_filter = preferences.sharp_edges_filter.clone();
         self.parts_grouping = preferences.parts_grouping.unwrap_or_else(|| {
             let material = preferences.parts_by_material.unwrap_or_else(|| {
                 preferences.display.as_ref().is_some_and(|display| display.face_style == FaceStyle::Materials)
@@ -1653,7 +1681,7 @@ impl BenchUpApp {
         };
         InspectorPreferences {
             joinery: self.joinery.clone(),
-            router: self.router,
+            router: self.router.clone(),
             fasteners: self.fasteners.clone(),
             sharing: self.sharing.preferences.clone(),
             account_open: self.account.open,
@@ -1680,6 +1708,7 @@ impl BenchUpApp {
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shaping_filter: self.shaping_filter.clone(),
+            sharp_edges_filter: self.sharp_edges_filter.clone(),
             parts_grouping: Some(self.parts_grouping),
             parts_by_material: None,
             shortcut_filter: self.shortcut_filter.clone(),
@@ -2068,6 +2097,7 @@ mod preference_tests {
         app.joinery.settings.fingers=6;
         app.joinery.settings.dovetails=3;
         app.joinery.settings.dovetail_width=Some(0.02);
+        app.joinery.settings.dovetail_length=Some(0.035);
         app.joinery.settings.dovetail_pin_width=0.003;
         app.joinery.settings.clearance=0.0002;
         app.joinery.settings.taper_degrees=12.;
@@ -2172,6 +2202,35 @@ mod preference_tests {
                 assert!(!restored.project.modified);
             }
         }
+    }
+
+    #[test]
+    fn shaping_sharp_edges_footer_preferences_restore_without_a_model_edit() {
+        let section = shaping_stage::ShapingSection::SharpEdges;
+        let key = section.key();
+        assert!(!section.default_open());
+        let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(old.sharp_edges_filter.is_empty());
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.main_section = MainSection::Shaping;
+        assert!(app.sharp_edges_filter.is_empty());
+        app.sharp_edges_filter = "Rail".into();
+        set_section_open(&ctx, key, true);
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            app.shaping_stage_sidebars(ui)
+        });
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        let _ = restored_ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(restored_header_open(ui, key, false), Some(true));
+        });
+        assert_eq!(restored.sharp_edges_filter, "Rail");
+        assert!(restored.shaping_filter.is_empty());
+        assert!(!restored.project.modified);
     }
 
     #[test]
@@ -5008,6 +5067,9 @@ mod preference_tests {
     fn sidebar_preferences_save_immediately_and_restore_without_a_model_edit() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let legacy: InspectorPreferences = serde_json::from_str(r#"{"joinery":{}}"#).unwrap();
+        assert!(!legacy.joinery.create_overlap);
+        app.joinery.create_overlap = true;
         app.inspector = false;
         app.inspector_width = 420.;
         app.component_filter = "Cabinet".into();
@@ -6689,8 +6751,7 @@ fn inspector_section_sized<R>(
             _ => InspectorHeaderAction::None,
         },
         count,
-        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"
-            | "joinery_stage/clearance_and_trim" | "joinery_stage/board_pickers"),
+        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)

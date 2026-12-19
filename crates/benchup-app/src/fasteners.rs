@@ -585,9 +585,12 @@ impl BenchUpApp {
             && self.shared_fastener_edit_allowed(ctx, &BTreeSet::from(members))
     }
     fn fastener_pair_selected(&self, members: [u64; 2]) -> bool {
+        self.selected == BTreeSet::from(members) && self.fastener_members_editable(members)
+    }
+
+    pub(super) fn fastener_members_editable(&self, members: [u64; 2]) -> bool {
         let pair = BTreeSet::from(members);
         members[0] != members[1]
-            && self.selected == pair
             && !self.project.blocked()
             && !self.screenshot.open
             && self.history_preview.is_none()

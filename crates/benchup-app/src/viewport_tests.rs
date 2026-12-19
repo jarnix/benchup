@@ -176,20 +176,41 @@ fn check_navigation_rail(section: MainSection) {
 }
 
 #[test]
-fn joinery_view_controls_follow_the_camera_buttons_in_one_row() {
-    let mut h = UiHarness::new();
-    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
-    h.frame(vec![]);
-    let viewport = h.app.viewport;
-    let positions = ["3D", "Front", "Side", "Top", "See inside", "Solid", "Explode"]
-        .map(|label| h.label_in(label, viewport));
-    for pair in positions.windows(2) {
-        assert!(pair[0].x < pair[1].x && (pair[0].y - pair[1].y).abs() < 2., "{positions:?}");
+fn joinery_view_controls_share_the_right_toolbar_with_tool_options() {
+    for (width, tool, fits_beside_camera) in [
+        (1000., Tool::Orbit, true),
+        (560., Tool::Orbit, false),
+        (320., Tool::Select, false),
+    ] {
+        let mut h = UiHarness::new();
+        h.size.x = width;
+        h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+        h.app.set_tool(tool);
+        h.frame(vec![]);
+        let viewport = h.app.viewport;
+        let top = h.label_in("Top", viewport);
+        let [inside, solid, explode] =
+            ["See inside", "Solid", "Explode"].map(|label| h.label_in(label, viewport));
+        assert!(inside.x < solid.x && solid.x < explode.x);
+        assert!((inside.y - explode.y).abs() < 2.);
+        assert!(viewport.right() - explode.x < 55.);
+        if fits_beside_camera {
+            assert!(top.x < inside.x && (top.y - inside.y).abs() < 2.);
+        } else {
+            assert!(top.y < inside.y);
+        }
+        if tool == Tool::Orbit {
+            let focus = h.label_in(tr!("orbit.set_focus"), viewport);
+            let origin = h.label_in(h.app.orbit_origin.label(), viewport);
+            assert!(focus.x < origin.x && origin.x < inside.x);
+            assert!((focus.y - inside.y).abs() < 2.);
+            assert!((origin.y - inside.y).abs() < 2.);
+        }
+        h.click(inside);
+        assert!(h.app.doc.display.x_ray);
+        h.click(solid);
+        assert!(!h.app.doc.display.x_ray);
     }
-    h.click(positions[4]);
-    assert!(h.app.doc.display.x_ray);
-    h.click(positions[5]);
-    assert!(!h.app.doc.display.x_ray);
 }
 
 #[test]
@@ -299,6 +320,74 @@ fn axis_lock_panel_slides_up_and_down_with_tool_availability() {
         matches!(&shape.shape, egui::Shape::Text(text)
             if text.galley.job.text == tr!("viewports.axis_lock"))
     }));
+}
+
+#[test]
+fn shaping_options_slide_above_the_rail_and_save_per_profile_without_model_edits() {
+    use benchup_core::router::{Profile, Settings};
+
+    let mut h = UiHarness::new();
+    h.app.main_section = MainSection::Shaping;
+    h.ctx.style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.2);
+    let layer = router::shaping_options_layer_id();
+    let bar = |ctx: &egui::Context| egui::AreaState::load(ctx, layer.id).unwrap().rect();
+    h.frame(vec![]);
+    assert!(egui::AreaState::load(&h.ctx, layer.id).is_none());
+    h.app.arm_shaping_brush(Profile::Bevel);
+    for _ in 0..6 {
+        h.frame(vec![]);
+    }
+    let opening = bar(&h.ctx);
+    for _ in 0..24 {
+        h.frame(vec![]);
+    }
+    let open = bar(&h.ctx);
+    let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+    assert!(opening.top() > open.top() + 10.);
+    assert!((opening.bottom() - open.bottom()).abs() < 1.);
+    assert!((open.center().x - rail.center().x).abs() < 1.);
+    assert!(open.bottom() < rail.top());
+
+    let angle = h.label_in(tr!("router.angle"), open);
+    h.click(angle + egui::vec2(0., 17.));
+    h.frame(vec![]);
+    h.frame(vec![egui::Event::Text("45".into())]);
+    let reverse = h.label_in(tr!("router.reverse"), open);
+    h.click(reverse);
+    let bevel = h.app.router.settings;
+    assert_eq!(bevel.angle_degrees, 45.);
+    assert!(bevel.reverse);
+    assert!(h.app.doc.history.is_empty());
+    assert!(!h.app.project.modified);
+
+    h.app.set_tool(Tool::Select);
+    for _ in 0..6 {
+        h.frame(vec![]);
+    }
+    let closing = bar(&h.ctx);
+    assert!(closing.top() > open.top() + 5.);
+    assert_ne!(h.ctx.layer_id_at(closing.center()), Some(layer));
+
+    h.app.arm_shaping_brush(Profile::Groove);
+    assert_eq!(h.app.router.settings, Settings { profile: Profile::Groove, ..Settings::default() });
+    let mut storage = MemoryStorage::default();
+    h.app.persist_inspector_changes(&h.ctx, Some(&mut storage), false);
+    let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+    restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+    restored.arm_shaping_brush(Profile::Bevel);
+    assert_eq!(restored.router.settings, bevel);
+
+    h.size.x = 260.;
+    for _ in 0..24 {
+        h.frame(vec![]);
+    }
+    let narrow = bar(&h.ctx);
+    assert!(h.app.viewport.contains_rect(narrow));
+    let width = h.label_in(tr!("router.width"), narrow);
+    let depth = h.label_in(tr!("router.depth"), narrow);
+    let offset = h.label_in(tr!("router.offset"), narrow);
+    let reverse = h.label_in(tr!("router.reverse"), narrow);
+    assert!(width.y < offset.y && depth.y < reverse.y);
 }
 
 #[test]

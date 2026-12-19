@@ -244,6 +244,7 @@ impl BenchUpApp {
     ) -> Option<Action> {
         if self.tool != Tool::Select
             || self.selected.is_empty()
+            || !self.selected.iter().all(|id| self.doc.model.objects.contains_key(id))
             || self.gesture.is_some()
             || self.section_drag.is_some()
             || self.paste_preview.is_some()

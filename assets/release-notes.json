@@ -14,7 +14,7 @@
       {
         "title": "Downloads and updates",
         "changes": [
-          "Update application, documentation, website, download, and issue links to the new regenova/benchup GitHub repository.",
+          "Update application, documentation, website, download, and issue links to the new zerobuck3d/benchup GitHub repository.",
           "Point desktop update checks to the new repository, including builds configured with earlier repository names.",
           "If your installed version cannot check for updates because its old repository URL is unavailable, download and install the latest release manually."
         ]

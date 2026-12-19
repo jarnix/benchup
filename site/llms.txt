@@ -28,9 +28,9 @@ BenchUp helps woodworkers, furniture makers, and DIY builders model shelves, tab
 
 - [Homepage](https://benchup3d.github.io/benchup/): overview, features, and platform downloads.
 - [Browser editor](https://benchup3d.github.io/benchup/play/): try the application.
-- [Source repository](https://github.com/regenova/benchup): implementation and developer documentation.
-- [User guide](https://github.com/regenova/benchup/tree/main/docs): modeling instructions and workflows.
-- [Command line and AI agents](https://github.com/regenova/benchup/blob/main/docs/cli.md): installing and using the `benchup` command and its MCP server.
-- [Agent guide](https://github.com/regenova/benchup/blob/main/docs/agent-guide.md): conventions, workflow and woodworking recipes for agents editing projects.
-- [Latest desktop release](https://github.com/regenova/benchup/releases/latest): downloads and release notes.
-- [MIT license](https://github.com/regenova/benchup/blob/main/LICENSE).
+- [Source repository](https://github.com/zerobuck3d/benchup): implementation and developer documentation.
+- [User guide](https://github.com/zerobuck3d/benchup/tree/main/docs): modeling instructions and workflows.
+- [Command line and AI agents](https://github.com/zerobuck3d/benchup/blob/main/docs/cli.md): installing and using the `benchup` command and its MCP server.
+- [Agent guide](https://github.com/zerobuck3d/benchup/blob/main/docs/agent-guide.md): conventions, workflow and woodworking recipes for agents editing projects.
+- [Latest desktop release](https://github.com/zerobuck3d/benchup/releases/latest): downloads and release notes.
+- [MIT license](https://github.com/zerobuck3d/benchup/blob/main/LICENSE).

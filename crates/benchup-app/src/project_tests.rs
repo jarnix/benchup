@@ -272,8 +272,9 @@ fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
         app.switch_main_section(section, &ctx);
         assert!(app.selected.is_empty(), "{section:?}");
     }
-    app.switch_main_section(MainSection::Plan, &ctx);
-    assert_eq!(app.selected, BTreeSet::from([sections[5].1]));
+    let &(report, id) = sections.last().unwrap();
+    app.switch_main_section(report, &ctx);
+    assert_eq!(app.selected, BTreeSet::from([id]));
     app.replace_project(Document::default(), None, &ctx);
     assert!(app.doc.section_selections.is_empty());
     assert!(app.selected.is_empty());

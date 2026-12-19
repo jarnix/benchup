@@ -9,6 +9,7 @@ pub(in crate::app) struct SidebarList<H: ?Sized> {
     pub(super) total: Option<usize>,
     pub(super) controls: InspectorHeaderAction,
     search: fn(&mut H) -> ListSearch<'_>,
+    footer_row_height: Option<f32>,
 }
 
 impl<H: ?Sized> SidebarList<H> {
@@ -22,7 +23,13 @@ impl<H: ?Sized> SidebarList<H> {
             total: total.into(),
             controls: section.header_action(),
             search,
+            footer_row_height: None,
         }
+    }
+
+    pub(in crate::app) fn with_footer_row_height(mut self, height: f32) -> Self {
+        self.footer_row_height = Some(height);
+        self
     }
 
     pub(super) fn footer_margin(&self, ui: &egui::Ui, section: impl DockSection) -> egui::Margin {
@@ -50,7 +57,9 @@ impl<H: ?Sized> SidebarList<H> {
             return (height + margin.sum().y).max(header);
         }
         let rows = self.total.unwrap_or(1) as f32;
-        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let row_height = self
+            .footer_row_height
+            .unwrap_or(ui.spacing().interact_size.y + ui.spacing().item_spacing.y);
         (header + 48. + rows * row_height)
             .min(maximum)
             .max(header)

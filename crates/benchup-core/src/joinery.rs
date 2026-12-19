@@ -11,6 +11,10 @@ use std::collections::BTreeSet;
 #[path = "joinery_frame.rs"]
 mod stock_frame;
 pub use stock_frame::JoineryFrame;
+#[path = "joinery_extension.rs"]
+mod extension;
+pub use extension::JoineryExtension;
+use extension::TeeContact;
 #[path = "joinery_trim.rs"]
 mod trimming;
 use trimming::trim_excess;
@@ -132,6 +136,9 @@ pub struct JointSettings {
     pub dovetails: u32,
     /// Tail width in metres; absent for legacy count-based joints.
     pub dovetail_width: Option<f64>,
+    /// Tail length in metres. None cuts through the full overlap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dovetail_length: Option<f64>,
     /// Minimum wood between sockets at their widest point, after clearance.
     pub dovetail_pin_width: f64,
     pub taper_degrees: f64,
@@ -165,6 +172,7 @@ impl Default for JointSettings {
             pocket_count: 1,
             dovetails: 1,
             dovetail_width: None,
+            dovetail_length: None,
             dovetail_pin_width: 0.005,
             taper_degrees: 8.,
             clearance: 0.0001,
@@ -211,6 +219,7 @@ impl JointSettings {
             && (2..=16).contains(&self.fingers)
             && (1..=16).contains(&self.dovetails)
             && self.dovetail_width.is_none_or(|width| width.is_finite() && width > 0.)
+            && self.dovetail_length.is_none_or(|length| length.is_finite() && length > EPS)
             && self.dovetail_pin_width.is_finite()
             && self.dovetail_pin_width > 0.
             && self.taper_degrees.is_finite()
@@ -292,7 +301,7 @@ fn joint_direction(a: (DVec3, DVec3), b: (DVec3, DVec3), lo: DVec3, hi: DVec3, d
     Some(lower && (!upper || a.0[d] + a.1[d] < b.0[d] + b.1[d]))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JoineryOverlap {
     pub frame: JoineryFrame,
     pub bounds: (DVec3, DVec3),
@@ -304,15 +313,101 @@ pub struct JoineryOverlap {
 pub struct JoineryOptions {
     geometry: JoineryOverlap,
     bounds: [(DVec3, DVec3); 2],
+    tee: Option<TeeContact>,
 }
 impl JoineryOptions {
     pub fn forward(&self, axis: usize) -> bool {
+        if let Some(tee) = self.tee.filter(|tee| tee.axis == axis) {
+            return tee.forward;
+        }
         let [a,b] = self.bounds;
         let (lo,hi) = self.geometry.bounds;
         joint_direction(a,b,lo,hi,axis).unwrap_or(a.0[axis]+a.1[axis] <= b.0[axis]+b.1[axis])
     }
+    pub fn validate_contact(&self, settings: &JointSettings) -> Result<(), &'static str> {
+        if let Some(tee) = self.tee
+            && !matches!(settings.kind, JointKind::HalfLap | JointKind::Rabbet)
+        {
+            // Insertion profiles must follow the stem into the crossbar.
+            if tee.stem != 0 && matches!(settings.kind,
+                JointKind::MortiseTenon | JointKind::Dovetail | JointKind::TongueGroove)
+            {
+                return Err(tr!("joinery.tee_swap_boards"));
+            }
+            if settings.depth_axis != tee.axis {
+                return Err(tr!("joinery.tee_depth_axis"));
+            }
+        }
+        let (depth, width) = (settings.depth_axis, settings.width_axis);
+        if settings.kind == JointKind::PocketScrew && depth < 3 && width < 3 && depth != width {
+            // The third axis is normal to the drill entry face. Use the
+            // first board's thickness so the stepped hole enters its wide face.
+            let (lo, hi) = self.bounds[0];
+            let size = hi - lo;
+            if size[3 - depth - width] > size.min_element() + EPS {
+                return Err(tr!("joinery.pocket_screw_broad_face"));
+            }
+        }
+        Ok(())
+    }
     pub fn board_bounds(&self) -> [(DVec3,DVec3);2] { self.bounds }
     pub fn overlap(&self) -> JoineryOverlap { self.geometry }
+
+    /// Loose stock and hardware for an already validated cut. This model is
+    /// for inspection only and is separate from the machined board geometry.
+    pub fn connecting_parts(&self, detail: &Model, settings: &JointSettings) -> Result<Model, &'static str> {
+        let mut parts = Model::default();
+        let pegged = settings.kind == JointKind::MortiseTenon && settings.pegged;
+        if !settings.valid() || self.validate_contact(settings).is_err()
+            || !(pegged || matches!(settings.kind, JointKind::Biscuit | JointKind::Domino
+                | JointKind::Dowel | JointKind::LooseTongue | JointKind::PocketScrew))
+        {
+            return Ok(parts);
+        }
+        let frame = Frame::new(&[detail])?;
+        let polygons = if pegged {
+            vec![self.peg(settings, frame, false)?]
+        } else {
+            slots::loose_connectors(*self, frame, settings)?
+        };
+        let color = if settings.kind == JointKind::PocketScrew { [159, 168, 177] } else { [180, 135, 86] };
+        for mut part in polygons {
+            for face in &mut part { face.color = Some(color); }
+            solids::output(&mut parts, part, frame, settings.kind.label(), false, true)?;
+        }
+        Ok(parts)
+    }
+
+    fn peg(&self, settings: &JointSettings, frame: Frame, drill: bool) -> Result<Vec<Polygon>, &'static str> {
+        let (lo, hi) = self.geometry.bounds;
+        let size = hi - lo;
+        let (d, u) = (settings.depth_axis, settings.width_axis);
+        let v = 3 - d - u;
+        let length = settings.tenon_length.unwrap_or(size[d]);
+        let radius = 0.004;
+        let usable = length - if settings.mitred { size[u] * settings.width_ratio } else { 0. };
+        if usable <= 2. * radius || size[v] * settings.height_ratio <= 2. * radius {
+            return Err(tr!("joinery.peg_exceeds"));
+        }
+        let mut center = (lo + hi) * 0.5;
+        center[d] = if self.forward(d) { lo[d] + usable * 0.5 } else { hi[d] - usable * 0.5 };
+        center[v] = lo[v] + size[v] * ((1. - settings.height_ratio) * settings.shoulder_balance + settings.height_ratio * 0.5);
+        let ring: Vec<_> = (0..24).map(|i| {
+            let angle = std::f64::consts::TAU * i as f64 / 24.;
+            let mut p = center;
+            p[d] += radius * angle.cos();
+            p[v] += radius * angle.sin();
+            p
+        }).collect();
+        let [a, b] = self.bounds;
+        let (start, end) = if drill {
+            (a.0[u].min(b.0[u]) - radius, a.1[u].max(b.1[u]) + radius)
+        } else {
+            (b.0[u], b.1[u])
+        };
+        slots::extrusion(&ring, u, start, end, self.geometry.frame, frame)
+    }
+
     pub fn supported_axes(&self, settings: &JointSettings) -> Vec<(usize, usize)> {
         let (lo, hi) = self.geometry.bounds;
         let size = hi - lo;
@@ -325,10 +420,14 @@ impl JoineryOptions {
                 candidate.depth_axis = d;
                 candidate.width_axis = u;
                 if !candidate.valid() || settings.clearance * 2. >= size[u].min(size[v]) * 0.1 { continue; }
-                if settings.kind.uses_pockets() && !slots::fits_bounds(self.geometry, self.bounds, &candidate) { continue; }
+                if self.validate_contact(&candidate).is_err() { continue; }
+                if settings.kind.uses_pockets() && !slots::fits_bounds(*self, &candidate) { continue; }
                 if settings.kind == JointKind::Dovetail {
                     let Some((_, width)) = settings.dovetail_layout(size[u]) else { continue; };
-                    if size[d] * settings.taper_degrees.to_radians().tan() * 2. >= width - EPS { continue; }
+                    let length = settings.dovetail_length.unwrap_or(size[d]);
+                    if length > size[d] + EPS
+                        || length.min(size[d]) * settings.taper_degrees.to_radians().tan() * 2. >= width - EPS
+                    { continue; }
                 }
                 supported.push((d, u));
             }
@@ -343,8 +442,13 @@ struct JointStock {
     bounds: [(DVec3, DVec3); 2],
     solids: [Vec<Polygon>; 2],
     overlap: Vec<Polygon>,
+    tee: Option<TeeContact>,
 }
 impl JointStock {
+    fn options(&self) -> JoineryOptions {
+        JoineryOptions { geometry: self.geometry, bounds: self.bounds, tee: self.tee }
+    }
+
     fn new(model: &Model, members: [u64; 2]) -> Result<Self, &'static str> {
         if members[0] == members[1] { return Err(tr!("core.joinery.choose_two_different_boards")); }
         let axes = model.joinery_frame(members[0])?;
@@ -363,7 +467,13 @@ impl JointStock {
         if (hi - lo).min_element() <= EPS * 10. || csg::volume(&overlap).abs() <= frame.epsilon.powi(3) * 8. {
             return Err(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"));
         }
-        Ok(Self { geometry: JoineryOverlap { frame: axes, bounds: (lo, hi) }, frame, bounds, solids, overlap })
+        let geometry = JoineryOverlap { frame: axes, bounds: (lo, hi) };
+        let tee = TeeContact::from_bounds(geometry, bounds).filter(|_| {
+            members.into_iter().zip(bounds).all(|(id, bounds)| {
+                extension::rectangular_faces(model, id, axes, bounds).is_some()
+            })
+        });
+        Ok(Self { geometry, frame, bounds, solids, overlap, tee })
     }
 }
 
@@ -423,6 +533,58 @@ impl Model {
         }
         Ok(detail)
     }
+
+    /// Shade cut walls and inserts in an inspection snapshot without drawing
+    /// their tessellation. Stock and the viewport's crop caps retain outlines.
+    pub fn finish_joint_detail(
+        &mut self,
+        stock: &Model,
+        members: [u64; 2],
+        overlap: JoineryOverlap,
+        connectors: &BTreeSet<u64>,
+    ) {
+        let (lo, hi) = overlap.bounds;
+        let center = (lo + hi) * 0.5;
+        let extent = (hi - lo).length() * 1.35;
+        let mut faces: BTreeSet<_> = connectors.iter().copied()
+            .filter(|id| self.faces.contains_key(id)).collect();
+        for member in members {
+            let ids = BTreeSet::from([member]);
+            let source_planes: Vec<_> = stock.expand_entities(&ids).into_iter()
+                .filter_map(|id| stock.faces.get(&id))
+                .filter_map(|face| crate::faces::plane(stock, &face.vertices))
+                .collect();
+            for id in self.expand_entities(&ids) {
+                let Some(face) = self.faces.get(&id) else { continue; };
+                let Some(plane) = crate::faces::plane(self, &face.vertices) else { continue; };
+                let stock_face = source_planes.iter().any(|source| {
+                    plane.normal.dot(source.normal).abs() > 1. - EPS
+                        && (plane.origin - source.origin).dot(source.normal).abs() < EPS * 10.
+                });
+                let local_normal = overlap.frame.local(plane.normal);
+                let position = overlap.frame.local(plane.origin) - center;
+                let crop_cap = (0..3).any(|axis| local_normal[axis].abs() > 1. - EPS
+                    && (position[axis].abs() - extent).abs() < EPS * 10.);
+                if !stock_face && !crop_cap { faces.insert(id); }
+            }
+        }
+        let normals = faces.iter().filter_map(|&id| {
+            crate::faces::plane(self, &self.faces[&id].vertices).map(|plane| (id, plane.normal))
+        }).collect();
+        let smooth = crate::router::smooth_surface_normals(self, &normals, &faces, 30_f64.to_radians().cos());
+        let borders: BTreeSet<_> = faces.iter().flat_map(|id| {
+            let face = &self.faces[id];
+            std::iter::once(&face.vertices).chain(&face.holes).flat_map(|ring| {
+                ring.iter().zip(ring.iter().cycle().skip(1)).map(|(&a, &b)| (a.min(b), a.max(b)))
+            })
+        }).collect();
+        self.routing_appearance.edges.extend(self.edges.values()
+            .filter(|edge| borders.contains(&(edge.a.min(edge.b), edge.a.max(edge.b))))
+            .map(|edge| edge.id));
+        self.routing_appearance.faces.extend(faces);
+        self.routing_appearance.normals.extend(smooth);
+    }
+
     /// Axis pairs that can cut the selected stock with the current profile.
     pub fn supported_joinery_axes(&self, members: [u64; 2], settings: &JointSettings) -> Vec<(usize, usize)> {
         self.joinery_options(members, settings).1
@@ -439,7 +601,7 @@ impl Model {
     /// these measurements while dimensions and profile choices change.
     pub fn prepare_joinery(&self, members: [u64; 2]) -> Result<JoineryOptions, &'static str> {
         let stock = JointStock::new(self, members)?;
-        Ok(JoineryOptions { geometry: stock.geometry, bounds: stock.bounds })
+        Ok(stock.options())
     }
     /// Apply a relation to a disposable evaluated model. Original board bounds
     /// always come from stock, allowing multiple joints to affect the same board.
@@ -454,14 +616,15 @@ impl Model {
         }
         let source = stock;
         let stock = JointStock::new(source, members)?;
+        let options = stock.options();
+        options.validate_contact(settings)?;
         let stock_frame = stock.geometry.frame;
         let (lo, hi) = stock.geometry.bounds;
         let [a, b] = stock.bounds;
         let size = hi - lo;
         let (d, u) = (settings.depth_axis, settings.width_axis);
         let v = 3 - d - u;
-        let forward = joint_direction(a, b, lo, hi, d)
-            .unwrap_or(a.0[d] + a.1[d] <= b.0[d] + b.1[d]);
+        let forward = options.forward(d);
         if settings.clearance * 2. >= size[u].min(size[v]) * 0.1 {
             return Err(tr!("core.joinery.clearance_is_too_large_for_this_joint"));
         }
@@ -478,11 +641,17 @@ impl Model {
             let mut profiles = Vec::new();
             let mut pockets = Vec::new();
             let dovetail = if settings.kind == JointKind::Dovetail {
-                Some(settings.dovetail_layout(size[u]).ok_or(tr!("core.joinery.choose_a_tail_width_that_fits_the_overlap"))?)
+                let (count, width) = settings.dovetail_layout(size[u])
+                    .ok_or(tr!("core.joinery.choose_a_tail_width_that_fits_the_overlap"))?;
+                let length = settings.dovetail_length.unwrap_or(size[d]);
+                if length > size[d] + EPS {
+                    return Err(tr!("joinery.tail_length_exceeds_overlap"));
+                }
+                Some((count, width, length.min(size[d])))
             } else { None };
             let count = if settings.kind == JointKind::Finger {
                 settings.fingers * 2
-            } else if let Some((count, _)) = dovetail {
+            } else if let Some((count, _, _)) = dovetail {
                 count
             } else {
                 1
@@ -495,10 +664,13 @@ impl Model {
                 match settings.kind {
                     JointKind::MortiseTenon | JointKind::TongueGroove | JointKind::Dovetail => {
                         let slot_width = size[u] / count as f64;
-                        let tail_width = dovetail.map_or(slot_width * settings.width_ratio, |(_, width)| width);
+                        let tail_width = dovetail.map_or(slot_width * settings.width_ratio, |(_, width, _)| width);
                         let margin = (slot_width - tail_width) * 0.5;
                         l[u] = lo[u] + slot_width * i as f64 + margin;
                         h[u] = lo[u] + slot_width * (i + 1) as f64 - margin;
+                        if let Some((_, _, length)) = dovetail {
+                            if forward { h[d] = lo[d] + length; } else { l[d] = hi[d] - length; }
+                        }
                         if settings.kind == JointKind::MortiseTenon {
                             let shoulders = size[v] * (1. - settings.height_ratio);
                             l[v] += shoulders * settings.shoulder_balance;
@@ -533,8 +705,8 @@ impl Model {
                     }
                 }
                 let mut points = box_points(l, h);
-                if settings.kind == JointKind::Dovetail {
-                    let taper = size[d] * settings.taper_degrees.to_radians().tan();
+                if let Some((_, _, length)) = dovetail {
+                    let taper = length * settings.taper_degrees.to_radians().tan();
                     if taper * 2. >= h[u] - l[u] - EPS {
                         return Err(tr!("core.joinery.dovetail_angle_or_depth_leaves_no_material_at"));
                     }
@@ -622,23 +794,7 @@ impl Model {
             }
         }
         if settings.kind == JointKind::MortiseTenon && settings.pegged {
-            let length = settings.tenon_length.unwrap_or(size[d]);
-            let radius = 0.004;
-            let usable = length - if settings.mitred { size[u] * settings.width_ratio } else { 0. };
-            if usable <= 2. * radius || size[v] * settings.height_ratio <= 2. * radius {
-                return Err(tr!("joinery.peg_exceeds"));
-            }
-            let mut center = (lo + hi) * 0.5;
-            center[d] = if forward { lo[d] + usable * 0.5 } else { hi[d] - usable * 0.5 };
-            center[v] = lo[v] + size[v] * ((1. - settings.height_ratio) * settings.shoulder_balance + settings.height_ratio * 0.5);
-            let ring: Vec<_> = (0..24).map(|i| {
-                let angle = std::f64::consts::TAU * i as f64 / 24.;
-                let mut p = center;
-                p[d] += radius * angle.cos();
-                p[v] += radius * angle.sin();
-                p
-            }).collect();
-            let drill = slots::extrusion(&ring, u, a.0[u].min(b.0[u]) - radius, a.1[u].max(b.1[u]) + radius, stock_frame, frame)?;
+            let drill = options.peg(settings, frame, true)?;
             for solid in &mut solids {
                 *solid = csg::apply(std::mem::take(solid), drill.clone(), Boolean::Difference, frame.epsilon)?;
             }
@@ -1308,6 +1464,81 @@ mod tests {
         }
     }
     #[test]
+    fn joinery_extension_requires_face_contact_and_rejects_interference() {
+        let mut stock = Model::default();
+        let receiver = board_at(&mut stock, DVec3::ZERO, DVec3::new(0.8, 0.15, 0.04), false);
+        let stem = board_at(&mut stock, DVec3::new(0.2, 0.15, 0.),
+            DVec3::new(0.3, 0.65, 0.04), false);
+        let members = [receiver, stem];
+        assert!(stock.prepare_joinery(members).is_err());
+        let extension = stock.touching_joinery_extension(members).unwrap();
+        assert_eq!(extension.member, stem);
+        assert!((extension.distance - 0.15).abs() < EPS);
+        assert_eq!(stock.touching_joinery_extension([stem, receiver]).unwrap().member, stem);
+
+        for delta in [DVec3::Y * 0.001, DVec3::X * 0.6, -DVec3::Y * 0.01] {
+            let mut moved = stock.clone();
+            moved.move_selection(&BTreeSet::from([stem]), delta).unwrap();
+            assert!(moved.touching_joinery_extension(members).is_none());
+        }
+
+        let mut blocked = stock.clone();
+        board_at(&mut blocked, DVec3::new(0.2, -0.1, 0.), DVec3::new(0.3, 0.05, 0.04), false);
+        let before = blocked.clone();
+        assert!(blocked.extend_joinery_stock(extension).is_err());
+        assert_eq!(blocked, before);
+
+        stock.rotate_selection(&BTreeSet::from(members), DVec3::ZERO, DVec3::Z, 27.).unwrap();
+        let extension = stock.touching_joinery_extension(members).unwrap();
+        stock.extend_joinery_stock(extension).unwrap();
+        let (depth_axis, width_axis) = extension.preferred_orientation;
+        assert!(stock.test_cut_joint(members, &JointSettings {
+            kind: JointKind::HalfLap, depth_axis, width_axis, ..Default::default()
+        }).is_ok());
+    }
+
+    #[test]
+    fn tee_contact_constrains_insertion_profiles_on_extended_and_existing_stock() {
+        let mut stock = Model::default();
+        let bar = board_at(&mut stock, DVec3::ZERO, DVec3::new(0.8, 0.1, 0.04), false);
+        let stem = board_at(&mut stock, DVec3::new(0.2, 0.1, 0.),
+            DVec3::new(0.3, 0.5, 0.04), false);
+        stock.rotate_selection(&BTreeSet::from([bar, stem]), DVec3::ZERO, DVec3::Z, 27.).unwrap();
+        let extension = stock.touching_joinery_extension([stem, bar]).unwrap();
+        stock.extend_joinery_stock(extension).unwrap();
+
+        for (members, stem_first) in [([stem, bar], true), ([bar, stem], false)] {
+            // Each ordering can have a different board-local coordinate frame.
+            let contact = stock.prepare_joinery(members).unwrap();
+            let tee = contact.tee.unwrap();
+            let depth_axis = tee.axis;
+            let width_axis = (0..3).find(|&axis| axis != depth_axis).unwrap();
+            for kind in JointKind::ALL {
+                let settings = JointSettings { kind, depth_axis, width_axis, ..Default::default() };
+                let sideways = JointSettings { depth_axis: width_axis, width_axis: depth_axis, ..settings.clone() };
+                let role_is_invalid = !stem_first && matches!(kind,
+                    JointKind::MortiseTenon | JointKind::Dovetail | JointKind::TongueGroove);
+                let uses_insertion_axis = !matches!(kind, JointKind::HalfLap | JointKind::Rabbet);
+                let expected = if role_is_invalid {
+                    Err(tr!("joinery.tee_swap_boards"))
+                } else if uses_insertion_axis {
+                    Err(tr!("joinery.tee_depth_axis"))
+                } else {
+                    Ok(())
+                };
+                assert_eq!(contact.validate_contact(&settings).is_err(), role_is_invalid, "{kind:?}");
+                assert_eq!(contact.validate_contact(&sideways), expected, "{kind:?}");
+                if let Err(error) = expected {
+                    let mut result = stock.clone();
+                    assert_eq!(result.test_cut_joint(members, &sideways), Err(error), "{kind:?}");
+                    assert!(!contact.supported_axes(&sideways).contains(&(width_axis, depth_axis)), "{kind:?}");
+                    assert_eq!(result, stock);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn invalid_settings_missing_locked_and_touching_boards_are_atomic() {
         let (model, members) = pair();
         for settings in [
@@ -1604,10 +1835,57 @@ mod tests {
     }
 
     #[test]
+    fn stopped_dovetail_keeps_the_receiving_board_in_one_piece() {
+        for (stem_lo, stem_hi) in [(-0.4, 0.), (0.089, 0.489)] {
+            let mut stock = Model::default();
+            let stem = board_at(&mut stock, DVec3::new(0.2, stem_lo, 0.),
+                DVec3::new(0.3, stem_hi, 0.04), false);
+            let bar = board_at(&mut stock, DVec3::ZERO, DVec3::new(0.8, 0.089, 0.04), false);
+            let members = [stem, bar];
+            let extension = stock.touching_joinery_extension(members).unwrap();
+            let (depth_axis, width_axis) = extension.preferred_orientation;
+            stock.extend_joinery_stock(extension).unwrap();
+            let options = stock.prepare_joinery(members).unwrap();
+            let through = JointSettings {
+                kind: JointKind::Dovetail,
+                depth_axis,
+                width_axis,
+                dovetail_width: Some(0.059),
+                taper_degrees: 10.,
+                clearance: 0.,
+                ..Default::default()
+            };
+            let mut cut = stock.clone();
+            cut.test_cut_joint(members, &through).unwrap();
+            assert!(cut.joint_defects(&stock, members, options.overlap(), &through).unwrap().iter()
+                .any(|fault| fault.fault == JointFault::Detached && fault.member == Some(1)));
+
+            let length = 0.04;
+            let stopped = JointSettings { dovetail_length: Some(length), ..through };
+            assert!(options.supported_axes(&stopped).contains(&(depth_axis, width_axis)));
+            let restored: JointSettings = serde_json::from_value(serde_json::to_value(&stopped).unwrap()).unwrap();
+            assert_eq!(restored, stopped);
+            let mut cut = stock.clone();
+            cut.test_cut_joint(members, &stopped).unwrap();
+            assert!(cut.joint_defects(&stock, members, options.overlap(), &stopped).unwrap().is_empty());
+            let removed = stock.solid_volume(bar).unwrap() - cut.solid_volume(bar).unwrap();
+            let average_width = 0.059 - length * stopped.taper_degrees.to_radians().tan();
+            assert!((removed - length * average_width * 0.04).abs() < 1e-9);
+
+            let too_long = JointSettings { dovetail_length: Some(0.09), ..stopped };
+            assert!(!options.supported_axes(&too_long).contains(&(depth_axis, width_axis)));
+            let mut cut = stock.clone();
+            assert_eq!(cut.test_cut_joint(members, &too_long), Err(tr!("joinery.tail_length_exceeds_overlap")));
+            assert_eq!(cut, stock);
+        }
+    }
+
+    #[test]
     fn dovetail_count_defaults_and_round_trips() {
         let old: JointSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.dovetails, 1);
         assert_eq!(old.dovetail_width, None);
+        assert_eq!(old.dovetail_length, None);
         assert_eq!(old.dovetail_pin_width, 0.005);
         let legacy: JointSettings = serde_json::from_str(r#"{"dovetails":3,"width_ratio":0.5}"#).unwrap();
         let (count, width) = legacy.dovetail_layout(0.3).unwrap();

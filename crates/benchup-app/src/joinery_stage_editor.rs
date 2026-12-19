@@ -1,29 +1,41 @@
 use super::*;
 
 impl BenchUpApp {
-    pub(in crate::app) fn joinery_quick_controls(&mut self, ui: &mut egui::Ui) {
-        use crate::app::viewports::quick_views::{view_button, view_strip, view_strip_width};
-        let modes = [tr!("joinery.see_inside"), tr!("joinery.solid")];
-        let explode = tr!("joinery.explode");
-        // Wrap whole strips on narrow viewports, including the 16 px icons and their gaps.
-        let needed = view_strip_width(ui, modes) + view_strip_width(ui, [explode]) + 40.
-            + ui.spacing().item_spacing.x;
-        if ui.available_width() < needed {
-            ui.end_row();
-        }
+    pub(in crate::app) fn joinery_quick_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        modes: [&str; 2],
+        explode: &str,
+        explode_width: f32,
+    ) {
+        use crate::app::viewports::quick_views::{view_button, view_strip};
         view_strip(ui, |ui| {
             for (inside, label) in [true, false].into_iter().zip(modes) {
-                if view_button(ui, label, self.doc.display.x_ray == inside, inside.then_some(palette::eye)).clicked() {
+                if view_button(
+                    ui,
+                    label,
+                    self.doc.display.x_ray == inside,
+                    inside.then_some(palette::eye),
+                )
+                .clicked()
+                {
                     self.doc.display.x_ray = inside;
                 }
             }
         });
-        if ui.available_width() < view_strip_width(ui, [explode]) + 20. {
+        if ui.available_size_before_wrap().x < explode_width {
             ui.end_row();
         }
         view_strip(ui, |ui| {
             ui.add_enabled_ui(self.joinery_dialog.members.is_some(), |ui| {
-                if view_button(ui, explode, self.doc.display.joinery_exploded, Some(palette::move_arrows)).clicked() {
+                if view_button(
+                    ui,
+                    explode,
+                    self.doc.display.joinery_exploded,
+                    Some(palette::move_arrows),
+                )
+                .clicked()
+                {
                     self.toggle_joinery_explosion();
                 }
             });
@@ -36,6 +48,7 @@ impl BenchUpApp {
         rect: Rect,
         views: Rect,
     ) -> (Rect, Option<Rect>) {
+        let options = self.viewport_options_bar(ui, rect, views);
         let ctx = ui.ctx();
         let members = self.joinery_edit_members();
         // The saved operation can reverse the pair's order as its editor opens.
@@ -53,16 +66,19 @@ impl BenchUpApp {
         }
         // The locator models small furniture assemblies with board footprints.
         // Bound thumbnail work on large documents; full-scene navigation remains available.
-        let mut overlays = views;
+        let mut overlays = options.map_or(views, |bar| views.union(bar));
         if rect.width() >= 460.
             && rect.height() >= 340.
             && self.doc.model.objects.len() <= 128
             && self.doc.model.vertices.len() <= 8192
             && let Some(members) = self.joinery_edit_members()
         {
+            let top = options
+                .filter(|bar| bar.top() >= views.bottom())
+                .map_or(views.bottom(), |bar| bar.bottom());
             let location = egui::Area::new(egui::Id::unique("joinery_stage_location"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(views.left_bottom() + egui::vec2(0., 16.))
+                .fixed_pos(egui::pos2(views.left(), top + 16.))
                 .movable(false)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
@@ -70,7 +86,7 @@ impl BenchUpApp {
                         .inner_margin(10)
                         .show(ui, |ui| self.joinery_location(ui, members));
                 });
-            overlays = views.union(location.response.rect);
+            overlays = overlays.union(location.response.rect);
         }
         if rect.width() > 660.
             && let Some(pair) = self.joinery_edit_members()
@@ -84,14 +100,7 @@ impl BenchUpApp {
                     .unwrap_or_default()
             });
             let label = names.join(" → ");
-            let label_width = ui.painter().layout_no_wrap(
-                label.clone(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(),
-            ).size().x;
-            let top = if views.right() + label_width + 52. <= rect.right() {
-                rect.top() + 10.
-            } else {
-                views.bottom() + 16.
-            };
+            let top = options.map_or(views.bottom(), |bar| bar.bottom()) + 16.;
             egui::Area::new(egui::Id::unique("joinery_pair_caption"))
                 .order(egui::Order::Foreground)
                 .pivot(Align2::RIGHT_TOP)
@@ -143,46 +152,46 @@ impl BenchUpApp {
         .into_iter()
         .enumerate()
         {
-            inspector_field(ui, ("stage_board", index), role, |ui| {
+            let mut label = egui::text::LayoutJob::default();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            label.append(role, 0., egui::TextFormat::simple(font.clone(), palette::muted(ui)));
+            label.append("\u{a0}\u{a0}●", 0., egui::TextFormat::simple(font, JOINERY_PART_COLORS[index]));
+            inspector_field(ui, ("stage_board", index), label, |ui| {
                 let name = |id| stage_board_name(model, id);
                 let enabled = (index == 0 || ordered[0].is_some())
                     && self.history_preview.is_none()
                     && !self.project.blocked()
                     && !self.screenshot.open;
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(Self::joinery_part_color(index), "●");
-                        crate::theme::select_box(("joinery_board", index))
-                            .width(ui.available_width())
-                            .truncate()
-                            .selected_text(
-                                ordered[index]
-                                    .map_or_else(|| tr!("joinery.choose_board").into(), name),
-                            )
-                            .show_ui(ui, |ui| {
-                                for (&id, part) in &model.objects {
-                                    if Some(id) == ordered[1 - index]
-                                        || model.entity_in_context(id) != Some(id)
-                                        || model.is_hidden(id)
-                                        || part
-                                            .entities
-                                            .iter()
-                                            .any(|child| model.objects.contains_key(child))
-                                        || model.selection_protected(&BTreeSet::from([id]))
-                                    {
-                                        continue;
-                                    }
-                                    if ui
-                                        .selectable_label(ordered[index] == Some(id), name(id))
-                                        .clicked()
-                                    {
-                                        picked = Some((index, id));
-                                    }
+                    crate::theme::select_box(("joinery_board", index))
+                        .width(ui.available_width())
+                        .truncate()
+                        .selected_text(
+                            ordered[index]
+                                .map_or_else(|| tr!("joinery.choose_board").into(), name),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (&id, part) in &model.objects {
+                                if Some(id) == ordered[1 - index]
+                                    || model.entity_in_context(id) != Some(id)
+                                    || model.is_hidden(id)
+                                    || part
+                                        .entities
+                                        .iter()
+                                        .any(|child| model.objects.contains_key(child))
+                                    || model.selection_protected(&BTreeSet::from([id]))
+                                {
+                                    continue;
                                 }
-                            })
-                            .response
-                    })
-                    .inner
+                                if ui
+                                    .selectable_label(ordered[index] == Some(id), name(id))
+                                    .clicked()
+                                {
+                                    picked = Some((index, id));
+                                }
+                            }
+                        })
+                        .response
                 })
                 .inner
             });
@@ -226,13 +235,6 @@ impl BenchUpApp {
         ui.add_enabled_ui(eligible, |ui| {
             palette::group_heading(ui, tr!("joinery.type_heading"), None);
             palette::selector(ui, &mut edit.settings.kind);
-            ui.add_space(8.);
-            ui.separator();
-            palette::group_heading(
-                ui,
-                palette::short_label(edit.settings.kind, false),
-                Some(tr!("joinery.mm")),
-            );
             fields(
                 ui,
                 &mut edit.settings,
@@ -241,6 +243,7 @@ impl BenchUpApp {
                 &mut self.joinery_dialog.orientations,
                 revision,
                 false,
+                None,
             );
         });
         if ui.add_enabled(eligible, egui::Button::new(tr!("joinery.swap_parts"))).clicked() {
@@ -260,11 +263,12 @@ impl BenchUpApp {
             .preview
             .as_ref()
             .is_some_and(|p| p.result.is_ok());
+        palette::group_separator(ui);
         ui.control_checkbox(
             &mut self.doc.display.joinery_preview,
             tr!("joinery.preview_cuts"),
         );
-        ui.separator();
+        palette::group_separator(ui);
         ui.label(
             RichText::new(tr!("joinery.checks").to_uppercase())
                 .small()
@@ -345,19 +349,6 @@ impl BenchUpApp {
                 },
             );
         }
-        ui.separator();
-        if ui
-            .add_enabled(eligible, egui::Button::new(tr!("joinery.delete_joint")))
-            .clicked()
-        {
-            let before = self.doc.model.clone();
-            self.doc.model.connections.remove(&id);
-            self.finish_edit(tr!("joinery.edit_dynamic_wood_joint"), before, &ctx);
-            self.joinery_dialog.saved_edit = None;
-            self.joinery_dialog.preview = None;
-            self.joinery_dialog.matching.clear();
-            self.joinery_dialog.initial_creation = None;
-        }
     }
 }
 
@@ -368,7 +359,8 @@ impl BenchUpApp {
         if let Some((stock, pose)) = self.scene_cache.detail_pose.filter(|(_, p)| p.members == members) {
             return Some((stock, pose.offsets()));
         }
-        let stock = self.joinery_dialog.orientations.entries.get(&members)?.stock?;
+        let stock = self.active_joint_preview().and_then(|p| p.extension).map(JoineryExtension::options)
+            .or_else(|| self.joinery_dialog.orientations.entries.get(&members)?.stock)?;
         Some((stock, [DVec3::ZERO; 2]))
     }
 
@@ -469,66 +461,6 @@ impl BenchUpApp {
             );
             if label.distance(midpoint) > 12. {
                 p.line_segment([midpoint, label - (label - midpoint).normalized() * 10.], stroke);
-            }
-        }
-    }
-}
-
-impl BenchUpApp {
-    pub(in crate::app) fn detail_tenon_edges(&self, mesh: &mut renderer::Mesh) {
-        if !self.doc.display.x_ray
-            || !self.doc.display.joinery_preview
-        {
-            return;
-        }
-        let Some(members) = self.joinery_edit_members() else {
-            return;
-        };
-        let Some((stock, offsets)) = self.annotation_frame(members) else { return; };
-        let s = self.draft_settings();
-        if s.kind != JointKind::MortiseTenon
-            || self
-                .joinery_dialog
-                .preview
-                .as_ref()
-                .is_some_and(|p| p.result.is_err())
-        {
-            return;
-        }
-        let overlap = stock.overlap();
-        let (lo, hi) = overlap.bounds;
-        let span = hi - lo;
-        let (d, u) = (s.depth_axis, s.width_axis);
-        let v = 3 - d - u;
-        let forward = stock.forward(d);
-        let length = s.tenon_length.unwrap_or(span[d]);
-        let width = span[u] * s.width_ratio;
-        let height = span[v] * s.height_ratio;
-        let shoulder = span[v] * (1. - s.height_ratio) * s.shoulder_balance;
-        let points: [DVec3; 8] = std::array::from_fn(|i| {
-            let mut p = lo;
-            let bevel = if s.mitred && i & 2 != 0 { width } else { 0. };
-            let depth = if i & 1 == 0 { 0. } else { length - bevel };
-            p[d] = if forward {
-                lo[d] + depth
-            } else {
-                hi[d] - depth
-            };
-            p[u] += (span[u] - width) * 0.5 + if i & 2 == 0 { 0. } else { width };
-            p[v] += shoulder + if i & 4 == 0 { 0. } else { height };
-            overlap.frame.world(p) + offsets[0]
-        });
-        for i in 0..8 {
-            for bit in [1, 2, 4] {
-                if i & bit == 0 {
-                    mesh.overlay_line(
-                        points[i],
-                        points[i | bit],
-                        1.1,
-                        Color32::from_rgb(201, 62, 48),
-                        true,
-                    );
-                }
             }
         }
     }

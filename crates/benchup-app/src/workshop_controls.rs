@@ -1,6 +1,8 @@
 //! Visual treatment for workshop controls. Docking and model state stay with the stage.
 use super::*;
 
+pub(super) const ITEM_SPACING_Y: f32 = 6.;
+
 pub(super) fn controls(ui: &mut egui::Ui) {
     let family = crate::theme::sidebar_title_font(ui.style()).family;
     let style = ui.style_mut();
@@ -13,7 +15,7 @@ pub(super) fn controls(ui: &mut egui::Ui) {
             .text_styles
             .insert(kind, FontId::new(size, family.clone()));
     }
-    style.spacing.item_spacing = egui::vec2(6., 6.);
+    style.spacing.item_spacing = egui::vec2(6., ITEM_SPACING_Y);
     style.spacing.button_padding = egui::vec2(8., 4.);
     style.spacing.interact_size.y = 28.;
 }
@@ -33,24 +35,36 @@ pub(super) fn label_font(size: f32) -> FontId {
     )
 }
 
+const TILE_ICON_SIZE: f32 = 24.;
+const TILE_ICON_GAP: f32 = 3.;
+
 pub(super) fn tile_grid<T: Copy>(
     ui: &mut egui::Ui,
     choices: &[T],
-    mut draw: impl FnMut(&mut egui::Ui, T, Vec2),
+    label: impl Fn(T) -> &'static str,
+    mut draw: impl FnMut(&mut egui::Ui, T, &'static str, Vec2),
 ) {
     ui.scope(|ui| {
-        const GAP: f32 = 6.;
+        const GAP: f32 = 5.;
+        const MIN_TILE_WIDTH: f32 = 70.;
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
         let available = ui.available_width();
-        let columns = ((available + GAP) / (52. + GAP)).floor().clamp(1., 4.) as usize;
-        // Balance the last row without adding another row or narrowing the tiles.
-        let rows = choices.len().div_ceil(columns).max(1);
+        let columns_that_fit = ((available + GAP) / (MIN_TILE_WIDTH + GAP)).floor().max(1.) as usize;
+        // Use as few rows as the width allows, then balance the tiles across them.
+        let rows = choices.len().div_ceil(columns_that_fit).max(1);
         let columns = choices.len().div_ceil(rows).max(1);
         let width = ((available + GAP) / columns as f32 - GAP).max(1.);
+        let choices: Vec<_> = choices.iter().map(|&choice| (choice, label(choice))).collect();
+        let label_height = choices.iter()
+            .map(|&(_, label)| ui.painter().layout(
+                label.to_owned(), label_font(11.), Color32::WHITE, (width - 8.).max(1.),
+            ).size().y)
+            .fold(0., f32::max);
+        let height = (label_height + TILE_ICON_SIZE + TILE_ICON_GAP + 8.).ceil().max(54.);
         for row in choices.chunks(columns) {
             ui.horizontal(|ui| {
-                for &choice in row {
-                    draw(ui, choice, egui::vec2(width, 64.));
+                for &(choice, label) in row {
+                    draw(ui, choice, label, egui::vec2(width, height));
                 }
             });
         }
@@ -113,17 +127,18 @@ pub(super) fn tile(
     );
     job.halign = egui::Align::Center;
     let galley = ui.painter().layout_job(job);
-    let y = (rect.height() - 18. - 4. - galley.size().y) * 0.5;
+    let label_offset = TILE_ICON_SIZE + TILE_ICON_GAP;
+    let top = rect.center().y - (label_offset + galley.size().y) * 0.5;
     paint_icon(
         ui,
         Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() + y + 9.),
-            Vec2::splat(18.),
+            egui::pos2(rect.center().x, top + TILE_ICON_SIZE * 0.5),
+            Vec2::splat(TILE_ICON_SIZE),
         ),
         ink,
     );
     ui.painter().galley(
-        egui::pos2(rect.center().x, rect.top() + y + 22.),
+        egui::pos2(rect.center().x, top + label_offset),
         galley,
         ink,
     );
@@ -143,20 +158,45 @@ pub(super) fn list_row(
     detail: &str,
     selected: bool,
 ) -> egui::Response {
+    list_row_with_metadata(ui, badge, title, detail, "", selected)
+}
+
+pub(super) const LIST_ROW_HEIGHT: f32 = 44.;
+
+pub(super) fn list_row_with_metadata(
+    ui: &mut egui::Ui,
+    badge: &str,
+    title: &str,
+    detail: &str,
+    metadata: &str,
+    selected: bool,
+) -> egui::Response {
     let colors = ControlPalette::for_ui(ui);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(
+            ui.available_width(),
+            if metadata.is_empty() { LIST_ROW_HEIGHT } else { 40. },
+        ),
+        Sense::click(),
+    );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::RadioButton,
             ui.is_enabled(),
             selected,
-            format!("{title} {detail}"),
+            format!("{title} {detail} {metadata}"),
         )
     });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
     let fill = if selected {
-        colors.subtle
+        if metadata.is_empty() {
+            colors.subtle
+        } else {
+            colors.surface.lerp_to_gamma(colors.focus, 0.14)
+        }
     } else if response.hovered() {
         colors.hover
     } else {
@@ -180,6 +220,29 @@ pub(super) fn list_row(
         colors.muted,
     );
     let x = rect.left() + 40.;
+    let right = rect.right() - 8.;
+    let content_right = if !metadata.is_empty() && rect.width() >= 150. {
+        let galley = painter.layout_no_wrap(
+            metadata.to_owned(),
+            FontId::new(11., family.clone()),
+            colors.muted,
+        );
+        let left = right - galley.size().x;
+        if left >= x + 35. {
+            painter.galley(
+                egui::pos2(left, rect.center().y - galley.size().y * 0.5),
+                galley,
+                colors.muted,
+            );
+            left - 8.
+        } else {
+            right
+        }
+    } else { right };
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(
+        rect.min,
+        egui::pos2(content_right, rect.bottom()),
+    )));
     let title_y = if detail.is_empty() {
         rect.center().y
     } else {
@@ -194,7 +257,7 @@ pub(super) fn list_row(
     );
     if !detail.is_empty() {
         painter.text(
-            egui::pos2(x, rect.top() + 31.),
+            egui::pos2(x, rect.bottom() - 13.),
             Align2::LEFT_CENTER,
             detail,
             FontId::new(11.5, family),

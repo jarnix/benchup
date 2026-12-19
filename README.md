@@ -6,11 +6,11 @@
 
 ## Download for desktop
 
-[![Download for Windows x64](https://img.shields.io/badge/Windows_x64-0078D4?style=for-the-badge)](https://github.com/regenova/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-win-x64-Setup.exe)
-[![Download for macOS Apple Silicon](https://img.shields.io/badge/macOS_Apple_Silicon-6E40C9?style=for-the-badge)](https://github.com/regenova/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-osx-arm64-Setup.pkg)
-[![Download for macOS Intel](https://img.shields.io/badge/macOS_Intel-6E40C9?style=for-the-badge)](https://github.com/regenova/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-osx-x64-Setup.pkg)
-[![Download for Linux x64](https://img.shields.io/badge/Linux_x64-E95420?style=for-the-badge)](https://github.com/regenova/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-linux-x64.AppImage)
-[![See all downloads](https://img.shields.io/badge/All_downloads-555555?style=for-the-badge)](https://github.com/regenova/benchup/releases/latest)
+[![Download for Windows x64](https://img.shields.io/badge/Windows_x64-0078D4?style=for-the-badge)](https://github.com/zerobuck3d/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-win-x64-Setup.exe)
+[![Download for macOS Apple Silicon](https://img.shields.io/badge/macOS_Apple_Silicon-6E40C9?style=for-the-badge)](https://github.com/zerobuck3d/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-osx-arm64-Setup.pkg)
+[![Download for macOS Intel](https://img.shields.io/badge/macOS_Intel-6E40C9?style=for-the-badge)](https://github.com/zerobuck3d/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-osx-x64-Setup.pkg)
+[![Download for Linux x64](https://img.shields.io/badge/Linux_x64-E95420?style=for-the-badge)](https://github.com/zerobuck3d/benchup/releases/latest/download/io.github.BenchUp3D.BenchUp-linux-x64.AppImage)
+[![See all downloads](https://img.shields.io/badge/All_downloads-555555?style=for-the-badge)](https://github.com/zerobuck3d/benchup/releases/latest)
 
 A free, open-source 3D modeling app for woodworking and furniture design, written in Rust. Plan individual boards, wood joints, and complete assemblies with exact measurements before heading to the workshop. The same editor runs as a native Windows, macOS, or Linux application and in a desktop browser through WebAssembly.
 
@@ -91,9 +91,11 @@ cargo run -p benchup-app --profile dev-desktop
 ```
 
 The `dev-desktop` profile enables incremental application compilation for faster
-rebuilds after edits. It preserves the usual development optimizations, full debug
-symbols, debug assertions, and overflow checks. The executable is
+rebuilds after edits. It uses the usual development optimizations, line-table
+debug info, debug assertions, and overflow checks. The executable is
 `target/dev-desktop/benchup-app` (`benchup-app.exe` on Windows).
+
+For full debugger information, run with `CARGO_PROFILE_DEV_DESKTOP_DEBUG=full`.
 
 To rebuild and relaunch automatically after changes, install a
 [prebuilt Watchexec executable](https://github.com/watchexec/watchexec/releases)
@@ -138,10 +140,12 @@ trunk serve
 
 Open <http://127.0.0.1:8080>. Keep the app on the same origin/port to restore the same saved model. No Node.js, JavaScript application framework, or backend is required. Trunk generates the JavaScript needed to load the Rust WebAssembly program.
 
-Development builds use light optimization for application code and stronger optimization for dependencies and the geometry core, on both desktop and WebAssembly. Debug symbols, debug assertions, and overflow checks remain enabled. These optimizations target the cost of menu hovering, scrolling, and rendering in debug mode. The profile takes effect on the next development compilation; changing it recompiles affected dependencies once.
+Development builds use light optimization for application code and stronger optimization for dependencies and the geometry core, on both desktop and WebAssembly. Line tables preserve file and line numbers while reducing the debug data produced during compilation. Debug assertions and overflow checks remain enabled. The first build after a profile change recompiles affected dependencies.
 
 `trunk serve` continues to use the standard `dev` profile, which disables
 incremental compilation for `benchup-app` to avoid a WebAssembly linker issue.
+Its watcher filters out build output, screenshots, the landing site, prototypes,
+and development scripts.
 Use `dev-desktop` only for native development. Its first build populates a
 separate target directory; later edits reuse that profile's compilation artifacts.
 

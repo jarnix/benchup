@@ -30,7 +30,7 @@ struct Board {
     corners: [DVec3; 8],
     bounds: Rect,
     depth: f64,
-    active: bool,
+    role: Option<usize>,
 }
 
 /// Portion of a selected face whose ray to the eye crosses a nearer face.
@@ -86,7 +86,7 @@ fn plan(model: &Model, key: Key) -> Plan {
                 corners,
                 bounds: footprint,
                 depth: (lo + hi).dot(toward_eye),
-                active: key.members.contains(&id),
+                role: key.members.iter().position(|&member| member == id),
             });
         }
     }
@@ -112,23 +112,19 @@ fn plan(model: &Model, key: Key) -> Plan {
     } else {
         Color32::from_rgb(220, 210, 190)
     });
-    let accent = shaded(if key.dark {
-        Color32::from_rgb(239, 151, 80)
-    } else {
-        Color32::from_rgb(188, 119, 68)
-    });
+    let part_colors = JOINERY_PART_COLORS.map(shaded);
     boards.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    let context = || boards.iter().filter(|b| !b.active);
+    let context = || boards.iter().filter(|b| b.role.is_none());
     for board in context() {
         for (face, color) in FACES.into_iter().zip(stock) {
             draw(&face.map(|i| board.corners[i]), color);
         }
     }
     // Only the six selected faces need depth clipping, once per cached plan.
-    // Precompose one layer of wood over the accent. Opaque replacement keeps
+    // Precompose one layer of wood over the role color. Opaque replacement keeps
     // stacked boards from dimming the selection with every additional layer.
-    for board in boards.iter().filter(|b| b.active) {
-        for (indices, color) in FACES.into_iter().zip(accent) {
+    for (board, role) in boards.iter().filter_map(|board| board.role.map(|role| (board, role))) {
+        for (indices, color) in FACES.into_iter().zip(part_colors[role]) {
             let face = indices.map(|i| board.corners[i]);
             draw(&face, color);
             for other in context().filter(|b| b.bounds.intersects(board.bounds)) {
@@ -139,7 +135,7 @@ fn plan(model: &Model, key: Key) -> Plan {
             }
         }
     }
-    let marker = (boards.iter().filter(|b| b.active).count() == 2)
+    let marker = (boards.iter().filter(|b| b.role.is_some()).count() == 2)
         .then(|| model.prepare_joinery(key.members).ok())
         .flatten()
         .map(|stock| {
@@ -227,6 +223,13 @@ mod tests {
                 rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(188., 110.)),
             };
             let base = plan(&model, key.clone());
+            let swapped = plan(
+                &model,
+                Key {
+                    members: [members[1], members[0]],
+                    ..key.clone()
+                },
+            );
             let marker = base.marker.unwrap();
             let mut camera = Camera::default();
             orient(&mut camera);
@@ -245,6 +248,9 @@ mod tests {
                 assert!(view.mesh.vertices.iter().all(|v| v.color.a() == 255));
             }
             // Sample a point on each member away from the overlapping ends.
+            let is_blue = |color: Color32| color.b() > color.r().saturating_add(45);
+            let is_orange = |color: Color32| color.r() > color.b().saturating_add(45);
+            let mut blue_boards = 0;
             for sign in [-1., 1.] {
                 let p = marker + egui::vec2(sign * 38., -sign * 10.);
                 let visible = sample(&base, p);
@@ -253,8 +259,12 @@ mod tests {
                 assert_ne!(visible, covered);
                 assert_eq!(sample(&two, p), covered);
                 assert_eq!(sample(&only_behind, p), visible);
-                assert!(covered.r() > covered.b() + 45, "accent lost: {covered:?}");
+                let other = sample(&swapped, p);
+                blue_boards += usize::from(is_blue(visible));
+                assert!(is_blue(visible) && is_orange(other) && is_blue(covered)
+                    || is_orange(visible) && is_blue(other) && is_orange(covered));
             }
+            assert_eq!(blue_boards, 1);
             model.hidden.extend(behind);
             model.hidden.insert(members[0]);
             let hidden = plan(&model, key);

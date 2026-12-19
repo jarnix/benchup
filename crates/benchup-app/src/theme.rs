@@ -12,6 +12,11 @@ pub const BORDER: Color32 = Color32::from_rgb(225, 228, 220);
 pub const PAPER: Color32 = Color32::from_rgb(250, 251, 247);
 pub const CANVAS: Color32 = Color32::from_rgb(240, 242, 234);
 pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
+pub(crate) const JOINERY_PART_COLORS: [Color32; 2] = [
+    Color32::from_rgb(45, 160, 235),
+    Color32::from_rgb(245, 155, 45),
+];
+pub(crate) const JOINERY_PART_TINT: f32 = 0.44;
 
 pub(crate) fn warning_colors(dark: bool) -> (Color32, Color32) {
     if dark {
