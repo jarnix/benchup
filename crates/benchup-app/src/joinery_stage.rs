@@ -156,11 +156,14 @@ impl SectionContents<JoinerySection> for BenchUpApp {
             JoinerySection::Joints => self.stage_joint_list(ui),
             JoinerySection::Contacts => self.stage_contacts(ui),
             JoinerySection::Editor => {
-                ui.spacing_mut().interact_size.y = 20.;
-                ui.spacing_mut().item_spacing.y = 6.;
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(4, 0))
-                    .show(ui, |ui| self.wood_joinery_panel(ui, fill_pane));
+                    .inner_margin(egui::Margin::symmetric(3, 6))
+                    .show(ui, |ui| {
+                        workshop_controls::controls(ui);
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        ui.spacing_mut().interact_size.y = 23.;
+                        self.wood_joinery_panel(ui, fill_pane);
+                    });
             }
         }
     }

@@ -89,6 +89,10 @@ pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) 
     ui.add_space(2.);
 }
 
+pub(super) fn group_separator(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().spacing(8.));
+}
+
 pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
     use JointKind::*;
     let choices = [
@@ -105,10 +109,10 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
         TongueGroove,
         LooseTongue,
     ];
-    workshop_controls::tile_grid(ui, &choices, |ui, kind, size| {
+    workshop_controls::tile_grid(ui, &choices, |kind| short_label(kind, false), |ui, kind, label, size| {
         if workshop_controls::tile(
             ui,
-            short_label(kind, false),
+            label,
             *current == kind,
             size,
             |ui, rect, color| icon(ui, glyph(kind), rect, color),

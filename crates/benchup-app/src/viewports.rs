@@ -7,10 +7,52 @@ use std::collections::BTreeMap;
 pub(super) mod quick_views;
 pub(super) use quick_views::ViewTransition;
 
-const AXIS_LOCK_WIDTH: f32 = 440.;
-const AXIS_LOCK_INSET: f32 = 8.;
-const AXIS_LOCK_GAP: f32 = 6.;
+pub(super) const TOOL_PANEL_INSET: f32 = 8.;
+pub(super) const TOOL_PANEL_GAP: f32 = 6.;
 const AXIS_LOCK_BUTTON_HEIGHT: f32 = 36.;
+
+pub(super) fn tool_panel_width(viewport: Rect) -> Option<f32> {
+    let width = 440_f32.min(viewport.width() - 24.);
+    (width >= 144.).then_some(width)
+}
+
+pub(super) fn sliding_tool_panel(
+    ui: &egui::Ui,
+    layer: egui::LayerId,
+    mut clip: Rect,
+    rect: Rect,
+    progress: f32,
+    interactive: bool,
+    contents: impl FnOnce(&mut egui::Ui, Rect),
+) -> Rect {
+    clip.max.y = rect.bottom();
+    let eased_progress = progress * progress * (3. - 2. * progress);
+    let rect = rect.translate(egui::vec2(0., rect.height() * (1. - eased_progress)));
+    let revealed = rect.intersect(clip);
+    let colors = Palette::for_ui(ui);
+    egui::Area::new(layer.id)
+        .order(layer.order)
+        .fixed_pos(revealed.min)
+        .default_size(revealed.size())
+        .constrain_to(clip)
+        .constrain(false)
+        .movable(false)
+        .interactable(interactive)
+        .fade_in(false)
+        .show(ui.ctx(), |ui| {
+            // Keep the hit area inside the revealed strip while the panel slides.
+            ui.set_min_size(revealed.size());
+            ui.painter().rect(
+                rect,
+                11,
+                colors.surface,
+                Stroke::new(1., colors.border),
+                egui::StrokeKind::Inside,
+            );
+            contents(ui, rect.shrink(TOOL_PANEL_INSET));
+        });
+    revealed
+}
 
 pub(super) fn axis_lock_layer_id() -> egui::LayerId {
     egui::LayerId::new(
@@ -226,21 +268,29 @@ impl BenchUpApp {
             return;
         }
         let views = self.quick_view_bar(ui, rect);
-        let (views, rail) = if self.main_section == MainSection::Joinery {
+        let (view_bar, rail) = if self.main_section == MainSection::Joinery {
             let overlays = self.stage_view_controls(ui, rect, views);
             self.update_joint_separation(&ctx);
             overlays
         } else {
             self.sync_material_tools();
-            (views, self.tool_rail(ui, rect))
+            let rail = self.tool_rail(ui, rect);
+            let view_bar = self
+                .viewport_options_bar(ui, rect, views)
+                .map_or(views, |bar| views.union(bar));
+            (view_bar, rail)
         };
-        let view_bar = self.viewport_options_bar(ui, rect, views)
-            .map_or(views, |bar| views.union(bar));
         if self.main_section == MainSection::Shaping {
             // On narrow panes the orbit and surface controls wrap below the views.
             self.shaping_section_card(ui, rect, view_bar);
         }
-        let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
+        let shaping_bar = (self.main_section == MainSection::Shaping)
+            .then(|| self.shaping_options_bar(ui, rect, rail, view_bar))
+            .flatten();
+        let axis_lock_bar = shaping_bar
+            .is_none()
+            .then(|| self.axis_lock_bar(ui, rect, rail, view_bar))
+            .flatten();
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
         if self.view_transition.is_some() && response.enabled() {
             let navigation_requested = if response.contains_pointer() {
@@ -282,10 +332,18 @@ impl BenchUpApp {
                 .is_some_and(|pos| self.compass_contains(pos))
             && self.tool != Tool::Walk
         {
-            self.context_menu(&response);
+            match self.main_section {
+                MainSection::Joinery => { response.context_menu(|ui| self.joinery_viewport_menu(ui)); }
+                MainSection::Shaping => { response.context_menu(|ui| self.shaping_viewport_menu(ui)); }
+                _ => self.context_menu(&response),
+            }
         }
 
-        let bottom_overlays = rail.into_iter().chain(axis_lock_bar).reduce(Rect::union);
+        let bottom_overlays = rail
+            .into_iter()
+            .chain(axis_lock_bar)
+            .chain(shaping_bar)
+            .reduce(Rect::union);
         if self.doc.display.tool_tooltips
             && (axis_lock_bar.is_none() || self.modeling.is_none())
             && let Some(overlay) = bottom_overlays
@@ -326,13 +384,8 @@ impl BenchUpApp {
         }
         self.paint_tool_cursor(&ctx, &response);
         let selection_action = (self.gpu_ready
-            && !(self.main_section == MainSection::Joinery && self.joinery_edit_members().is_some())
-            && !touch_navigation
-            && !(self.main_section == MainSection::Shaping
-                && self
-                    .selected
-                    .iter()
-                    .any(|id| self.doc.model.routes.contains_key(id))))
+            && self.main_section == MainSection::Design
+            && !touch_navigation)
         .then(|| self.show_selection_toolbar(ui, rect, top_overlays, bottom_overlays))
         .flatten();
         if let Some(camera) = destination {
@@ -394,11 +447,8 @@ impl BenchUpApp {
             return None;
         }
 
-        let width = AXIS_LOCK_WIDTH.min(viewport.width() - 24.);
-        if width < 144. {
-            return None;
-        }
-        let inner_width = width - 2. * AXIS_LOCK_INSET;
+        let width = tool_panel_width(viewport)?;
+        let inner_width = width - 2. * TOOL_PANEL_INSET;
         let colors = Palette::for_ui(ui);
         let title = ui.painter().layout_no_wrap(
             tr!("viewports.axis_lock").into(),
@@ -430,20 +480,66 @@ impl BenchUpApp {
             .layout_no_wrap(clear.into(), FontId::proportional(13.), colors.ink)
             .size()
             .x;
-        let columns = if inner_width >= 4. * (clear_width + 32.).max(44.) + 3. * AXIS_LOCK_GAP {
+        let columns = if inner_width >= 4. * (clear_width + 32.).max(44.) + 3. * TOOL_PANEL_GAP {
             4
         } else {
             2
         };
         let rows = 4 / columns;
-        let height = 2. * AXIS_LOCK_INSET
+        let height = 2. * TOOL_PANEL_INSET
             + header_height
-            + rows as f32 * (AXIS_LOCK_BUTTON_HEIGHT + AXIS_LOCK_GAP);
+            + rows as f32 * (AXIS_LOCK_BUTTON_HEIGHT + TOOL_PANEL_GAP);
+        let rect = self.tool_panel_rect(viewport, rail, view_bar, egui::vec2(width, height))?;
+        let interactive = self.tool_panel_interactive(ui, visible);
+        Some(sliding_tool_panel(ui, layer, viewport, rect, progress, interactive, |ui, interior| {
+            let painter = ui.painter();
+            let top = interior.min;
+            icons::sized_line_icon(
+                painter,
+                top + egui::vec2(8., title_height * 0.5),
+                "lock",
+                colors.ink,
+                24.,
+            );
+            painter.galley(
+                top + egui::vec2(title_inset, (title_height - title.size().y) * 0.5),
+                title,
+                colors.ink,
+            );
+            let status_at = if stacked {
+                top + egui::vec2(0., title_height + 2.)
+            } else {
+                top + egui::vec2(
+                    inner_width - status.size().x,
+                    (header_height - status.size().y) * 0.5,
+                )
+            };
+            painter.galley(status_at, status, status_color);
+
+            let controls = Rect::from_min_max(
+                top + egui::vec2(0., header_height + TOOL_PANEL_GAP),
+                interior.max,
+            );
+            self.axis_lock_buttons(ui, controls, columns, interactive, colors);
+        }))
+    }
+
+    pub(super) fn tool_panel_interactive(&self, ui: &egui::Ui, visible: bool) -> bool {
+        visible && ui.is_enabled() && self.gesture.is_none() && self.section_drag.is_none()
+    }
+
+    pub(super) fn tool_panel_rect(
+        &self,
+        viewport: Rect,
+        rail: Option<Rect>,
+        view_bar: Rect,
+        size: Vec2,
+    ) -> Option<Rect> {
         let gap = 8.;
         let bottom = rail.map_or(viewport.bottom() - 18., |rail| rail.top() - gap);
         let mut rect = Rect::from_center_size(
-            egui::pos2(viewport.center().x, bottom - height * 0.5),
-            egui::vec2(width, height),
+            egui::pos2(viewport.center().x, bottom - size.y * 0.5),
+            size,
         );
         if let Some(center) = self.compass_center() {
             let compass = Rect::from_center_size(center, Vec2::splat(2. * (COMPASS_RADIUS + gap)));
@@ -451,67 +547,7 @@ impl BenchUpApp {
                 rect = rect.translate(egui::vec2(0., compass.top() - rect.bottom()));
             }
         }
-        if rect.top() < view_bar.bottom() + gap {
-            return None;
-        }
-        let mut clip = viewport;
-        clip.max.y = rect.bottom();
-        let eased_progress = progress * progress * (3. - 2. * progress);
-        let rect = rect.translate(egui::vec2(0., height * (1. - eased_progress)));
-        let revealed = rect.intersect(clip);
-        let interactive =
-            visible && ui.is_enabled() && self.gesture.is_none() && self.section_drag.is_none();
-        egui::Area::new(layer.id)
-            .order(layer.order)
-            .fixed_pos(revealed.min)
-            .default_size(revealed.size())
-            .constrain_to(clip)
-            .constrain(false)
-            .movable(false)
-            .interactable(interactive)
-            .fade_in(false)
-            .show(ui.ctx(), |ui| {
-                // Size the interactive area to the revealed strip. Content
-                // below the clip slides behind the rail without covering it.
-                ui.set_min_size(revealed.size());
-                let painter = ui.painter();
-                painter.rect(
-                    rect,
-                    11,
-                    colors.surface,
-                    Stroke::new(1., colors.border),
-                    egui::StrokeKind::Inside,
-                );
-                let top = rect.min + Vec2::splat(AXIS_LOCK_INSET);
-                icons::sized_line_icon(
-                    painter,
-                    top + egui::vec2(8., title_height * 0.5),
-                    "lock",
-                    colors.ink,
-                    24.,
-                );
-                painter.galley(
-                    top + egui::vec2(title_inset, (title_height - title.size().y) * 0.5),
-                    title,
-                    colors.ink,
-                );
-                let status_at = if stacked {
-                    top + egui::vec2(0., title_height + 2.)
-                } else {
-                    top + egui::vec2(
-                        inner_width - status.size().x,
-                        (header_height - status.size().y) * 0.5,
-                    )
-                };
-                painter.galley(status_at, status, status_color);
-
-                let controls = Rect::from_min_max(
-                    top + egui::vec2(0., header_height + AXIS_LOCK_GAP),
-                    rect.max - Vec2::splat(AXIS_LOCK_INSET),
-                );
-                self.axis_lock_buttons(ui, controls, columns, interactive, colors);
-            });
-        Some(revealed)
+        (rect.top() >= view_bar.bottom() + gap).then_some(rect)
     }
 
     fn axis_lock_buttons(
@@ -524,7 +560,7 @@ impl BenchUpApp {
     ) {
         let palette = ControlPalette::for_ui(ui);
         let button_width =
-            (controls.width() - (columns - 1) as f32 * AXIS_LOCK_GAP) / columns as f32;
+            (controls.width() - (columns - 1) as f32 * TOOL_PANEL_GAP) / columns as f32;
         for (index, (axis, label, shortcut, tooltip)) in [
             (
                 Some(Axis::X),
@@ -556,9 +592,9 @@ impl BenchUpApp {
         {
             let button = Rect::from_min_size(
                 egui::pos2(
-                    controls.left() + (index % columns) as f32 * (button_width + AXIS_LOCK_GAP),
+                    controls.left() + (index % columns) as f32 * (button_width + TOOL_PANEL_GAP),
                     controls.top()
-                        + (index / columns) as f32 * (AXIS_LOCK_BUTTON_HEIGHT + AXIS_LOCK_GAP),
+                        + (index / columns) as f32 * (AXIS_LOCK_BUTTON_HEIGHT + TOOL_PANEL_GAP),
                 ),
                 egui::vec2(button_width, AXIS_LOCK_BUTTON_HEIGHT),
             );

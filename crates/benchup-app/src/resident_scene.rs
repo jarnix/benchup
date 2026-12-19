@@ -3,7 +3,7 @@
 //! available for every other display mode and transient editing preview.
 use super::*;
 
-use crate::theme::{FacePalette, Palette};
+use crate::theme::{FacePalette, JOINERY_PART_COLORS, JOINERY_PART_TINT, Palette};
 use crate::app::surface_appearance::{Materials, appearance_changed};
 #[path = "resident_appearance.rs"]
 mod appearance;
@@ -90,6 +90,7 @@ struct Uniform {
     agent_effect: [f32; 4],
     volume_low: [f32; 4],
     volume_high: [f32; 4],
+    joint_colors: [[f32; 4]; 2],
 }
 #[derive(Default)]
 pub(super) struct Cache {
@@ -174,14 +175,14 @@ struct Pipelines {
 
 fn geometry_key(key: &SceneKey) -> SceneKey {
     let mut key = SceneKey {
-        stage_joint: key.stage_joint, highlight_routes: key.highlight_routes, joinery_members: key.joinery_members,
+        stage_joint: key.stage_joint, highlight_routes: key.highlight_routes, shaping_focus: None, joinery_members: key.joinery_members,
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
         pixels_per_point: 1., display: key.display.clone(), surface_catalog: key.surface_catalog.clone(), dark: key.dark,
         tool: benchup_core::Tool::Orbit, selected: Default::default(), hover: None,
         hidden_wireframes: Default::default(),
-        outliner_hover: Default::default(), erasing: Default::default(), reference_bounds: None,
+        outliner_hover: Default::default(), solid_sidebar_hover: false, erasing: Default::default(), reference_bounds: None,
     };
     key.display.group_emphasis = false;
     // Reference overlays are submitted separately from the retained geometry.
@@ -502,6 +503,7 @@ impl SceneCache {
         key.display = display.clone();
         // Captures and project thumbnails omit the Shaping edit overlay.
         key.highlight_routes = false;
+        key.shaping_focus = None;
         // Match the scene's authoritative revision and baked appearance before
         // sharing anything; unsupported styles continue through the full renderer.
         key.model_revision = revision;
@@ -731,7 +733,8 @@ impl SceneCache {
                     u32::from(key.edit_context.is_some() && key.display.group_emphasis),
                     u32::from(key.display.edges),
                     u32::from(key.tool == benchup_core::Tool::Erase)
-                        | (u32::from(!self.resident.removed.is_empty()) << 1),
+                        | (u32::from(!self.resident.removed.is_empty()) << 1)
+                        | (u32::from(key.solid_sidebar_hover) << 3),
                 ],
                 face_selected: rgba(face_palette.selected),
                 face_hovered: rgba(face_palette.hovered),
@@ -757,6 +760,10 @@ impl SceneCache {
                     (low - geometry.origin).extend(1.).as_vec4().to_array()),
                 volume_high: key.reference_bounds.map_or([0.; 4], |(_, high)|
                     (high - geometry.origin).extend(0.).as_vec4().to_array()),
+                joint_colors: JOINERY_PART_COLORS.map(|color| {
+                    let [r, g, b, _] = rgba(color);
+                    [r, g, b, JOINERY_PART_TINT]
+                }),
                 flags: [
                     0.,
                     key.camera.projection_blend.map_or_else(
@@ -764,7 +771,8 @@ impl SceneCache {
                         |weight| (1. - weight) as f32,
                     ),
                     f32::from(u8::from(key.display.face_style == benchup_core::FaceStyle::HiddenLine)),
-                    0.,
+                    // Slots are bounded by the 512-wide interaction texture.
+                    key.shaping_focus.map_or(0., |id| self.resident.hierarchy.as_ref().unwrap().slot(id) as f32),
                 ],
             },
             references: references.vertices,
@@ -847,7 +855,11 @@ impl Geometry {
             let cached = faces.get(face.id);
             let (finish, rgb) = materials.appearance(face.id, &key.display, key.highlight_routes, true);
             let paper = key.display.face_style == benchup_core::FaceStyle::HiddenLine;
-            let surface_color = if paper { Some(key.display.background) } else { rgb };
+            // In the isolated joinery detail, other owners are loose connectors.
+            let connector_color = key.joinery_members.filter(|_| key.stage_joint)
+                .filter(|members| entities.parent(face.id).is_some_and(|owner| !members.contains(&owner)))
+                .and_then(|_| model.face_colors.get(&face.id)).copied();
+            let surface_color = connector_color.or(if paper { Some(key.display.background) } else { rgb });
             let color = surface_color
                 .map_or(face_palette.front, |[r, g, b]| Color32::from_rgb(r, g, b));
             let anchor = model.vertices[&face.vertices[0]].position;
@@ -1640,7 +1652,7 @@ mod tests {
     }
     fn key() -> SceneKey {
         SceneKey {
-            stage_joint: false, highlight_routes: false, joinery_members: None,
+            stage_joint: false, highlight_routes: false, shaping_focus: None, joinery_members: None,
             joint_preview: None,
             model_revision: 1,
             edit_context: None,
@@ -1659,6 +1671,7 @@ mod tests {
             hidden_wireframes: Default::default(),
             hover: None,
             outliner_hover: Default::default(),
+            solid_sidebar_hover: false,
             erasing: Default::default(),
             reference_bounds: None,
         }
@@ -2138,7 +2151,10 @@ mod tests {
         assert_eq!(flags(&values, loose) & ACTIVE, 0);
         key.hover = None;
         key.edit_context = Some(child);
+        let base = geometry_key(&key);
         key.outliner_hover.insert(root);
+        key.solid_sidebar_hover = true;
+        assert!(geometry_key(&key) == base);
         let values = hierarchy.update(&mut cache, &key, &Default::default());
         assert_eq!(
             flags(&values, face) & (ACTIVE | OUTLINER),
@@ -2147,6 +2163,7 @@ mod tests {
         assert_eq!(flags(&values, face) & HOVERED, 0);
         key.edit_context = None;
         key.outliner_hover.clear();
+        key.solid_sidebar_hover = false;
         let values = hierarchy.update(&mut cache, &key, &Default::default());
         assert_eq!(flags(&values, face) & (SELECTED | HOVERED | OUTLINER), 0);
         assert_ne!(flags(&values, loose) & ACTIVE, 0);

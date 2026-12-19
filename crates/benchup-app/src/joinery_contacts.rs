@@ -65,7 +65,7 @@ impl BenchUpApp {
     pub(in crate::app) fn cached_contact_count(&self) -> Option<usize> {
         self.joinery_dialog.contacts.as_ref()
             .filter(|cache| !self.document_model_dirty && cache.stamp == (self.document_model.revision(), self.doc.model.edit_context))
-            .map(|cache| cache.pairs.len())
+            .map(|cache| cache.contacts.len())
     }
 
     fn refresh_contacts(&mut self, ctx: &egui::Context) {
@@ -90,30 +90,43 @@ impl BenchUpApp {
                 })
                 .collect();
             stock.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-            let mut pairs = Vec::new();
+            const CONTACT_TOLERANCE: f64 = 1e-7;
+            let mut contacts = Vec::new();
             for (i, &(lo, hi, a)) in stock.iter().enumerate() {
                 for &(l, h, b) in &stock[i + 1..] {
-                    if l.x >= hi.x {
+                    if l.x - hi.x > CONTACT_TOLERANCE {
                         break;
                     }
-                    if (hi.min(h) - lo.max(l)).min_element() <= 1e-7
-                        || model.has_joinery_between([a, b])
-                    {
+                    let span = (hi.min(h) - lo.max(l)).min_element();
+                    if span < -CONTACT_TOLERANCE || model.has_joinery_between([a, b]) {
                         continue;
                     }
-                    if model.prepare_joinery([a, b]).is_ok() {
-                        pairs.push([a, b]);
+                    if span > CONTACT_TOLERANCE && model.prepare_joinery([a, b]).is_ok() {
+                        contacts.push(Contact {
+                            members: [a, b],
+                            needs_overlap: false,
+                        });
+                    } else if let Some(extension) = model.touching_joinery_extension([a, b]) {
+                        let members = if extension.member == a { [a, b] } else { [b, a] };
+                        contacts.push(Contact {
+                            members,
+                            needs_overlap: true,
+                        });
                     }
                 }
             }
-            self.joinery_dialog.contacts = Some(ContactList { stamp, pairs, matching: None });
+            self.joinery_dialog.contacts = Some(ContactList {
+                stamp,
+                contacts,
+                matching: None,
+            });
             ctx.request_repaint();
         }
     }
 
     pub(in crate::app) fn stage_contacts(&mut self, ui: &mut egui::Ui) {
         self.refresh_contacts(ui.ctx());
-        let candidates = &self.joinery_dialog.contacts.as_ref().unwrap().pairs;
+        let candidates = &self.joinery_dialog.contacts.as_ref().unwrap().contacts;
         if candidates.is_empty() {
             ui.add(crate::natural_text::Label::new(RichText::new(tr!("joinery.no_contacts")).weak()).wrap());
             return;
@@ -127,21 +140,28 @@ impl BenchUpApp {
         let query = self.joinery.contacts_search.trim().to_lowercase();
         let list = sidebar::restored_scroll_area(ui, SCROLL_KEY, area).show(ui, |ui| {
             let mut picked = None;
-            for &members in candidates.iter() {
-                let names = members
+            for &contact in candidates {
+                let names = contact.members
                     .map(|id| stage_board_name(&self.doc.model, id))
                     .join(" → ");
                 if !query.is_empty() && !names.to_lowercase().contains(&query) {
                     continue;
                 }
-                if ui.button(names).clicked() {
-                    picked = Some(members);
+                let row = ui.button(names);
+                if row.hovered() {
+                    self.outliner_hover.extend(contact.members);
+                }
+                if row.clicked() {
+                    picked = Some(contact);
                 }
             }
             picked
         });
         sidebar::remember_scroll(ui.ctx(), SCROLL_KEY, list.state.clamped_offset());
-        if let Some(members) = list.inner {
+        if let Some(Contact { members, needs_overlap }) = list.inner {
+            if needs_overlap {
+                self.joinery.reverse = members[0] > members[1];
+            }
             self.selected = members.into_iter().collect();
             self.set_tool(Tool::Select);
             self.connection_sidebar_selection(ui.ctx());
@@ -153,8 +173,14 @@ impl BenchUpApp {
 
 pub(super) struct ContactList {
     stamp: (u64, Option<u64>),
-    pairs: Vec<[u64; 2]>,
+    contacts: Vec<Contact>,
     matching: Option<MatchingContacts>,
+}
+
+#[derive(Clone, Copy)]
+struct Contact {
+    members: [u64; 2],
+    needs_overlap: bool,
 }
 
 struct MatchingContacts {
@@ -205,8 +231,9 @@ impl BenchUpApp {
         if contacts.matching.as_ref().is_none_or(|m| (m.members, m.axis) != (members, axis)) {
             let mut pairs = Vec::new();
             if let Some(shape) = rectangular_pair(model, members, axis) {
-                for &[a, b] in &contacts.pairs {
-                    if members == [a, b] || members == [b, a]
+                for contact in &contacts.contacts {
+                    let [a, b] = contact.members;
+                    if contact.needs_overlap || members == [a, b] || members == [b, a]
                         || model.selection_protected(&BTreeSet::from([a, b]))
                     {
                         continue;
@@ -296,4 +323,88 @@ fn meeting_bounds(stock: &Model, pair: [u64; 2]) -> Option<(DVec3, DVec3)> {
     let (a, b) = (a?, b?);
     let (lo, hi) = (a.0.max(b.0), a.1.min(b.1));
     ((hi - lo).min_element() >= 0.).then_some((lo, hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_ui::ContextExt;
+
+    fn tool_tote() -> BenchUpApp {
+        let doc = crate::project_files::decode(include_bytes!("../../../assets/start/tool-tote.bup"))
+            .unwrap();
+        BenchUpApp::with_document(doc, None, true)
+    }
+
+    #[test]
+    fn tool_tote_lists_flush_contacts_without_a_wood_joint() {
+        let mut app = tool_tote();
+        let ctx = egui::Context::default();
+        app.refresh_contacts(&ctx);
+        let contacts = &app.joinery_dialog.contacts.as_ref().unwrap().contacts;
+        assert!(contacts.iter().all(|contact| contact.needs_overlap));
+        assert_eq!(
+            contacts.iter().map(|contact| contact.members).collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                [505, 345], [505, 399], // Long divider to handle supports.
+                [559, 505], [612, 505], // Short dividers to long divider.
+                [559, 292], [612, 292], // Short dividers to side panel.
+                [345, 79], [399, 79],   // Handle supports to base.
+            ]),
+        );
+    }
+
+    #[test]
+    fn tool_tote_divider_dovetail_validates_length_and_preserves_the_side_panel_joints() {
+        let mut app = tool_tote();
+        let ctx = egui::Context::default();
+        let members = [559, 292];
+        let existing = app.doc.model.connections.clone();
+        app.selected = BTreeSet::from(members);
+        app.open_joinery(&ctx);
+        app.joinery.reverse = true;
+        app.joinery.create_overlap = true;
+        app.joinery.settings = JointSettings {
+            kind: JointKind::Dovetail,
+            depth_axis: 0,
+            width_axis: 1,
+            dovetail_width: Some(0.059),
+            dovetail_length: Some(0.020),
+            dovetail_pin_width: 0.0001,
+            taper_degrees: 10.,
+            ..Default::default()
+        };
+        let render = |app: &mut BenchUpApp| {
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+        };
+
+        render(&mut app);
+        let settings = &app.joinery.settings;
+        assert_eq!((settings.depth_axis, settings.width_axis), (1, 2));
+        assert_eq!(settings.dovetail_length, Some(0.020));
+        let preview = app.joinery_dialog.preview.as_ref().unwrap();
+        assert_eq!(
+            preview.result.as_ref().err().map(String::as_str),
+            Some(tr!("joinery.tail_length_exceeds_overlap")),
+        );
+
+        app.joinery.settings.dovetail_length = Some(0.012);
+        render(&mut app);
+        let preview = app.joinery_dialog.preview.as_ref().unwrap();
+        assert!(preview.result.is_ok(), "{:?}", preview.result.as_ref().err());
+        assert!(app.active_defect(members).is_none());
+        assert!(app.apply_joint_preview(&ctx));
+        assert!(app.doc.model.has_joinery_between(members));
+        assert_eq!(app.doc.model.connections.len(), existing.len() + 1);
+        for (id, joint) in existing {
+            assert_eq!(app.doc.model.connections[&id], joint);
+        }
+        assert!(app.doc.model.evaluate_joinery().errors.is_empty());
+
+        app.refresh_contacts(&ctx);
+        let contacts = &app.joinery_dialog.contacts.as_ref().unwrap().contacts;
+        assert!(!contacts.iter().any(|contact| contact.members == members));
+        assert!(contacts.iter().any(|contact| contact.members == [612, 292]));
+        assert!(contacts.iter().any(|contact| contact.members == [559, 505]));
+    }
 }

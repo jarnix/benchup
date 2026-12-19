@@ -192,6 +192,11 @@ impl BenchUpApp {
         if inset.width() < 30. || inset.height() < VIEW_CONTROL_HEIGHT + 2. {
             return Rect::from_min_size(rect.left_top(), Vec2::ZERO);
         }
+        let (vertical, vertical_label) = if self.main_section == MainSection::Shaping {
+            (StandardView::Bottom, tr!("shaping.below"))
+        } else {
+            (StandardView::Top, StandardView::Top.label())
+        };
         let views = [
             (QuickView::ThreeD, tr!("viewports.three_d")),
             (
@@ -202,14 +207,10 @@ impl BenchUpApp {
                 QuickView::Direction(StandardView::Right),
                 tr!("viewports.side"),
             ),
-            (
-                QuickView::Direction(StandardView::Top),
-                StandardView::Top.label(),
-            ),
+            (QuickView::Direction(vertical), vertical_label),
         ];
         let gap = 6.;
-        let layout = egui::Layout::left_to_right(egui::Align::Center)
-            .with_main_wrap(self.main_section == MainSection::Joinery);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
         let mut requested_view = None;
         let bar = egui::Area::new(egui::Id::unique("viewport-quick-views"))
             .order(egui::Order::Foreground)
@@ -237,9 +238,6 @@ impl BenchUpApp {
                             }
                         }
                     });
-                    if self.main_section == MainSection::Joinery {
-                        self.joinery_quick_controls(ui);
-                    }
                 });
             });
         if let Some(view) = requested_view {
@@ -250,42 +248,57 @@ impl BenchUpApp {
         bar.response.rect
     }
 
-    pub(super) fn viewport_options_bar(
+    pub(in crate::app) fn viewport_options_bar(
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
         views: Rect,
     ) -> Option<Rect> {
-        // Joinery already has its own surface controls beside the camera
-        // buttons. A selected joint also owns its orbit pivot.
+        // A selected joint owns its orbit pivot.
         let joinery = self.main_section == MainSection::Joinery;
-        if joinery && (self.tool != Tool::Orbit || !self.selected.is_empty()) {
+        let show_navigation = !joinery || (self.tool == Tool::Orbit && self.selected.is_empty());
+        if !show_navigation {
             self.setting_orbit_focus = false;
-            return None;
         }
         let inset = rect.shrink(8.);
-        if inset.width() < 80. || inset.height() < 100. {
+        let navigation_fits = inset.width() >= 80. && inset.height() >= 100.;
+        if (joinery && (inset.width() < 30. || inset.height() < VIEW_CONTROL_HEIGHT + 2.))
+            || (!joinery && !navigation_fits)
+        {
             return None;
         }
+        let show_navigation = show_navigation && navigation_fits;
         let modes = [
             (SurfaceView::Wood, tr!("design.wood")),
             (SurfaceView::Grain, tr!("design.grain")),
             (SurfaceView::XRay, tr!("sidebar.x_ray")),
         ];
-        let surface_width = if joinery {
+        let joinery_modes = [tr!("joinery.see_inside"), tr!("joinery.solid")];
+        let explode = tr!("joinery.explode");
+        let gap = 6.;
+        let icon_width = 16. + 4.;
+        let explode_width = if joinery {
+            view_strip_width(ui, [explode]) + icon_width
+        } else {
             0.
+        };
+        let surface_width = if joinery {
+            view_strip_width(ui, joinery_modes) + icon_width + gap + explode_width
         } else {
             view_strip_width(ui, modes.map(|(_, label)| label))
         };
-        let gap = 6.;
         let stock_width = (inset.width() - surface_width - gap).clamp(80., 225.);
-        let contextual_width = match self.tool {
-            Tool::Orbit => {
-                view_strip_width(ui, [tr!("orbit.set_focus"), self.orbit_origin.label()]) + 40.
+        let contextual_width = if show_navigation {
+            match self.tool {
+                Tool::Orbit => {
+                    view_strip_width(ui, [tr!("orbit.set_focus"), self.orbit_origin.label()]) + 40.
+                }
+                Tool::Polygon => view_strip_width(ui, [tr!("app.polygon_sides"), ": 64"]),
+                Tool::Sketch => stock_width,
+                _ => 0.,
             }
-            Tool::Polygon => view_strip_width(ui, [tr!("app.polygon_sides"), ": 64"]),
-            Tool::Sketch => stock_width,
-            _ => 0.,
+        } else {
+            0.
         };
         let needed = surface_width + contextual_width
             + if surface_width > 0. && contextual_width > 0. { gap } else { 0. };
@@ -309,8 +322,14 @@ impl BenchUpApp {
                 ui.spacing_mut().interact_size.y = VIEW_CONTROL_HEIGHT;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().button_padding = egui::vec2(8., 3.);
-                    self.viewport_navigation_options(ui, stock_width);
+                    if show_navigation {
+                        self.viewport_navigation_options(ui, stock_width);
+                    }
                     if joinery {
+                        if show_navigation && ui.available_size_before_wrap().x < surface_width {
+                            ui.end_row();
+                        }
+                        self.joinery_quick_controls(ui, joinery_modes, explode, explode_width);
                         return;
                     }
                     view_strip(ui, |ui| {

@@ -1122,14 +1122,19 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
 }
 
 #[test]
-fn shaping_rail_applies_the_chosen_profile_to_the_next_edge() {
+fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting() {
     for profile in router::SHAPING_PROFILES {
         let mut h = Harness::new();
         h.app.main_section = MainSection::Shaping;
         ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(1., 1., 0.2));
+        ui_solid_box(
+            &mut h.app.doc.model,
+            DVec3::new(1.25, 0., 0.),
+            DVec3::new(2.25, 1., 0.2),
+        );
         h.app.doc.camera = Camera {
-            target: DVec3::new(0.5, 0.5, 0.1),
-            distance: 3.,
+            target: DVec3::new(1.125, 0.5, 0.1),
+            distance: 4.,
             ..Default::default()
         };
         h.frame(vec![], egui::Modifiers::NONE);
@@ -1148,16 +1153,73 @@ fn shaping_rail_applies_the_chosen_profile_to_the_next_edge() {
         assert!(h.app.router.brush);
         assert_eq!(h.app.router.settings.profile, profile);
         assert!(h.app.doc.history.is_empty());
-        h.click(h.at(DVec3::new(0.5, 0., 0.2)));
-        assert_eq!(h.app.tool, Tool::Select);
-        assert_eq!(h.app.doc.model.routes.len(), 1, "{profile:?}");
-        assert_eq!(h.app.doc.model.routes.values().next().unwrap().profile, profile);
+        if profile == benchup_core::router::Profile::Roundover {
+            for _ in 0..24 {
+                h.frame(vec![], egui::Modifiers::NONE);
+            }
+            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let radius = text_position(&output, tr!("router.radius"));
+            h.click(radius + egui::vec2(0., 17.));
+            h.frame(vec![], egui::Modifiers::NONE);
+            h.frame(vec![egui::Event::Text("7".into())], egui::Modifiers::NONE);
+            h.key(Key::Enter);
+            assert_eq!(h.app.router.settings.width, 0.007);
+            assert!(h.app.doc.history.is_empty());
+        }
+        let settings = h.app.router.settings;
+        let mut applied = BTreeSet::new();
+        for (index, x) in [0.5, 1.75].into_iter().enumerate() {
+            let point = h.at(DVec3::new(x, 0., 0.2));
+            let edge = h.app.router_edge_at(point).unwrap();
+            h.click(point);
+            applied.insert(edge);
+            assert_eq!(h.app.shaping_brush_profile(), Some(profile));
+            assert!(h.app.selected.is_empty());
+            assert!(h.app.shaping_feature().is_none());
+            assert_eq!(h.app.doc.model.edit_context, None);
+            assert_eq!(h.app.doc.history.position(), index + 1);
+            assert_eq!(h.app.doc.model.routes[&edge], settings);
+        }
+        assert_eq!(applied.len(), 2);
+        assert_eq!(h.app.doc.model.routes.len(), 2);
+        h.app.undo(&h.ctx, false);
         assert_eq!(h.app.doc.history.position(), 1);
+        assert_eq!(h.app.doc.model.routes.len(), 1);
     }
 }
 
 #[test]
-fn shaping_rail_scrolls_to_extrude_on_a_narrow_viewport() {
+fn shaping_viewport_context_menu_only_offers_shaping_actions() {
+    use benchup_core::router::Profile;
+
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Shaping;
+    ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(1., 1., 0.2));
+    h.app.doc.camera = Camera {
+        target: DVec3::new(0.5, 0.5, 0.1),
+        distance: 3.,
+        ..Default::default()
+    };
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, Profile::Roundover.label()));
+    h.click(h.at(DVec3::new(0.5, 0., 0.2)));
+    let edge = *h.app.doc.model.routes.keys().next().unwrap();
+    let point = h.at(DVec3::new(0.5, 0., 0.2));
+    let menu = open_context_menu(&mut h, point);
+    assert!(find_text_position(&menu, tr!("context_menu.rename")).is_none());
+    assert!(find_text_position(&menu, tr!("context_menu.duplicate")).is_none());
+    menu_text_position(&menu, tr!("router.edit"));
+    menu_text_position(&menu, tr!("router.profile"));
+    h.click(menu_text_position(&menu, tr!("router.removed")));
+    assert!(!h.app.doc.model.routes.contains_key(&edge));
+    assert!(h.app.doc.model.edges.contains_key(&edge));
+    assert!(h.app.selected.is_empty());
+    assert_eq!(h.app.shaping_brush_profile(), Some(Profile::Roundover));
+}
+
+#[test]
+fn shaping_rail_scrolls_to_bead_on_a_narrow_viewport() {
     let mut h = Harness::new();
     h.app.main_section = MainSection::Shaping;
     h.size.x = 1000.;
@@ -1177,11 +1239,13 @@ fn shaping_rail_scrolls_to_extrude_on_a_narrow_viewport() {
         },
     ], egui::Modifiers::NONE);
     let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
-    let button = text_position(&output, Tool::PushPull.label());
+    let profile = benchup_core::router::Profile::Bead;
+    let button = text_position(&output, profile.label());
     assert!(rail.contains(button));
     assert_eq!(h.app.doc.camera, camera);
     h.click(button);
-    assert_eq!(h.app.tool, Tool::PushPull);
+    assert_eq!(h.app.tool, Tool::Router);
+    assert_eq!(h.app.shaping_brush_profile(), Some(profile));
     assert!(h.app.doc.history.is_empty());
 }
 
@@ -6735,11 +6799,13 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
     h.app.changed(&h.ctx);
     assert!(h.app.open_saved_joint(id, &h.ctx));
     h.app.view_transition = None;
-    let location = format!("{} · {}", tr!("core.camera.front"), tr!("core.camera.left"));
     let heading = tr!("joinery.apply_to").to_uppercase();
+    let first_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
+    let second_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.second_board"));
     let positions = |frame: &egui::FullOutput| {
-        ["Rail → Leg", tr!("joinery.tile_mortise"), &location, &heading, tr!("joinery.only_this"),
-            tr!("common.apply"), tr!("joinery.revert")].map(|label| {
+        ["Rail → Leg", &heading, tr!("joinery.only_this"),
+            tr!("common.apply"), tr!("joinery.revert"), &first_board, &second_board,
+            tr!("common.delete")].map(|label| {
             frame.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(t) if t.pos.x > 1140. && t.galley.job.text == label => {
                     let bounds = t.galley.rect.translate(t.pos.to_vec2());
@@ -6752,18 +6818,18 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
     };
     for height in [900., 480., 360.] {
         h.size.y = height;
+        for _ in 0..4 { h.frame(vec![], egui::Modifiers::NONE); }
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        let fixed = positions(&frame);
+        assert!(fixed[3].y > height - 65. && fixed[3].y < height);
         let wheel = |h: &mut Harness, dy| h.frame(vec![
-            egui::Event::PointerMoved(egui::pos2(1290., 175.)),
+            egui::Event::PointerMoved(egui::pos2(1290., fixed[6].y + 34.)),
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point, phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown, delta: egui::vec2(0., dy),
                 modifiers: egui::Modifiers::NONE,
             },
         ], egui::Modifiers::NONE);
-        for _ in 0..4 { h.frame(vec![], egui::Modifiers::NONE); }
-        let frame = h.frame(vec![], egui::Modifiers::NONE);
-        let fixed = positions(&frame);
-        assert!(fixed[5].y > height - 65. && fixed[5].y < height);
         let mut offsets = Vec::new();
         for dy in [-3., -1500., -6., 4., 1500., 4.] {
             let mut frame = wheel(&mut h, dy);
@@ -6778,6 +6844,129 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
         }
         assert!(offsets[0] > 0. && offsets[1] > offsets[0] && offsets[2] == offsets[1]
             && offsets[3] < offsets[2] && offsets[5] == 0., "height {height}: {offsets:?}");
+    }
+}
+
+#[test]
+fn the_outliner_part_menu_deletes_only_the_named_joint() {
+    let mut h = Harness::with_outliner();
+    let model = &mut h.app.doc.model;
+    let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.6, 0.1, 0.04));
+    let left = ui_solid_box(model, DVec3::new(-0.25, 0., 0.), DVec3::new(0.05, 0.1, 0.04));
+    let right = ui_solid_box(model, DVec3::new(0.55, 0., 0.), DVec3::new(0.85, 0.1, 0.04));
+    for (id, name) in [(rail, "Rail"), (left, "Left leg"), (right, "Right leg")] {
+        model.objects.get_mut(&id).unwrap().name = name.into();
+    }
+    let [first, second] = [[left, rail], [right, rail]].map(|members| {
+        model.add_connection(Connection {
+            members, entry_face: None, operation: ConnectionOperation::Joinery(Default::default()),
+        }).unwrap()
+    });
+    h.app.changed(&h.ctx);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_context_menu(&mut h, text_position(&frame, "Rail"));
+    let label = format!("{} · {}", tr!("joinery.delete_joint"),
+        tr!("joinery.named_board", name = "Left leg", id = left));
+    h.click(menu_text_position(&menu, &label));
+    assert!(!h.app.doc.model.connections.contains_key(&first));
+    assert!(h.app.doc.model.connections.contains_key(&second));
+    assert_eq!(h.app.doc.model.objects.len(), 3);
+    assert!(h.app.selected.is_empty());
+}
+
+#[test]
+fn joinery_viewport_context_menu_keeps_the_pair_and_only_offers_joinery_actions() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let a = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    let b = ui_solid_box(model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
+    let id = model.add_connection(Connection {
+        members: [a, b], entry_face: None, operation: ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    h.app.changed(&h.ctx);
+    assert!(h.app.open_saved_joint(id, &h.ctx));
+    h.app.view_transition = None;
+    h.app.doc.display.x_ray = false;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let target = h.app.viewport.center();
+    let menu = open_context_menu(&mut h, target);
+    assert_eq!(h.app.selected, BTreeSet::from([a, b]));
+    assert!(find_text_position(&menu, tr!("context_menu.rename")).is_none());
+    assert!(find_text_position(&menu, tr!("context_menu.duplicate")).is_none());
+    menu_text_position(&menu, tr!("joinery.explode"));
+    menu_text_position(&menu, tr!("joinery.preview_cuts"));
+    menu_text_position(&menu, tr!("joinery.delete_joint"));
+    h.click(menu_text_position(&menu, tr!("joinery.see_inside")));
+    assert!(h.app.doc.display.x_ray);
+    assert!(h.app.doc.model.connections.contains_key(&id));
+}
+
+#[test]
+fn the_joinery_list_menu_deletes_a_joint_without_opening_it() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let a = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    let b = ui_solid_box(model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
+    model.objects.get_mut(&a).unwrap().name = "Rail".into();
+    model.objects.get_mut(&b).unwrap().name = "Leg".into();
+    let id = model.add_connection(Connection {
+        members: [a, b], entry_face: None, operation: ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    h.app.changed(&h.ctx);
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let row = text_position(&frame, "Rail → Leg");
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(scene.outliner_hover, BTreeSet::from([a, b]));
+    assert!(scene.solid_sidebar_hover);
+    assert!(h.app.selected.is_empty());
+    assert!(h.app.joinery_edit_members().is_none());
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.outliner_hover.is_empty());
+    assert!(!scene.solid_sidebar_hover);
+    let menu = open_context_menu(&mut h, row);
+    h.click(menu_text_position(&menu, tr!("joinery.delete_joint")));
+    assert!(!h.app.doc.model.connections.contains_key(&id));
+    assert_eq!(h.app.doc.model.objects.len(), 2);
+    assert!(h.app.selected.is_empty());
+}
+
+#[test]
+fn saved_joint_can_be_deleted_from_the_sidebar_footer_with_or_without_overlap() {
+    for separated in [false, true] {
+        let mut h = Harness::new();
+        h.size.y = 480.;
+        let model = &mut h.app.doc.model;
+        let a = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+        let b = ui_solid_box(model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
+        let id = model.add_connection(Connection {
+            members: [a, b], entry_face: None,
+            operation: ConnectionOperation::Joinery(Default::default()),
+        }).unwrap();
+        if separated {
+            model.move_selection(&BTreeSet::from([b]), DVec3::Y).unwrap();
+        }
+        let original = model.clone();
+        h.app.changed(&h.ctx);
+        assert!(h.app.open_saved_joint(id, &h.ctx));
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let delete = text_position(&output, tr!("common.delete"));
+        assert!(delete.y > h.size.y - 65. && delete.y < h.size.y, "{delete:?}");
+        let apply = find_text_position(&output, tr!("common.apply"));
+        assert_eq!(apply.is_none(), separated);
+        if let Some(apply) = apply {
+            assert!(delete.x < apply.x);
+        }
+        h.click(delete);
+        assert!(!h.app.doc.model.connections.contains_key(&id));
+        assert!(h.app.selected.is_empty());
+        assert!(h.app.joinery_edit_members().is_none());
+        assert_eq!(h.app.doc.model.vertices, original.vertices);
+        h.app.undo(&h.ctx, false);
+        assert_eq!(h.app.doc.model.connections, original.connections);
     }
 }
 
@@ -6835,10 +7024,11 @@ fn joinery_editor_follows_project_geometry_without_reserving_an_empty_sidebar() 
     let layout = h.app.joinery_sidebar.saved();
     let widths = [h.app.left_inspector_width, h.app.inspector_width];
     let editor = tr!("joinery.wood_joinery");
+    let first_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
     let check = |h: &mut Harness, visible: bool| {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(find_text_position(&output, editor).is_some(), visible);
-        assert_eq!(find_text_position(&output, tr!("core.joinery.first_board")).is_some(), visible);
+        assert_eq!(find_text_position(&output, &first_board).is_some(), visible);
         text_position(&output, tr!("sidebar.joints"));
         text_position(&output, tr!("joinery.contacts"));
         let right = h.size.x - h.app.viewport.right();
@@ -6884,7 +7074,7 @@ fn stage_empty_lists_show_project_guidance_without_draw_or_import_buttons() {
 }
 
 #[test]
-fn stage_empty_lists_keep_operation_actions_and_filtered_results_distinct() {
+fn stage_empty_lists_show_guidance_without_selection_buttons() {
     for stage in [MainSection::Joinery, MainSection::Shaping] {
         let mut h = Harness::new();
         ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::splat(0.1));
@@ -6897,20 +7087,64 @@ fn stage_empty_lists_keep_operation_actions_and_filtered_results_distinct() {
         } else {
             (tr!("sidebar.choose_edge"), tr!("shaping.no_matches"))
         };
-        h.click(text_position(&stock, action));
+        assert!(find_text_position(&stock, action).is_none());
         if stage == MainSection::Joinery {
-            assert_eq!(h.app.tool, Tool::Select);
-            assert_eq!(sidebar::remembered_section_open(&h.ctx, "joinery_stage/contacts"), Some(true));
+            text_position(&stock, tr!("sidebar.no_joints"));
             h.app.joinery.search = "xyz".into();
         } else {
-            assert_eq!(h.app.tool, Tool::Router);
-            assert!(!h.app.router.brush);
+            text_position(&stock, tr!("shaping.no_routes"));
             h.app.shaping_filter = "xyz".into();
         }
         let filtered = h.frame(vec![], egui::Modifiers::NONE);
         text_position(&filtered, no_match);
         assert!(find_text_position(&filtered, action).is_none());
     }
+}
+
+#[test]
+fn shaping_sharp_edges_footer_keeps_its_header_and_search_fixed() {
+    let mut h = Harness::new();
+    h.size.y = 640.;
+    ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::splat(0.1));
+    h.app.switch_main_section(MainSection::Shaping, &h.ctx);
+
+    let title = tr!("shaping.sharp_edges");
+    let collapsed = h.frame(vec![], egui::Modifiers::NONE);
+    let button = text_position(&collapsed, title);
+    assert!(button.y > h.size.y * 0.8);
+    h.click(button);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let open = h.frame(vec![], egui::Modifiers::NONE);
+    let header = text_position(&open, title);
+    let search = egui::Id::unique(shaping_stage::SHARP_EDGES_SEARCH_ID);
+    let field = h.ctx.read_response(search).unwrap().rect;
+    assert!(header.y > h.size.y * 0.5 && header.y < button.y);
+    assert!(field.top() > header.y);
+    text_position(&open, tr!("shaping.no_routes"));
+
+    h.frame(vec![
+        egui::Event::PointerMoved(field.center_bottom() + egui::vec2(0., 20.)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            delta: egui::vec2(0., -500.),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ], egui::Modifiers::NONE);
+    let scrolled = h.frame(vec![], egui::Modifiers::NONE);
+    h.app.persist_inspector_changes(&h.ctx, None, false);
+    let saved = serde_json::to_value(&h.app.inspector_preferences).unwrap();
+    assert!(saved["scroll_positions"]["shaping_stage/sharp_edges/footer_rows"][1]
+        .as_f64().unwrap() > 0.);
+    assert_eq!(text_position(&scrolled, title), header);
+    assert_eq!(h.ctx.read_response(search).unwrap().rect, field);
+
+    h.app.sharp_edges_filter = "nothing matches".into();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let filtered = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(text_position(&filtered, tr!("shaping.no_matches")).y > field.bottom());
+    text_position(&filtered, tr!("shaping.no_routes"));
 }
 
 #[test]
@@ -7026,6 +7260,14 @@ fn joinery_contacts_footer_keeps_room_for_joints_and_opens_filtered_pair() {
     assert!(find_text_position(&filtered, &label(0)).is_none());
     let row = text_position(&filtered, &label(11));
     assert!(row.y > header.y && row.y < h.size.y);
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(scene.outliner_hover, BTreeSet::from(pairs[11]));
+    assert!(scene.solid_sidebar_hover);
+    assert!(h.app.selected.is_empty());
+    assert!(h.app.joinery_edit_members().is_none());
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    assert!(h.app.scene_cache.key.as_ref().unwrap().outliner_hover.is_empty());
     h.click(row);
     assert_eq!(h.app.selected, pairs[11].into_iter().collect());
     assert_eq!(h.app.joinery_edit_members(), Some(pairs[11]));
@@ -10122,6 +10364,31 @@ fn holding_v_orbits_and_pans_from_any_tool_without_clicking() {
             h.frame(vec![egui::Event::PointerMoved(end + egui::vec2(6., 4.))], egui::Modifiers::NONE);
             assert_eq!(h.app.doc.camera, expected);
         }
+    }
+}
+
+#[test]
+fn the_floating_object_panel_requires_a_design_object_selection() {
+    for (stage, object, expected) in [
+        (MainSection::Design, true, true),
+        (MainSection::Design, false, false),
+        (MainSection::Joinery, true, false),
+        (MainSection::Shaping, true, false),
+    ] {
+        let mut h = Harness::new();
+        let part = ui_solid_box(&mut h.app.doc.model, DVec3::splat(-10.), DVec3::splat(10.));
+        h.app.main_section = stage;
+        h.app.selected = if object {
+            BTreeSet::from([part])
+        } else {
+            BTreeSet::from([*h.app.doc.model.edges.keys().next().unwrap()])
+        };
+        h.frame(vec![], egui::Modifiers::NONE);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let layer = selection_toolbar::layer_id();
+        let visible = h.ctx.memory(|memory| memory.area_rect(layer.id))
+            .is_some_and(|area| h.ctx.layer_id_at(area.center()) == Some(layer));
+        assert_eq!(visible, expected, "{stage:?}, object={object}");
     }
 }
 

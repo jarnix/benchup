@@ -695,13 +695,6 @@ fn router_controls(
     );
 }
 
-impl BenchUpApp {
-    pub(super) fn shaping_estimate_contents(&mut self, ui: &mut egui::Ui) {
-        let rows = router_rows(&self.doc.model);
-        router_estimate_contents(ui, &rows, &mut self.router_rates, &self.doc.display.units);
-    }
-}
-
 fn router_estimate_contents(
     ui: &mut egui::Ui,
     rows: &[RouterRow],

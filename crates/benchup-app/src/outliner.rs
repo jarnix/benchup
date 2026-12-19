@@ -3357,7 +3357,7 @@ impl BenchUpApp {
         });
         ui.ctx()
             .data_mut(|data| data.insert_temp(hover_id, drag_hover));
-        self.outliner_hover = hover.into_iter().collect();
+        self.outliner_hover.extend(hover);
         if let Some(payload) = egui::DragAndDrop::payload::<OutlinerDrag>(ui.ctx())
             && let Some(pointer) = ui.ctx().pointer_interact_pos()
         {
@@ -3401,6 +3401,9 @@ impl BenchUpApp {
                 self.context_position = None;
             }
             self.context_menu_with(&response, |app, ui| {
+                if let OutlinerMenuTarget::Entity(id) = target {
+                    app.outliner_joint_delete_items(ui, id);
+                }
                 let geometry = matches!(target, OutlinerMenuTarget::RootGeometry);
                 let has_children = geometry
                     || app.selected.iter().any(|id| {

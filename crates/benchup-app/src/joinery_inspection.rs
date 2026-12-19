@@ -11,6 +11,7 @@ struct Key {
     settings: JointSettings,
     matching: Vec<Peer>,
     preview: bool,
+    extension: Option<JoineryExtension>,
 }
 
 pub(super) struct Inspection {
@@ -49,7 +50,8 @@ impl BenchUpApp {
             .joinery_dialog
             .preview
             .as_ref()
-            .filter(|p| p.members == members && &p.settings == self.draft_settings());
+            .filter(|p| p.source == self.doc.model && p.members == members && &p.settings == self.draft_settings()
+                && p.extension == self.draft_extension(members));
         let key = Key {
             revision,
             scope: self.doc.model.edit_context,
@@ -57,6 +59,7 @@ impl BenchUpApp {
             settings: self.draft_settings().clone(),
             matching: self.joinery_dialog.matching.clone(),
             preview: preview.is_some(),
+            extension: preview.and_then(|p| p.extension),
         };
         if let Some(check) = &self.joinery_dialog.inspection
             && check.key == key
@@ -68,11 +71,13 @@ impl BenchUpApp {
             self.joinery_dialog.inspection = None;
             return None;
         }
-        let stock = &self.doc.model;
         self.joinery_dialog
             .orientations
-            .supported(stock, revision, members, &key.settings);
-        let options = self.joinery_dialog.orientations.entries[&members].stock;
+            .supported(&self.doc.model, revision, members, &key.settings);
+        let options = key.extension.map(JoineryExtension::options)
+            .or(self.joinery_dialog.orientations.entries[&members].stock);
+        let stock = preview.and_then(|_| self.joinery_dialog.preview_stock())
+            .unwrap_or(&self.doc.model);
         let evaluated = if let Some(p) = preview {
             p.result.as_ref().ok().and_then(|(_, g)| g.result.as_ref())
         } else {
@@ -85,12 +90,19 @@ impl BenchUpApp {
         let defects = if let Some((result, options)) = evaluated.zip(options) {
             let mut defects = result
                 .model
-                .joint_defects(stock, members, options.overlap())
+                .joint_defects(stock, members, options.overlap(), &key.settings)
                 .unwrap_or_default();
             adjacent_interference(stock, result, members, key.settings.kind, &mut defects);
             defects
         } else {
-            stock.invalid_joint_regions(members).unwrap_or_default()
+            let mut regions = stock.invalid_joint_regions(members).unwrap_or_default();
+            if key.extension.is_some() {
+                // A proposed extension failed, so mark the contact faces as an invalid cut.
+                for region in &mut regions {
+                    region.fault = JointFault::InvalidCut;
+                }
+            }
+            regions
         };
         let fault = defects.first().map(|d| d.fault);
         let count = defects

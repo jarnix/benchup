@@ -9,9 +9,6 @@ const FRAME_INSET: f32 = 7.;
 const SCROLLBAR_HEIGHT: f32 = 6.;
 const GROUP_HOVER_SECONDS: f64 = 0.4;
 const NAVIGATION_TOOLS: [Tool; 2] = [Tool::Select, Tool::Orbit];
-const SHAPING_TOOLS: [Tool; 5] = [
-    Tool::Router, Tool::Arc, Tool::Freehand, Tool::Circle, Tool::PushPull,
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RailItem {
@@ -99,7 +96,7 @@ impl BenchUpApp {
         match self.main_section {
             MainSection::Joinery => Self::rail_width(NAVIGATION_TOOLS.len(), 0),
             MainSection::Shaping => Self::rail_width(
-                NAVIGATION_TOOLS.len() + router::SHAPING_PROFILES.len() + SHAPING_TOOLS.len(),
+                NAVIGATION_TOOLS.len() + router::SHAPING_PROFILES.len(),
                 1,
             ),
             _ => Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len()),
@@ -558,17 +555,12 @@ impl BenchUpApp {
                         response
                     };
                     if response.clicked() {
-                        self.set_tool(Tool::Router);
-                        self.router.brush = true;
-                        self.shaping_profile_choice(profile, ui.ctx());
+                        self.arm_shaping_brush(profile);
                     }
                 }
                 RailItem::Tool(tool) => {
                     if self.tool_tooltip(response, tool).clicked() {
                         self.set_tool(tool);
-                        if shaping && SHAPING_TOOLS.contains(&tool) {
-                            self.router.brush = false;
-                        }
                     }
                 }
             }
@@ -585,9 +577,6 @@ impl BenchUpApp {
             );
             for profile in router::SHAPING_PROFILES {
                 button(ui, RailItem::Profile(profile));
-            }
-            for tool in SHAPING_TOOLS {
-                button(ui, RailItem::Tool(tool));
             }
         }
     }
