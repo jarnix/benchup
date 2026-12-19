@@ -3435,7 +3435,7 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui.add(Self::menu_item_button(ui, tr!("app.github"), None)).menu_activated() {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/regenova/benchup"));
+                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/zerobuck3d/benchup"));
                     ui.close();
                 }
                 ui.separator();
