@@ -91,9 +91,11 @@ cargo run -p benchup-app --profile dev-desktop
 ```
 
 The `dev-desktop` profile enables incremental application compilation for faster
-rebuilds after edits. It preserves the usual development optimizations, full debug
-symbols, debug assertions, and overflow checks. The executable is
+rebuilds after edits. It uses the usual development optimizations, line-table
+debug info, debug assertions, and overflow checks. The executable is
 `target/dev-desktop/benchup-app` (`benchup-app.exe` on Windows).
+
+For full debugger information, run with `CARGO_PROFILE_DEV_DESKTOP_DEBUG=full`.
 
 To rebuild and relaunch automatically after changes, install a
 [prebuilt Watchexec executable](https://github.com/watchexec/watchexec/releases)
@@ -138,10 +140,12 @@ trunk serve
 
 Open <http://127.0.0.1:8080>. Keep the app on the same origin/port to restore the same saved model. No Node.js, JavaScript application framework, or backend is required. Trunk generates the JavaScript needed to load the Rust WebAssembly program.
 
-Development builds use light optimization for application code and stronger optimization for dependencies and the geometry core, on both desktop and WebAssembly. Debug symbols, debug assertions, and overflow checks remain enabled. These optimizations target the cost of menu hovering, scrolling, and rendering in debug mode. The profile takes effect on the next development compilation; changing it recompiles affected dependencies once.
+Development builds use light optimization for application code and stronger optimization for dependencies and the geometry core, on both desktop and WebAssembly. Line tables preserve file and line numbers while reducing the debug data produced during compilation. Debug assertions and overflow checks remain enabled. The first build after a profile change recompiles affected dependencies.
 
 `trunk serve` continues to use the standard `dev` profile, which disables
 incremental compilation for `benchup-app` to avoid a WebAssembly linker issue.
+Its watcher filters out build output, screenshots, the landing site, prototypes,
+and development scripts.
 Use `dev-desktop` only for native development. Its first build populates a
 separate target directory; later edits reuse that profile's compilation artifacts.
 
