@@ -27,6 +27,10 @@ use std::collections::{BTreeMap, BTreeSet};
 type WoodMaterials =
     std::collections::BTreeMap<benchup_core::MaterialId, benchup_core::StockMaterial>;
 
+#[path = "estimate_dashboard.rs"]
+mod dashboard;
+pub(super) use dashboard::{Pricing, QuoteOptions, QuoteRender};
+
 pub(super) use benchup_core::surface_treatment::{Duration, Settings, Step};
 
 pub(super) const JOINERY_SECTION_KEY: &str = "time_estimates_joinery";
@@ -242,16 +246,28 @@ impl EstimateCache {
         self.area.as_ref().unwrap().1.values().sum()
     }
 
-    pub(super) fn plan_finishing(&mut self, model: &Model, catalog: &stock_settings::Settings, settings: &Settings) -> Vec<String> {
-        if !settings.any_enabled() && !model.objects.values().any(|o| o.surface_treatment.any_enabled()) {
-            return Vec::new();
-        }
-        self.area(model, &BTreeSet::new(), catalog);
-        object_tasks(model, &self.area.as_ref().unwrap().1, settings).into_iter().map(|(task, duration, count)| {
+    pub(super) fn plan_timing(
+        &mut self,
+        model: &Model,
+        catalog: &stock_settings::Settings,
+        settings: &Settings,
+        joints: &JoineryRates,
+        router: &RouterRates,
+    ) -> (Duration, Vec<String>) {
+        let empty = BTreeMap::new();
+        let areas = if settings.any_enabled() || model.objects.values().any(|o| o.surface_treatment.any_enabled()) {
+            self.area(model, &BTreeSet::new(), catalog);
+            &self.area.as_ref().unwrap().1
+        } else {
+            &empty
+        };
+        let report = time_breakdown(model, areas, settings, joints, router);
+        let rows = report.finishing.into_iter().map(|(task, duration, count)| {
             format!("{} · {} {} · {} {}", tr!("time_estimates.objects", count = count, title = task.label()),
                 tr!("time_estimates.hands_on_work"), format_minutes(duration.work),
                 tr!("time_estimates.drying_waiting"), format_minutes(duration.wait))
-        }).collect()
+        }).collect();
+        (report.duration, rows)
     }
 
     fn glue_area(&mut self, model: &Model, selected: &BTreeSet<u64>) -> f64 {
@@ -597,44 +613,15 @@ pub(super) fn format_minutes(minutes: f64) -> String {
     tr!("time_estimates.h_min", rounded / 60, rounded % 60)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReportLayout {
-    Inspector,
-    Page,
+fn inspector_inset(ui: &mut egui::Ui, border: bool, body: impl FnOnce(&mut egui::Ui)) {
+    let colors = Palette::for_ui(ui);
+    let mut frame = egui::Frame::new().fill(colors.canvas).corner_radius(5).inner_margin(10);
+    if border { frame = frame.stroke(Stroke::new(1., colors.border)); }
+    frame.show(ui, body);
 }
 
-impl ReportLayout {
-    fn card(self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-        match self {
-            Self::Page => workshop_controls::report_card(ui, contents),
-            Self::Inspector => contents(ui),
-        }
-    }
-
-    fn section(self, ui: &mut egui::Ui, title: &str, key: &'static str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
-        match self {
-            Self::Inspector => { sidebar::inspector_section(ui, title, key, open, body); }
-            Self::Page => self.card(ui, |ui| {
-                ui.text_label(workshop_controls::section_title(ui, title));
-                body(ui);
-            }),
-        }
-    }
-
-    fn inset(self, ui: &mut egui::Ui, border: bool, body: impl FnOnce(&mut egui::Ui)) {
-        if self == Self::Page {
-            body(ui);
-        } else {
-            let colors = Palette::for_ui(ui);
-            let mut frame = egui::Frame::new().fill(colors.canvas).corner_radius(5).inner_margin(10);
-            if border { frame = frame.stroke(Stroke::new(1., colors.border)); }
-            frame.show(ui, body);
-        }
-    }
-}
-
-fn joinery_controls(ui: &mut egui::Ui, layout: ReportLayout, rows: &[JoineryRow], rates: &mut JoineryRates) {
-    layout.section(
+fn joinery_controls(ui: &mut egui::Ui, rows: &[JoineryRow], rates: &mut JoineryRates) {
+    sidebar::inspector_section(
         ui,
         tr!("time_estimates.joinery_whole_project"),
         JOINERY_SECTION_KEY,
@@ -695,12 +682,11 @@ fn joinery_controls(ui: &mut egui::Ui, layout: ReportLayout, rows: &[JoineryRow]
 
 fn router_controls(
     ui: &mut egui::Ui,
-    layout: ReportLayout,
     rows: &[RouterRow],
     rates: &mut RouterRates,
     units: &benchup_core::UnitSettings,
 ) {
-    layout.section(
+    sidebar::inspector_section(
         ui,
         tr!("time_estimates.router_whole_project"),
         ROUTER_SECTION_KEY,
@@ -1084,6 +1070,8 @@ pub(super) struct PdfInput {
     joinery_rates: JoineryRates,
     #[serde(default)]
     router_rates: RouterRates,
+    #[serde(default)]
+    pricing: Pricing,
     stock: stock_settings::Settings,
     layout: crate::cutting_layout::Settings,
 }
@@ -1097,6 +1085,7 @@ impl PdfInput {
         app.time_estimates = self.settings;
         app.joinery_rates = self.joinery_rates;
         app.router_rates = self.router_rates;
+        app.estimate_pricing = self.pricing;
         app.general_settings.stock = self.stock;
         app.project.cutting_plan_layout = self.layout;
         crate::estimate_pdf::render(&app.time_estimate_report())
@@ -1118,6 +1107,7 @@ impl BenchUpApp {
             selected: self.selected.clone(), display: self.doc.display.clone(),
             settings: self.time_estimates.clone(), joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            pricing: self.estimate_pricing,
             stock: self.general_settings.stock.clone(), layout: self.project.cutting_plan_layout,
         }
     }
@@ -1332,13 +1322,19 @@ impl BenchUpApp {
             format_minutes(duration.work),
             format_minutes(duration.wait),
         ];
+        if self.estimate_pricing != Pricing::default() {
+            let prices = self.estimate_pricing.totals(total, duration.work, partial);
+            for (label, value) in prices.labels() {
+                report.notes.push(format!("{label} · {}", dashboard::money(&catalog.currency, value)));
+            }
+        }
         if partial {
             report.notes.insert(0, tr!("time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with").into());
         }
         report
     }
 
-    fn material_cost_estimate_contents(&mut self, ui: &mut egui::Ui, layout: ReportLayout) {
+    fn material_cost_estimate_contents(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
         self.estimate_cache.area(
             &self.doc.model,
@@ -1386,13 +1382,10 @@ impl BenchUpApp {
             || plan.skipped > 0
             || finish_costs.iter().any(|cost| cost.amount.is_none());
 
-        layout.inset(ui, true, |ui| {
+        inspector_inset(ui, true, |ui| {
             ui.set_min_width(ui.available_width());
             let title = tr!("time_estimates.cost_estimate");
-            ui.text_label(match layout {
-                ReportLayout::Page => workshop_controls::section_title(ui, title),
-                ReportLayout::Inspector => RichText::new(title).small().color(colors.muted),
-            });
+            ui.text_label(RichText::new(title).small().color(colors.muted));
             ui.separator();
             let mut table = InspectorTable::new(
                 ui.available_width(),
@@ -1471,7 +1464,7 @@ impl BenchUpApp {
         });
         ui.add_space(6.);
         if partial {
-            layout.inset(ui, false, |ui| {
+            inspector_inset(ui, false, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.text_label(RichText::new(tr!("time_estimates.estimate_incomplete")).strong().color(colors.accent));
                 if unpriced > 0 {
@@ -1494,10 +1487,6 @@ impl BenchUpApp {
     }
 
     pub(super) fn time_estimates_contents(&mut self, ui: &mut egui::Ui) {
-        self.time_estimate_report_contents(ui, ReportLayout::Inspector);
-    }
-
-    pub(super) fn time_estimate_report_contents(&mut self, ui: &mut egui::Ui, layout: ReportLayout) {
         let colors = Palette::for_ui(ui);
         let area = self.estimate_cache.area(
             &self.doc.model,
@@ -1516,13 +1505,11 @@ impl BenchUpApp {
             && self.doc.model.faces.is_empty()
             && self.doc.model.objects.is_empty()
         {
-            layout.card(ui, |ui| {
-                crate::empty_state::EmptyState::new(tr!("time_estimates.no_estimates_yet"),
+            crate::empty_state::EmptyState::new(tr!("time_estimates.no_estimates_yet"),
                 tr!("time_estimates.draw_or_import_parts_to_estimate_time_and")).show(ui);
-            });
             ui.add_space(8.);
-            joinery_controls(ui, layout, &time.joinery, &mut self.joinery_rates);
-            router_controls(ui, layout, &time.router, &mut self.router_rates, &self.doc.display.units);
+            joinery_controls(ui, &time.joinery, &mut self.joinery_rates);
+            router_controls(ui, &time.router, &mut self.router_rates, &self.doc.display.units);
             return;
         }
         let finish_costs = finishing_costs(
@@ -1562,10 +1549,7 @@ impl BenchUpApp {
             ),
             Err(_) => tr!("time_estimates.unavailable").to_owned(),
         };
-        layout.card(ui, |ui| {
-            if layout == ReportLayout::Page {
-                ui.text_label(workshop_controls::section_title(ui, tr!("estimate_pdf.summary")));
-            }
+        {
             let mut summary = InspectorTable::new(
                 ui.available_width(),
                 [Column::flex(1.), Column::flex(1.)],
@@ -1639,13 +1623,13 @@ impl BenchUpApp {
                 .small()
                 .color(colors.muted),
             );
-        });
-        if layout == ReportLayout::Inspector {
+        }
+        {
             ui.add_space(8.);
             ui.separator();
             ui.add_space(4.);
         }
-        layout.card(ui, |ui| {
+        {
             ui.horizontal_wrapped(|ui| {
                 let area = self.doc.display.units.format_area(area);
                 let label = if self.selected.is_empty() {
@@ -1653,20 +1637,12 @@ impl BenchUpApp {
                 } else {
                     tr!("time_estimates.selected_wood_surfaces")
                 };
-                match layout {
-                    ReportLayout::Page => {
-                        ui.text_label(workshop_controls::section_title(ui, label));
-                        ui.text_label(area);
-                    }
-                    ReportLayout::Inspector => {
-                        ui.text_strong(area);
-                        ui.text_label(RichText::new(label).small().color(colors.muted));
-                    }
-                }
+                ui.text_strong(area);
+                ui.text_label(RichText::new(label).small().color(colors.muted));
             });
             ui.text_label(RichText::new(tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material")).small().color(colors.muted));
             ui.add_space(6.);
-            layout.inset(ui, true, |ui| {
+            inspector_inset(ui, true, |ui| {
                 ui.set_min_width(ui.available_width());
                 if area <= 0. && !time.has_joints() && !time.has_routes() {
                     crate::empty_state::EmptyState::new(tr!("time_estimates.no_surfaces_to_estimate"),
@@ -1758,12 +1734,12 @@ impl BenchUpApp {
                     );
                 }
             });
-        });
-        if layout == ReportLayout::Inspector { ui.add_space(8.); }
-        layout.card(ui, |ui| self.material_cost_estimate_contents(ui, layout));
-        if layout == ReportLayout::Inspector { ui.add_space(8.); }
-        joinery_controls(ui, layout, &time.joinery, &mut self.joinery_rates);
-        router_controls(ui, layout, &time.router, &mut self.router_rates, &self.doc.display.units);
+        }
+        ui.add_space(8.);
+        self.material_cost_estimate_contents(ui);
+        ui.add_space(8.);
+        joinery_controls(ui, &time.joinery, &mut self.joinery_rates);
+        router_controls(ui, &time.router, &mut self.router_rates, &self.doc.display.units);
     }
 }
 

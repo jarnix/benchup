@@ -1562,6 +1562,12 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.line_segment([c + egui::vec2(-9., -7.), c + egui::vec2(-9., -2.)], s);
             p.line_segment([c + egui::vec2(-9., -2.), c + egui::vec2(-4., -2.)], s);
         }
+        "apply" => {
+            p.add(egui::Shape::line(
+                vec![c + egui::vec2(-8., 0.), c + egui::vec2(-2., 6.), c + egui::vec2(9., -6.)],
+                s,
+            ));
+        }
         "undo" | "redo" => {
             let sign = if kind == "undo" { 1. } else { -1. };
             let at = |x: f32, y: f32| c + egui::vec2(x * sign, y) * 0.84;

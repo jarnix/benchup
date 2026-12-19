@@ -325,6 +325,14 @@ pub(crate) struct Totals {
     costs: CostSummary,
 }
 
+impl Totals {
+    pub(crate) fn unpriced_sheets(&self) -> usize { self.costs.unpriced }
+
+    pub(crate) fn purchase_amount(&self, currency: &str) -> String {
+        self.costs.amount(currency, self.costs.whole_total)
+    }
+}
+
 pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Totals {
     let pieces = view
         .sections
@@ -371,6 +379,7 @@ fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
 pub(crate) fn stock_to_buy(ui: &mut egui::Ui, view: &CutView, totals: &Totals, currency_name: &str) {
     let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (section, cost)) in view.sections.iter().zip(&totals.costs.rows).enumerate() {
+        if cost.sheets == 0 { continue; }
         table.row(ui, ("cut_stock", index), |column, cell| {
             if column == 0 {
                 cell.text_label(section.material.name.as_str());
@@ -453,13 +462,7 @@ fn size_text(row: &CutRow) -> String {
 /// width × thickness in millimetres, such as "591.3 × 363 × 15 mm". Pieces and
 /// stock share this order and unit so they read like the cut table's columns.
 pub(super) fn dimensions_mm(dimensions: [u64; 3]) -> String {
-    let [t, w, l] = dimensions.map(|tenths| {
-        if tenths.is_multiple_of(10) {
-            (tenths / 10).to_string()
-        } else {
-            format!("{}.{}", tenths / 10, tenths % 10)
-        }
-    });
+    let [t, w, l] = dimensions.map(cutting_plan::millimetre_value);
     tr!("cutting_view.dimensions_mm", l, w, t)
 }
 
@@ -545,7 +548,44 @@ fn draw_sheet(
     let rgb = egui::Rgba::from(material_color);
     let luminance = 0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b();
     let ink = if luminance > 0.179 { Color32::BLACK } else { Color32::WHITE };
+    painter.rect_stroke(rect, 2., Stroke::new(1., material_color.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
     let pointer = response.hover_pos();
+    let mut offcut_hint = None;
+    let paper = crate::theme::Palette::sidebar_fill(ui).lerp_to_gamma(material_color, 0.08);
+    let green = colors.green;
+    let label_color = green.lerp_to_gamma(colors.ink, 0.30);
+    for r in stock.reusable_offcuts() {
+        let offcut = Rect::from_min_size(
+            rect.min + Vec2::new(r.x as f32, r.y as f32) * scale,
+            Vec2::new(r.length as f32, r.width as f32) * scale,
+        );
+        if !ui.is_rect_visible(offcut) {
+            continue;
+        }
+        let clipped = painter.with_clip_rect(painter.clip_rect().intersect(offcut));
+        clipped.rect_filled(offcut, 0., paper);
+        let hatch = Stroke::new(0.7, paper.lerp_to_gamma(green, 0.29));
+        for [a, b] in cutting_plan::hatch_lines(offcut.width().into(), offcut.height().into(), 8.) {
+            let point = |[x, y]: [f64; 2]| offcut.min + Vec2::new(x as f32, y as f32);
+            clipped.line_segment([point(a), point(b)], hatch);
+        }
+        if offcut.width() > 1. && offcut.height() > 1. {
+            let edge = offcut.shrink(0.5);
+            let corners = [edge.left_top(), edge.right_top(), edge.right_bottom(), edge.left_bottom(), edge.left_top()];
+            clipped.extend(Shape::dashed_line(&corners, Stroke::new(1., green), 4., 3.));
+        }
+        let label = cutting_plan::offcut_label(r);
+        let galley = clipped.layout_no_wrap(label.clone(), FontId::proportional(11.), label_color);
+        if offcut.width() >= galley.size().x + 8. && offcut.height() >= galley.size().y + 4. {
+            clipped.galley(offcut.min + Vec2::new(4., 2.), galley, label_color);
+        }
+        if pointer.is_some_and(|p| offcut.contains(p)) {
+            offcut_hint = Some(label);
+        }
+    }
     let mut hovered = None;
     let mut outlines = Vec::new();
     for placement in &stock.placements {
@@ -595,8 +635,12 @@ fn draw_sheet(
     for piece in outlines {
         painter.rect_stroke(piece, 0., Stroke::new(2., colors.accent), egui::StrokeKind::Inside);
     }
-    painter.rect_stroke(rect, 2., Stroke::new(1., material_color.gamma_multiply(0.35)), egui::StrokeKind::Inside);
-    let (row, object, piece) = hovered?;
+    let Some((row, object, piece)) = hovered else {
+        if let Some(label) = offcut_hint {
+            response.on_hover_text(label);
+        }
+        return None;
+    };
     if object.is_some() {
         painter.rect_stroke(piece, 0., Stroke::new(1.5, ink), egui::StrokeKind::Inside);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

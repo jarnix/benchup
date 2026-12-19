@@ -25,6 +25,63 @@ impl<H: ?Sized> SidebarList<H> {
         }
     }
 
+    pub(super) fn footer_margin(&self, ui: &egui::Ui, section: impl DockSection) -> egui::Margin {
+        let mut margin = egui::Margin::symmetric(INSPECTOR_MARGIN, 4);
+        if self.total == Some(0)
+            && remembered_section_open(ui.ctx(), section.key()).unwrap_or(section.default_open())
+        {
+            margin.bottom = margin.left + FLUSH_BODY_MARGIN.left - FLUSH_BODY_MARGIN.bottom;
+        }
+        margin
+    }
+
+    pub(super) fn footer_height(&self, ui: &egui::Ui, section: impl DockSection, margin: egui::Margin) -> f32 {
+        let header = inspector_header_height(ui, false) + margin.sum().y;
+        if !remembered_section_open(ui.ctx(), section.key()).unwrap_or(section.default_open()) {
+            return header;
+        }
+        // Fit short lists, and leave the majority of a short sidebar for the dock.
+        let maximum = ui.available_height() * 0.45;
+        if self.total == Some(0)
+            && let Some(height) = ui.ctx().data(|d| d.get_temp::<f32>(
+                egui::Id::unique((section.key(), "empty_footer_height")),
+            ))
+        {
+            return (height + margin.sum().y).max(header);
+        }
+        let rows = self.total.unwrap_or(1) as f32;
+        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        (header + 48. + rows * row_height)
+            .min(maximum)
+            .max(header)
+    }
+
+    pub(super) fn show_footer<S: DockSection>(&self, ui: &mut egui::Ui, host: &mut H, section: S)
+    where
+        H: SectionContents<S>,
+    {
+        let style = SectionStyle {
+            default_open: section.default_open(),
+            action: InspectorHeaderAction::None,
+            count: self.total,
+            compact: false,
+            flush: true,
+        };
+        let mut body_visible = false;
+        let section_response = inspector_section_styled(ui, self.title, section.key(), style, None, None, |ui| {
+            body_visible = true;
+            self.show(ui, host, |host, ui| host.section_contents(ui, section, false));
+        });
+        if self.total == Some(0) && body_visible {
+            let height = section_response.response.rect.height().ceil();
+            let id = egui::Id::unique((section.key(), "empty_footer_height"));
+            if ui.ctx().data(|d| d.get_temp::<f32>(id)) != Some(height) {
+                ui.ctx().data_mut(|d| d.insert_temp(id, height));
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
     pub(super) fn show(
         &self,
         ui: &mut egui::Ui,
@@ -33,6 +90,15 @@ impl<H: ?Sized> SidebarList<H> {
     ) {
         (self.search)(host).show(ui);
         rows(host, ui);
+    }
+}
+
+impl BenchUpApp {
+    pub(in crate::app) fn model_has_list_geometry(&self) -> bool {
+        let model = &self.doc.model;
+        !(model.objects.is_empty() && model.vertices.is_empty() && model.edges.is_empty()
+            && model.faces.is_empty() && model.guides.is_empty() && model.dimensions.is_empty()
+            && model.texts.is_empty() && model.reference_images.is_empty())
     }
 }
 

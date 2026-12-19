@@ -1,5 +1,6 @@
 //! Workshop sequence derived from the same visible pieces and marks as the cut list.
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) const SEARCH_ID: &str = "plan/search";
 use crate::cutting_plan::{CutReport, CutView, piece_mark};
@@ -313,14 +314,16 @@ fn printable(steps: &[Step], model: &Model, options: &Preferences) -> Vec<(Strin
 
 #[derive(Default)]
 pub(super) struct Cache {
-    preview_stamp: Option<(u64, bool, benchup_core::DisplaySettings)>,
+    preview_stamp: Option<(u64, bool, f32, benchup_core::DisplaySettings)>,
     capture: Option<screenshot_dialog::Capture>,
     image: Option<egui::TextureHandle>,
     preview_error: Option<String>,
+    duration: time_estimates::Duration,
     recipe: time_estimates::Settings,
     joints_rate: time_estimates::JoineryRates,
     router_rate: time_estimates::RouterRates,
     wood: Vec<stock_settings::Stock>,
+    stock_colors: Vec<Color32>,
     key: Option<(
         u64,
         crate::cutting_layout::Settings,
@@ -329,6 +332,8 @@ pub(super) struct Cache {
     )>,
     steps: Vec<Step>,
 }
+
+const MODEL_PREVIEW_SIZE: Vec2 = egui::vec2(300., 204.);
 
 impl Cache {
     fn update_preview(&mut self, app: &BenchUpApp, ctx: &egui::Context, revision: u64) {
@@ -339,16 +344,13 @@ impl Cache {
         if !self
             .preview_stamp
             .as_ref()
-            .is_some_and(|(r, d, s)| *r == revision && *d == dark && *s == app.doc.display)
+            .is_some_and(|(r, d, p, s)| *r == revision && *d == dark && *p == ctx.pixels_per_point() && *s == app.doc.display)
         {
-            self.preview_stamp = Some((revision, dark, app.doc.display.clone()));
+            self.preview_stamp = Some((revision, dark, ctx.pixels_per_point(), app.doc.display.clone()));
             self.image = None;
             self.preview_error = None;
-            let mut settings = crate::screenshots::Settings::default();
-            settings.views = [false; 8];
-            settings.views[7] = true;
-            self.capture = match screenshot_dialog::Capture::with_scene(
-                device, queue, ctx, &app.doc, &settings, false, None,
+            self.capture = match screenshot_dialog::Capture::model_preview(
+                device, queue, ctx, &app.doc, MODEL_PREVIEW_SIZE,
             ) {
                 Ok(job) => Some(job),
                 Err(e) => {
@@ -382,9 +384,107 @@ impl Cache {
     }
 }
 
+fn stock_swatch(
+    model: &Model,
+    section: &crate::cutting_plan::MaterialSection,
+    catalog: &stock_settings::Settings,
+) -> Color32 {
+    let objects = section
+        .rows
+        .iter()
+        .flat_map(|row| row.objects.iter().flatten().copied())
+        .collect();
+    let mut counts = BTreeMap::new();
+    for entity in model.expand_entities(&objects) {
+        if let Some(&color) = model.face_colors.get(&entity) {
+            *counts.entry(color).or_insert(0usize) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map(|([r, g, b], _)| Color32::from_rgb(r, g, b))
+        .unwrap_or_else(|| catalog.wood_color(section.material_id, &section.material))
+}
+
+fn heading(text: &str, size: f32) -> RichText {
+    RichText::new(text)
+        .font(workshop_controls::label_font(size))
+        .variation(b"wght", 700.)
+}
+
+fn badge(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let colors = Palette::for_ui(ui);
+    let label = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        workshop_controls::label_font(10.5),
+        colors.muted,
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(label.size().x + 10., 17.), Sense::hover());
+    ui.painter().rect_filled(rect, 5., colors.canvas);
+    ui.painter()
+        .galley(rect.center() - label.size() * 0.5, label, colors.muted);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    response
+}
+
+fn section_heading(ui: &mut egui::Ui, title: &str, detail: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(heading(title, 16.));
+        if !detail.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(detail).small().weak());
+            });
+        }
+    });
+}
+
+fn wood_row(ui: &mut egui::Ui, color: Color32, name: &str, dimensions: [u64; 3], detail: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(44., 30.), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, 4, Palette::for_ui(ui).canvas);
+        let length = egui::vec2(25., 12.);
+        let depth = (dimensions[1] as f32 / dimensions[2].max(1) as f32 * 15.).clamp(4., 12.);
+        let across = egui::vec2(depth, -depth * 0.6);
+        let edge = egui::vec2(0., 2.5);
+        let a = rect.center() - (length + across + edge) * 0.5;
+        let b = a + length;
+        let c = b + across;
+        let d = a + across;
+        for (vertices, tint) in [
+            ([a, b, b + edge, a + edge], color.gamma_multiply(0.68)),
+            ([b, c, c + edge, b + edge], color.gamma_multiply(0.78)),
+            ([a, b, c, d], color),
+        ] {
+            p.add(egui::Shape::convex_polygon(
+                vertices.to_vec(),
+                tint,
+                Stroke::NONE,
+            ));
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.;
+            ui.text_label(heading(name, 13.));
+            ui.label(
+                RichText::new(format!(
+                    "{} · {}",
+                    cutting_view::dimensions_mm(dimensions),
+                    detail
+                ))
+                .size(11.)
+                .color(Palette::for_ui(ui).muted),
+            );
+        });
+    });
+}
+
 struct Panels<'a> {
     app: &'a mut BenchUpApp,
     steps: &'a [Step],
+    duration: &'a time_estimates::Duration,
+    stock_colors: &'a [Color32],
     image: Option<&'a egui::TextureHandle>,
     preview_error: Option<&'a str>,
     view: Option<&'a CutView>,
@@ -418,6 +518,21 @@ impl Panels<'_> {
             .inner_margin(egui::Margin::symmetric(18, 8))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                let blocked = self.steps.iter().filter(|s| !self.done(s)
+                    && s.tools(self.app.plan_options.guided()).iter().any(|t| !self.app.plan_options.available.contains(t))).count();
+                let mut stats = format!("{}  {}     {}  {}", tr!("time_estimates.hands_on_work"),
+                    time_estimates::format_minutes(self.duration.work), tr!("time_estimates.drying_waiting"),
+                    time_estimates::format_minutes(self.duration.wait));
+                if blocked > 0 {
+                    stats.push_str(&format!("     {}", tr!("plan.missing_tools", count = blocked)));
+                }
+                let font = workshop_controls::label_font(12.);
+                let stats_width = ui.painter().layout_no_wrap(stats.clone(), font.clone(), Palette::for_ui(ui).muted).size().x;
+                let stats_row = |ui: &mut egui::Ui| {
+                    ui.label(RichText::new(&stats).font(font.clone()).weak())
+                        .on_hover_text(tr!("time_estimates.time_includes_whole_project_joinery_sanding_finishing_and"));
+                };
+                let mut separate_stats = true;
                 ui.horizontal_wrapped(|ui| {
                     workshop_controls::group(ui, |ui| {
                         for (tools_view, label, icon) in [
@@ -446,35 +561,23 @@ impl Panels<'_> {
                     });
                     ui.label(RichText::new(tr!("plan.plan_with")).size(12.).weak());
                     workshop_controls::group(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.app.plan_options.ideal_tools,
-                            Some(false),
-                            tr!("plan.shop_only"),
-                        );
-                        ui.selectable_value(
-                            &mut self.app.plan_options.ideal_tools,
-                            Some(true),
-                            tr!("plan.ideal_tools"),
-                        );
+                        let colors = Palette::for_ui(ui);
+                        for (mode, title) in [(false, tr!("plan.shop_only")), (true, tr!("plan.ideal_tools"))] {
+                            let selected = self.app.plan_options.ideal_tools == Some(mode);
+                            let text = RichText::new(title).color(if selected { colors.paper } else { colors.ink });
+                            let mut button = egui::Button::selectable(selected, text);
+                            if selected { button = button.fill(colors.ink); }
+                            if ui.add(button).clicked() { self.app.plan_options.ideal_tools = Some(mode); }
+                        }
                     });
-                    let blocked = self
-                        .steps
-                        .iter()
-                        .filter(|s| {
-                            !self.done(s)
-                                && s.tools(self.app.plan_options.guided())
-                                    .iter()
-                                    .any(|t| !self.app.plan_options.available.contains(t))
-                        })
-                        .count();
-                    if blocked > 0 {
-                        ui.label(
-                            RichText::new(tr!("plan.missing_tools", count = blocked))
-                                .size(12.)
-                                .weak(),
-                        );
+                    let spare = ui.available_rect_before_wrap().width() - stats_width - ui.spacing().item_spacing.x;
+                    if spare > 10. {
+                        ui.add_space(spare - 2.);
+                        stats_row(ui);
+                        separate_stats = false;
                     }
                 });
+                if separate_stats { ui.horizontal_wrapped(stats_row); }
             });
     }
     fn content(&mut self, ui: &mut egui::Ui, message: Option<&str>) {
@@ -509,20 +612,39 @@ impl Panels<'_> {
             return;
         }
         let step = &self.steps[self.active];
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(tr!(
+        ui.label(
+            RichText::new(
+                tr!(
                     "plan.position",
                     current = self.active + 1,
                     total = self.steps.len()
-                ))
-                .size(11.)
-                .weak(),
-            );
+                )
+                .to_uppercase(),
+            )
+            .size(11.)
+            .weak()
+            .strong(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label(heading(step.title(), 21.));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut done = self.done(step);
-                if ui.control_checkbox(&mut done, tr!("plan.done")).changed() {
-                    self.app.set_plan_done(ui.ctx(), step.kind, done);
+                let done = self.done(step);
+                let colors = Palette::for_ui(ui);
+                let label = if done {
+                    tr!("plan.done")
+                } else {
+                    tr!("plan.mark_done")
+                };
+                let button = icons::labeled_button(
+                    "apply",
+                    label,
+                    if done { colors.green } else { colors.ink },
+                )
+                .selected(done)
+                .stroke(Stroke::new(1., colors.border))
+                .corner_radius(6);
+                if ui.add(button).clicked() {
+                    self.app.set_plan_done(ui.ctx(), step.kind, !done);
                 }
                 if ui
                     .add_enabled(self.active + 1 < self.steps.len(), egui::Button::new("›"))
@@ -541,7 +663,19 @@ impl Panels<'_> {
             });
         });
         let step = &self.steps[self.active];
-        ui.label(RichText::new(step.title()).size(21.).strong());
+        let tools = step.tools(self.app.plan_options.guided());
+        ui.label(
+            RichText::new(
+                tools
+                    .iter()
+                    .map(|tool| tool.title())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )
+            .small()
+            .weak(),
+        );
+        ui.add_space(5.);
         let colors = Palette::for_ui(ui);
         let card = egui::Frame::new()
             .fill(Palette::sidebar_fill(ui))
@@ -549,7 +683,7 @@ impl Panels<'_> {
             .corner_radius(10)
             .inner_margin(14);
         let width = ui.available_width();
-        let stacked = width < 490.;
+        let stacked = width < 590.;
         let row_layout = if stacked {
             egui::Layout::top_down(egui::Align::Min)
         } else {
@@ -557,26 +691,33 @@ impl Panels<'_> {
         };
         ui.with_layout(row_layout, |ui| {
             let card_width = if stacked { width } else { width * 0.67 };
-            card.fill(colors.paper).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 12.;
+            card.fill(if ui.visuals().dark_mode {
+                colors.paper
+            } else {
+                Color32::from_rgb(237, 236, 229)
+            })
+            .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width((card_width - 30.).max(1.));
                     let (r, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 210.),
+                        egui::vec2(ui.available_width(), MODEL_PREVIEW_SIZE.y),
                         Sense::hover(),
                     );
                     if let Some(tex) = self.image {
+                        let uv = Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.));
                         let sz = tex.size_vec2();
                         let fit = sz * (r.width() / sz.x).min(r.height() / sz.y);
                         ui.painter().image(
                             tex.id(),
                             Rect::from_center_size(r.center(), fit),
-                            Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                            uv,
                             Color32::WHITE,
                         );
                     } else if let Some(message) = self.preview_error {
                         ui.label(message);
                     }
-                    ui.label(RichText::new(&self.app.doc.name).small().weak());
+                    badge(ui, &self.app.doc.name);
                 });
             });
             card.show(ui, |ui| {
@@ -585,23 +726,62 @@ impl Panels<'_> {
                         (if stacked {
                             width
                         } else {
-                            width - card_width - 6.
+                            width - card_width - 12.
                         } - 30.)
                             .max(1.),
                     );
                     if !stacked {
-                        ui.set_min_height(238.);
+                        ui.set_min_height(232.);
                     }
-                    ui.label(
-                        RichText::new(tr!("plan.why_now").to_uppercase())
-                            .small()
-                            .weak()
-                            .strong(),
-                    );
+                    ui.label(heading(&tr!("plan.why_now").to_uppercase(), 11.).color(colors.muted));
                     ui.text_label(step.instruction(self.app.plan_options.guided()));
-                    ui.separator();
-                    for tool in step.tools(self.app.plan_options.guided()) {
-                        ui.label(tool.title());
+                    ui.add_space(4.);
+                    if let Some(view) = self.view {
+                        let model = &self.app.doc.model;
+                        let members: BTreeSet<_> = match step.kind {
+                            PlanStep::Rout => model
+                                .routes
+                                .iter()
+                                .filter(|(id, r)| {
+                                    r.profile != benchup_core::router::Profile::None
+                                        && !model.is_hidden(**id)
+                                })
+                                .filter_map(|(edge, _)| model.parent(*edge))
+                                .collect(),
+                            PlanStep::Join | PlanStep::Assemble => model
+                                .connections
+                                .values()
+                                .filter(|c| c.members.iter().all(|id| !model.is_hidden(*id)))
+                                .filter(|c| {
+                                    step.kind == PlanStep::Assemble
+                                        || matches!(c.operation, ConnectionOperation::Joinery(_))
+                                })
+                                .flat_map(|c| c.members)
+                                .collect(),
+                            _ => BTreeSet::new(),
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::splat(4.);
+                            for row in view.sections.iter().flat_map(|s| &s.rows) {
+                                let relevant = match step.kind {
+                                    PlanStep::Stock | PlanStep::Cut => true,
+                                    PlanStep::Finish => row.objects.iter().flatten().any(|id| {
+                                        model.objects.get(id).is_some_and(|o| {
+                                            o.surface_treatment_override()
+                                                .unwrap_or(&self.app.time_estimates)
+                                                .any_enabled()
+                                        })
+                                    }),
+                                    _ => {
+                                        row.objects.iter().flatten().any(|id| members.contains(id))
+                                    }
+                                };
+                                if relevant {
+                                    badge(ui, &piece_mark(row.mark))
+                                        .on_hover_text(row.names.join(", "));
+                                }
+                            }
+                        });
                     }
                 });
             });
@@ -636,14 +816,16 @@ impl Panels<'_> {
             }
             return;
         }
-        ui.heading(if step.kind == PlanStep::Stock {
-            tr!("plan.project_wood")
-        } else {
-            tr!("plan.how_to")
-        });
         if step.kind == PlanStep::Stock
             && let Some(view) = self.view
         {
+            let stock = &self.app.general_settings.stock;
+            let totals = cutting_view::totals(view, stock);
+            section_heading(
+                ui,
+                tr!("plan.project_wood"),
+                &tr!("common.pieces", count = totals.pieces),
+            );
             let width = ui.available_width();
             let stacked = width < 600.;
             let column = if stacked { width } else { (width - 12.) * 0.5 };
@@ -652,51 +834,95 @@ impl Panels<'_> {
             } else {
                 egui::Layout::left_to_right(egui::Align::Min)
             };
-            ui.with_layout(layout, |ui| {
+            let mut open_stock = false;
+            let mut open_cuts = false;
+            let mut backgrounds = Vec::new();
+            let pair = ui.with_layout(layout, |ui| {
                 ui.spacing_mut().item_spacing.x = 12.;
                 for buy in [false, true] {
-                    card.show(ui, |ui| {
+                    let background = ui.painter().add(egui::Shape::Noop);
+                    let body = egui::Frame::new().inner_margin(15).show(ui, |ui| {
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.set_width((column - 30.).max(1.));
-                            ui.label(
-                                RichText::new(if buy {
-                                    tr!("cutting_view.stock_to_buy")
-                                } else {
-                                    tr!("cutting_view.parts")
-                                })
-                                .small()
-                                .weak()
-                                .strong(),
-                            );
-                            if buy {
-                                let stock = &self.app.general_settings.stock;
-                                cutting_view::stock_to_buy(
-                                    ui,
-                                    view,
-                                    &cutting_view::totals(view, stock),
-                                    &stock.currency,
-                                );
-                            } else {
-                                for material in &view.sections {
-                                    ui.separator();
-                                    ui.label(RichText::new(&material.material.name).strong());
-                                    for row in &material.rows {
-                                        ui.label(format!(
-                                            "{}   {}   ×{}",
-                                            piece_mark(row.mark),
-                                            row.names.join(", "),
-                                            row.quantity
-                                        ));
+                            let title = if buy { tr!("cutting_view.stock_to_buy") } else { tr!("plan.stock") };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(heading(&title.to_uppercase(), 11.).color(colors.muted));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let value = if buy { totals.purchase_amount(&stock.currency) } else { totals.pieces.to_string() };
+                                    ui.label(RichText::new(value).small().weak());
+                                });
+                            });
+                            for (section, &color) in view.sections.iter().zip(self.stock_colors) {
+                                if buy && section.sheets() == 0 { continue; }
+                                ui.separator();
+                                if buy {
+                                    let count = section.sheets();
+                                    let mut detail = tr!("cutting_view.sheet_count", count = count);
+                                    if let Some(price) = stock.wood_price(section.material_id, &section.material) {
+                                        detail.push_str(&format!(" · {}", currency::format_value(&stock.currency, price * count as f64)));
                                     }
+                                    wood_row(ui, color, &section.material.name, section.material.dimensions, &detail);
+                                } else {
+                                    let marks = section.rows.iter().map(|r| piece_mark(r.mark)).collect::<Vec<_>>().join(", ");
+                                    let pieces = section.rows.iter().map(|row| row.quantity).sum::<usize>();
+                                    wood_row(ui, color, &section.material.name, section.material.dimensions,
+                                        &format!("{} · {}", tr!("common.pieces", count = pieces), marks));
                                 }
+                            }
+                            if buy {
+                                if view.sections.iter().any(|s| s.excluded() > 0) {
+                                    ui.text_weak(tr!("cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts"));
+                                }
+                                if totals.unpriced_sheets() > 0 {
+                                    ui.text_weak(tr!("time_estimates.stock_pieces_without_price", count = totals.unpriced_sheets()));
+                                }
+                                if let Some((section, offcut)) = view.sections.iter().flat_map(|s|
+                                    s.layout.stock.iter().flat_map(|sheet| sheet.reusable_offcuts()).map(move |r| (s,r)))
+                                    .max_by_key(|(_, r)| u128::from(r.length) * u128::from(r.width)) {
+                                    let tint = if ui.visuals().dark_mode { Color32::from_rgb(63, 52, 32) }
+                                        else { Color32::from_rgb(250, 240, 213) };
+                                    egui::Frame::new().fill(tint).corner_radius(6).inner_margin(8).show(ui, |ui| {
+                                        ui.text_label(format!("{} · {}", section.material.name, crate::cutting_plan::offcut_label(offcut)));
+                                    });
+                                }
+                                ui.separator();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.visuals_mut().hyperlink_color = colors.accent;
+                                    open_cuts = ui.link(tr!("app.main_section.cut_list")).clicked();
+                                    open_stock = ui.link(tr!("stock_settings.wood_stock")).clicked();
+                                });
                             }
                         })
                     });
+                    backgrounds.push((background, body.response.rect));
                 }
             });
+            for (shape, mut rect) in backgrounds {
+                if !stacked {
+                    rect.max.y = pair.response.rect.bottom();
+                }
+                ui.painter().set(
+                    shape,
+                    egui::Shape::Vec(vec![
+                        egui::Shape::rect_filled(rect, 10, card.fill),
+                        egui::Shape::rect_stroke(rect, 10, card.stroke, egui::StrokeKind::Inside),
+                    ]),
+                );
+            }
+            if open_cuts {
+                self.app.switch_main_section(MainSection::CutList, ui.ctx());
+            }
+            if open_stock {
+                self.app.open_material_settings(ui.ctx());
+            }
             ui.add_space(12.);
-            ui.heading(tr!("plan.how_to"));
         }
+        section_heading(ui, tr!("plan.how_to"), "");
+        ui.horizontal_wrapped(|ui| {
+            for tool in tools {
+                badge(ui, tool.title());
+            }
+        });
         let colors = Palette::for_ui(ui);
         egui::Frame::new()
             .fill(Palette::sidebar_fill(ui))
@@ -705,12 +931,30 @@ impl Panels<'_> {
             .inner_margin(14.)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                for (index, row) in step.rows.iter().enumerate() {
+                let instructions = [
+                    tr!("plan.measure_stock"),
+                    tr!("plan.match_marks"),
+                    tr!("plan.check_offcuts"),
+                ];
+                let mut rows: Vec<_> = if step.kind == PlanStep::Stock {
+                    instructions.to_vec()
+                } else {
+                    step.rows.iter().map(String::as_str).collect()
+                };
+                let skipped;
+                if let Some(view) = self.view
+                    && step.kind == PlanStep::Stock
+                    && view.skipped > 0
+                {
+                    skipped = tr!("cutting_plan.omitted_items", count = view.skipped);
+                    rows.push(&skipped);
+                }
+                for (index, row) in rows.into_iter().enumerate() {
                     if index > 0 {
                         ui.separator();
                     }
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new((index + 1).to_string()).weak().small());
+                        badge(ui, &(index + 1).to_string());
                         ui.text_label(row);
                     });
                 }
@@ -720,11 +964,15 @@ impl Panels<'_> {
 
 impl SectionContents<Section> for Panels<'_> {
     fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
-        (section == Section::Steps).then(|| sidebar::SidebarList::new(
-            section, self.steps.len(), |host: &mut Self| sidebar::ListSearch::new(
-                SEARCH_ID, tr!("plan.search"), &mut host.app.plan_options.step_filter,
-            ),
-        ))
+        (section == Section::Steps).then(|| {
+            sidebar::SidebarList::new(section, self.steps.len(), |host: &mut Self| {
+                sidebar::ListSearch::new(
+                    SEARCH_ID,
+                    tr!("plan.search"),
+                    &mut host.app.plan_options.step_filter,
+                )
+            })
+        })
     }
 
     fn has_footer(&self, side: InspectorSide) -> bool {
@@ -736,24 +984,35 @@ impl SectionContents<Section> for Panels<'_> {
         let has_cuts = self.steps.iter().any(|step| step.kind == PlanStep::Cut);
         let layout = egui::Layout::top_down_justified(egui::Align::Center);
         ui.columns(2, |columns| {
-            let labels = columns[0].with_layout(layout, |ui| {
-                ui.add_enabled(
-                    enabled && has_cuts,
-                    icons::labeled_button("printer", tr!("common.labels"), Palette::for_ui(ui).ink),
-                )
-            }).inner;
+            let labels = columns[0]
+                .with_layout(layout, |ui| {
+                    ui.add_enabled(
+                        enabled && has_cuts,
+                        icons::labeled_button(
+                            "printer",
+                            tr!("common.labels"),
+                            Palette::for_ui(ui).ink,
+                        ),
+                    )
+                })
+                .inner;
             if labels.clicked() {
-                self.app.export_cut_report(&labels.ctx, CutReport::WorkshopLabels, false);
+                self.app
+                    .export_cut_report(&labels.ctx, CutReport::WorkshopLabels, false);
             }
-            self.print |= columns[1].with_layout(layout, |ui| {
-                crate::modal::primary_button_with_icon(
-                    ui, tr!("common.export_pdf"), enabled && self.ready && !self.steps.is_empty(),
-                    Some("export_pdf"),
-                )
-            }).inner.clicked();
+            self.print |= columns[1]
+                .with_layout(layout, |ui| {
+                    crate::modal::primary_button_with_icon(
+                        ui,
+                        tr!("common.export_pdf"),
+                        enabled && self.ready && !self.steps.is_empty(),
+                        Some("export_pdf"),
+                    )
+                })
+                .inner
+                .clicked();
         });
     }
-
 
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, _: bool) {
         workshop_controls::controls(ui);
@@ -790,8 +1049,10 @@ impl SectionContents<Section> for Panels<'_> {
                         .map(|tool| tool.title())
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    if !query.is_empty() && !step.title().to_lowercase().contains(&query)
-                        && !tools.to_lowercase().contains(&query) {
+                    if !query.is_empty()
+                        && !step.title().to_lowercase().contains(&query)
+                        && !tools.to_lowercase().contains(&query)
+                    {
                         continue;
                     }
                     if workshop_controls::list_row(
@@ -888,13 +1149,23 @@ impl BenchUpApp {
                 &self.joinery_rates,
                 self.router_rates,
             );
+            cache.stock_colors = view
+                .as_ref()
+                .ok()
+                .into_iter()
+                .flat_map(|v| &v.sections)
+                .map(|section| stock_swatch(&model, section, &self.general_settings.stock))
+                .collect();
             cache.joints_rate.clone_from(&self.joinery_rates);
             cache.router_rate = self.router_rates;
-            let finishing = self.estimate_cache.plan_finishing(
+            let (duration, finishing) = self.estimate_cache.plan_timing(
                 &model,
                 &self.general_settings.stock,
                 &self.time_estimates,
+                &self.joinery_rates,
+                &self.router_rates,
             );
+            cache.duration = duration;
             if !finishing.is_empty() {
                 cache.steps.push(Step {
                     kind: PlanStep::Finish,
@@ -922,6 +1193,8 @@ impl BenchUpApp {
             preview_error: cache.preview_error.as_deref(),
             app: self,
             steps: &cache.steps,
+            duration: &cache.duration,
+            stock_colors: &cache.stock_colors,
             view: preview,
             active,
             ready,
@@ -982,6 +1255,38 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_stage_timing_includes_joinery_without_finishing() {
+        use benchup_core::{
+            connections::Connection,
+            joinery::{JointKind, JointSettings},
+        };
+
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.doc.model.connections.insert(
+            3,
+            Connection {
+                members: [1, 2],
+                entry_face: None,
+                operation: ConnectionOperation::Joinery(JointSettings {
+                    kind: JointKind::Biscuit,
+                    ..Default::default()
+                }),
+            },
+        );
+        app.joinery_rates.set_minutes(JointKind::Biscuit, 11.);
+        let (duration, finish) = app.estimate_cache.plan_timing(
+            &app.doc.model,
+            &app.general_settings.stock,
+            &app.time_estimates,
+            &app.joinery_rates,
+            &app.router_rates,
+        );
+        assert_eq!(duration.work, 11.);
+        assert_eq!(duration.wait, 0.);
+        assert!(finish.is_empty());
+    }
 
     #[test]
     fn plan_stage_workshop_mode_tracks_inventory_and_restores_legacy_choices() {

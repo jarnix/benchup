@@ -1139,3 +1139,29 @@ fn view_agrees_with_the_estimates_and_pdf_on_sheets_and_oversized_cuts() {
     let pdf = String::from_utf8(plan.pdf("Cabinet", false, true)).unwrap();
     assert!(pdf.contains("DOES NOT FIT SELECTED STOCK"));
 }
+
+#[test]
+fn diagonal_hatching_stays_inside_each_remnant() {
+    let segments: Vec<_> = hatch_lines(22., 11., 8.).collect();
+    assert_eq!(segments.len(), 4);
+    for (i, endpoints) in segments.iter().enumerate() {
+        for &[x, y] in endpoints {
+            assert!((0. ..=22.).contains(&x) && (0. ..=11.).contains(&y));
+            assert_eq!(x + y, 8. * (i + 1) as f64);
+            assert!(x == 0. || y == 0. || x == 22. || y == 11.);
+        }
+    }
+}
+
+#[test]
+fn pdf_offcut_clips_its_strokes_and_reports_when_dimensions_need_a_legend() {
+    let mut pdf = Pdf::new("Hall bench", "Cut list", false);
+    assert!(pdf.offcut(30., 220., 120., 35., "Keep 475 x 250 mm"));
+    assert!(pdf.page.contains("re W n"));
+    assert!(pdf.page.contains("[2.5 2] 0 d"));
+    assert!(pdf.page.contains("(Keep 475 x 250 mm)"));
+    let start = pdf.page.len();
+    assert!(!pdf.offcut(30., 100., 50., 3., "Keep 300 x 60 mm"));
+    assert!(!pdf.page[start..].contains(" Tj"));
+    assert!(pdf.page.ends_with("Q\n"));
+}

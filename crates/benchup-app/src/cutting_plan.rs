@@ -806,6 +806,30 @@ fn clip_segment_to_bounds(a: DVec3, b: DVec3, lo: DVec3, hi: DVec3) -> Option<[D
     (start < end).then(|| [a + start * delta, a + end * delta])
 }
 
+/// Endpoints in drawing units, relative to the top-left of a remnant. Each
+/// diagonal lies on x + y = offset and stops exactly at the rectangle's edges.
+pub(crate) fn hatch_lines(width: f64, height: f64, spacing: f64) -> impl Iterator<Item = [[f64; 2]; 2]> {
+    (1..).map(move |n| f64::from(n) * spacing)
+        .take_while(move |&offset| offset < width + height)
+        .map(move |offset| {
+            let left = (offset - height).max(0.);
+            let right = width.min(offset);
+            [[left, offset - left], [right, offset - right]]
+        })
+}
+
+pub(crate) fn millimetre_value(tenths: u64) -> String {
+    if tenths.is_multiple_of(10) {
+        (tenths / 10).to_string()
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    }
+}
+
+pub(crate) fn offcut_label(r: cutting_layout::Rect) -> String {
+    tr!("cutting_plan.keep_offcut", length = millimetre_value(r.length), width = millimetre_value(r.width))
+}
+
 fn draw_layout(
     pdf: &mut Pdf,
     title: &str,
@@ -880,6 +904,16 @@ fn draw_layout(
         pdf.rectangle(42., top - height, width, height, [0.94; 3]);
         let x_scale = width / stock.length as f64;
         let y_scale = height / stock.width as f64;
+        let mut small_offcuts = Vec::new();
+        for r in stock.reusable_offcuts() {
+            let label = offcut_label(r);
+            if !pdf.offcut(
+                42. + r.x as f64 * x_scale, top - r.y as f64 * y_scale,
+                r.length as f64 * x_scale, r.width as f64 * y_scale, &label,
+            ) {
+                small_offcuts.push(label);
+            }
+        }
         for placement in &stock.placements {
             let r = placement.rect;
             let x = 42. + r.x as f64 * x_scale;
@@ -922,6 +956,9 @@ fn draw_layout(
             }
         }
         pdf.y = top - height - 20.;
+        for label in small_offcuts {
+            pdf.paragraph(&label, 8.);
+        }
         let mut legend = BTreeMap::new();
         for placement in &stock.placements {
             let entry = legend.entry(placement.mark).or_insert((0_usize, false));
@@ -1246,6 +1283,10 @@ impl Pdf {
     }
     fn text(&mut self, x: f64, y: f64, size: f64, text: &str) {
         use std::fmt::Write;
+        if text.chars().any(|ch| ch as u32 > 255) {
+            crate::pdf_header::paper_text(&mut self.page, x, y, size, text);
+            return;
+        }
         let _ = writeln!(
             self.page,
             "0.12 0.14 0.15 rg BT /F1 {size} Tf {x:.2} {y:.2} Td ({}) Tj ET",
@@ -1260,6 +1301,26 @@ impl Pdf {
             "q {r:.8} {g:.8} {b:.8} rg 0.35 G 0.4 w {x:.3} {y:.3} {width:.3} {height:.3} re B Q"
         );
     }
+    /// Keep both hatch and border strokes inside the offcut, even at zero kerf.
+    /// Report the dimensions in the legend when they cannot fit at print size.
+    fn offcut(&mut self, x: f64, top: f64, w: f64, h: f64, label: &str) -> bool {
+        use std::fmt::Write;
+        let y = top - h;
+        let _ = writeln!(self.page, "q {x:.3} {y:.3} {w:.3} {h:.3} re W n 0.97 0.97 0.94 rg {x:.3} {y:.3} {w:.3} {h:.3} re f 0.8 0.84 0.79 RG 0.35 w");
+        for [[ax, ay], [bx, by]] in hatch_lines(w, h, 5.) {
+            let _ = writeln!(self.page, "{:.3} {:.3} m {:.3} {:.3} l", x + ax, top - ay, x + bx, top - by);
+        }
+        let _ = writeln!(self.page, "S 0.25 0.45 0.30 RG 0.9 w [2.5 2] 0 d {x:.3} {y:.3} {w:.3} {h:.3} re S");
+        let label_width = (label.chars().count() as f64 * 7. * 0.6)
+            .max(crate::pdf_header::paper_width(label, 7.));
+        let fits = label_width + 6. <= w && h >= 12.;
+        if fits {
+            self.text(x + 3., top - 9., 7., label);
+        }
+        self.page.push_str("Q\n");
+        fits
+    }
+
     fn cut_guide(&mut self, x: f64, y: f64, width: f64, height: f64) {
         use std::fmt::Write;
         let _ = writeln!(

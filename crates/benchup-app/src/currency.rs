@@ -90,7 +90,7 @@ fn label(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
-fn decimals(value: &str) -> usize {
+pub(super) fn decimals(value: &str) -> usize {
     match code(value) {
         "JPY" | "KRW" | "VND" | "CLP" => 0,
         _ => 2,

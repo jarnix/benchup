@@ -10,6 +10,7 @@ type Sections = Vec<(String, Vec<String>)>;
 pub(super) enum Kind {
     WorkshopPlan(Sections),
     Estimates,
+    Quote(crate::estimate_pdf::Quote),
     CutReport(CutReport, bool),
 }
 
@@ -17,6 +18,7 @@ pub(super) enum Kind {
 pub(super) enum Request {
     WorkshopPlan { name: String, language: String, sections: Sections },
     Estimates(time_estimates::PdfInput),
+    Quote { language: String, sheet: crate::estimate_pdf::Quote },
     CutReport {
         report: CutReport,
         name: String,
@@ -33,6 +35,7 @@ impl Request {
                 crate::estimate_pdf::render_plan(&name, &sections)
             }
             Self::Estimates(input) => input.render(),
+            Self::Quote { language, sheet } => { benchup_core::i18n::set_language(&language); crate::estimate_pdf::render_quote(&sheet) },
             Self::CutReport { report, name, model, selected, layout } =>
                 project_files::render_cut_report(report, &name, &model, &selected, layout),
         }
@@ -50,6 +53,7 @@ pub(super) fn start(ctx: &egui::Context, name: String, request: Request, _viewer
             };
             (title, tr!("project_files.report_name", name = name, suffix = suffix))
         }
+        Request::Quote { .. } => (tr!("estimate_page.quote"), tr!("project_files.report_name",name=name,suffix=tr!("estimate_page.quote"))),
         Request::Estimates(_) => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
     };
     project_files::run(ctx, move || {

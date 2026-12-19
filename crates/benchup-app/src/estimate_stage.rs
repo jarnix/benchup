@@ -9,20 +9,32 @@ use sidebar::{
 pub(super) enum Section {
     Parts,
     Materials,
+    Pricing,
+    Quote,
+    Totals,
+    Breakdown,
 }
 
 impl Section {
-    fn inspector(self) -> InspectorSection {
+    fn inspector(self) -> Option<InspectorSection> {
         match self {
-            Self::Parts => InspectorSection::Outliner,
-            Self::Materials => InspectorSection::MaterialEstimate,
+            Self::Parts => Some(InspectorSection::Outliner),
+            Self::Materials => Some(InspectorSection::MaterialEstimate),
+            _ => None,
         }
     }
 }
 
 impl DockSection for Section {
-    type Visibility = ();
-    const SECTIONS: &'static [Self] = &[Self::Parts, Self::Materials];
+    type Visibility = bool;
+    const SECTIONS: &'static [Self] = &[
+        Self::Parts,
+        Self::Materials,
+        Self::Pricing,
+        Self::Quote,
+        Self::Totals,
+        Self::Breakdown,
+    ];
     const ID_SALT: &'static str = "estimate_stage";
 
     fn index(self) -> usize {
@@ -33,11 +45,21 @@ impl DockSection for Section {
         match self {
             Self::Parts => "estimate_stage/parts",
             Self::Materials => "estimate_stage/materials",
+            Self::Pricing => "estimate_stage/pricing",
+            Self::Quote => "estimate_stage/quote_options",
+            Self::Totals => "estimate_stage/totals",
+            Self::Breakdown => "estimate_stage/breakdown",
         }
     }
 
     fn title(self) -> &'static str {
-        DockSection::title(self.inspector())
+        match self {
+            Self::Pricing => tr!("estimate_page.pricing"),
+            Self::Quote => tr!("estimate_page.quote"),
+            Self::Totals => tr!("quote.totals"),
+            Self::Breakdown => tr!("estimate_page.breakdown"),
+            _ => DockSection::title(self.inspector().unwrap()),
+        }
     }
 
     fn default_open(self) -> bool {
@@ -46,8 +68,16 @@ impl DockSection for Section {
 
     fn default_side(self) -> InspectorSide {
         match self {
-            Self::Parts => InspectorSide::Left,
-            Self::Materials => InspectorSide::Right,
+            Self::Parts | Self::Breakdown => InspectorSide::Left,
+            _ => InspectorSide::Right,
+        }
+    }
+
+    fn visible(self, quote: bool) -> bool {
+        match self {
+            Self::Parts => true,
+            Self::Materials => !quote,
+            _ => quote,
         }
     }
 
@@ -59,54 +89,78 @@ impl DockSection for Section {
     }
 
     fn header_action(self) -> InspectorHeaderAction {
-        self.inspector().header_action()
+        self.inspector()
+            .map_or(InspectorHeaderAction::None, |s| s.header_action())
     }
 
     fn flush_body(self) -> bool {
-        self.inspector().flush_body()
+        self.inspector().is_some_and(|s| s.flush_body())
     }
 }
 
 struct Sections<'a>(&'a mut BenchUpApp);
 
 impl SectionContents<Section> for Sections<'_> {
+    fn stage_visibility(&self) -> bool {
+        self.0.estimate_quote
+    }
+
     fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
-        (section == Section::Parts).then(|| sidebar::SidebarList::new(
-            section, self.0.doc.model.objects.len(), |host: &mut Self| host.0.parts_search_input(),
-        ))
+        (section == Section::Parts).then(|| {
+            sidebar::SidebarList::new(
+                section,
+                self.0.doc.model.objects.len(),
+                |host: &mut Self| host.0.parts_search_input(),
+            )
+        })
     }
 
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, fill_pane: bool) {
-        self.0.section_contents(ui, section.inspector(), fill_pane);
+        if let Some(inspector) = section.inspector() {
+            self.0.section_contents(ui, inspector, fill_pane);
+        } else {
+            self.0.quote_sidebar(ui, section);
+        }
     }
-
 
     fn has_footer(&self, side: InspectorSide) -> bool {
         side == InspectorSide::Right
     }
 
     fn section_footer(&mut self, ui: &mut egui::Ui, _side: InspectorSide) {
-        if workshop_controls::export_pdf_button(ui, !self.0.project.blocked()).clicked() {
-            self.0.export_time_estimates(ui.ctx());
+        if workshop_controls::export_pdf_button(
+            ui,
+            !self.0.project.blocked() && (!self.0.estimate_quote || self.0.quote_export_ready()),
+        )
+        .clicked()
+        {
+            if self.0.estimate_quote {
+                self.0.export_quote(ui.ctx());
+            } else {
+                self.0.export_time_estimates(ui.ctx());
+            }
         }
     }
 
     fn section_header_action(&mut self, ui: &mut egui::Ui, section: Section, rect: Rect) {
-        self.0.section_header_action(ui, section.inspector(), rect);
+        if let Some(inspector) = section.inspector() {
+            self.0.section_header_action(ui, inspector, rect);
+        }
     }
 }
 
 impl BenchUpApp {
     pub(super) fn estimate_stage(&mut self, ui: &mut egui::Ui) {
         self.viewport = Rect::NOTHING;
+        if self.estimate_quote {
+            self.prepare_quote_image(ui.ctx());
+        }
         let mut layout = std::mem::take(&mut self.estimate_sidebar);
         let mut widths = [self.left_inspector_width, self.inspector_width];
         layout.show_stage_sidebars(ui, &mut widths, 360., &mut Sections(self));
         self.estimate_sidebar = layout;
         [self.left_inspector_width, self.inspector_width] = widths;
 
-        workshop_controls::report_page(ui, "estimate_stage/report", tr!("sidebar.time_cost_estimates"), |ui| {
-            self.time_estimate_report_contents(ui, time_estimates::ReportLayout::Page);
-        });
+        self.estimate_dashboard(ui);
     }
 }

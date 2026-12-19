@@ -809,3 +809,133 @@ mod tests {
         assert!(text.contains("<00C9>"));
     }
 }
+
+/// The preview and worker print the same customer-facing lines and rounded totals.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct Quote {
+    pub name: String,
+    pub reference: String,
+    pub client: String,
+    pub issuer: String,
+    pub description: String,
+    pub rows: Vec<[String; 3]>,
+    pub totals: Vec<[String; 2]>,
+    pub terms: Vec<[String; 2]>,
+    pub notes: String,
+    pub warning: String,
+    pub currency: String,
+    pub image: Option<([u32; 2], Vec<u8>)>,
+}
+
+fn quote_row(pdf: &mut Pdf<'_>, label: &str, detail: &str, amount: &str) {
+    let left_lines = pdf.wrap(label, 340., 10.);
+    let amounts = pdf.wrap(amount, 150., 10.);
+    pdf.ensure(36.);
+    for index in 0..left_lines.len().max(amounts.len()) {
+        pdf.ensure(14.);
+        if let Some(line) = left_lines.get(index) {
+            pdf.text(LEFT, pdf.y, 10., line);
+        }
+        if let Some(line) = amounts.get(index) {
+            pdf.text(RIGHT - pdf.width(line, 10.), pdf.y, 10., line);
+        }
+        pdf.y -= 14.;
+    }
+    if !detail.is_empty() {
+        pdf.note(detail);
+    }
+    let _ = writeln!(
+        pdf.page,
+        "0.86 G 0.5 w {LEFT} {:.2} m {RIGHT} {:.2} l S",
+        pdf.y + 4.,
+        pdf.y + 4.
+    );
+    pdf.y -= 9.;
+}
+pub(crate) fn render_quote(q: &Quote) -> Result<Vec<u8>, String> {
+    let title = tr!("estimate_page.quote");
+    let headers = [
+        tr!("quote.description").to_string(),
+        tr!("estimate_pdf.amount", &q.currency),
+    ];
+    let mut text = vec![
+        q.name.as_str(),
+        &q.reference,
+        &q.client,
+        &q.issuer,
+        &q.description,
+        &q.notes,
+        &q.warning,
+    ];
+    text.extend(
+        q.rows
+            .iter()
+            .flatten()
+            .chain(q.totals.iter().flatten())
+            .chain(q.terms.iter().flatten())
+            .map(String::as_str),
+    );
+    render_document(&q.name, title, "", text, |pdf| {
+        if !q.reference.is_empty() {
+            pdf.paragraph(&q.reference, 10.);
+        }
+        for (label, value) in [
+            (tr!("quote.prepared"), &q.client),
+            (tr!("quote.from"), &q.issuer),
+        ] {
+            pdf.paragraph(&format!("{label} · {}", value.replace('\n', " · ")), 10.);
+        }
+        if let Some(([w, h], rgb)) = &q.image
+            && *w > 0
+            && *h > 0
+            && rgb.len() == *w as usize * *h as usize * 3
+        {
+            let width = 145.;
+            let height = width * *h as f64 / *w as f64;
+            pdf.ensure(height + 12.);
+            pdf.y -= height;
+            let _ = writeln!(
+                pdf.page,
+                "q {width:.2} 0 0 {height:.2} {LEFT} {:.2} cm BI /W {w} /H {h} /BPC 8 /CS /RGB /F /AHx ID",
+                pdf.y
+            );
+            for b in rgb {
+                let _ = write!(pdf.page, "{b:02X}");
+            }
+            pdf.page.push_str(">\nEI Q\n");
+            pdf.y -= 14.;
+        }
+        pdf.heading(&q.name);
+        pdf.paragraph(&q.description, 10.);
+        if !q.warning.is_empty() {
+            pdf.paragraph(&q.warning, 10.);
+        }
+        pdf.ensure(58.);
+        quote_row(pdf, &headers[0], "", &headers[1]);
+        for [name, detail, amount] in &q.rows {
+            quote_row(pdf, name, detail, amount);
+        }
+        for [label, amount] in &q.totals {
+            quote_row(pdf, label, "", amount);
+        }
+        pdf.y -= 10.;
+        for [label, value] in &q.terms {
+            pdf.paragraph(&format!("{label} · {}", if value.is_empty() { "—" } else { value }), 10.);
+        }
+        if !q.notes.is_empty() {
+            pdf.paragraph(&q.notes, 10.);
+        }
+        pdf.ensure(48.);
+        pdf.y -= 18.;
+        for (x, label) in [(LEFT, tr!("quote.accepted")), (330., tr!("quote.date"))] {
+            let _ = writeln!(
+                pdf.page,
+                "0.68 G 0.6 w {x} {:.2} m {} {:.2} l S",
+                pdf.y,
+                x + 206.,
+                pdf.y
+            );
+            pdf.text(x, pdf.y - 14., 9., label);
+        }
+    })
+}

@@ -85,6 +85,9 @@ pub(super) struct InspectorPreferences {
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
+    estimate_pricing: time_estimates::Pricing,
+    quote_options: time_estimates::QuoteOptions,
+    estimate_quote: bool,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     material_brush: Option<materials_sidebar::Brush>,
@@ -183,6 +186,9 @@ impl Default for InspectorPreferences {
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
             router_rates: Default::default(),
+            estimate_pricing: Default::default(),
+            quote_options: Default::default(),
+            estimate_quote: false,
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             material_brush: None,
@@ -1482,6 +1488,10 @@ impl BenchUpApp {
         self.joinery_rates = preferences.joinery_rates.clone();
         self.joinery_rates.sanitize();
         self.router_rates = preferences.router_rates;
+        self.estimate_pricing = preferences.estimate_pricing;
+        self.estimate_pricing.sanitize();
+        self.quote_options = preferences.quote_options;
+        self.estimate_quote = preferences.estimate_quote;
         self.router_rates.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
@@ -1670,6 +1680,9 @@ impl BenchUpApp {
             time_estimates: self.time_estimates.clone(),
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            estimate_pricing: self.estimate_pricing,
+            quote_options: self.quote_options,
+            estimate_quote: self.estimate_quote,
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
             material_brush: self.material_brush,
@@ -5219,6 +5232,9 @@ mod preference_tests {
             step.minutes_per_m2 = 7. + i as f64;
         }
         app.time_estimates.sanding_after_varnish = vec![false, true, false, true, false, true];
+        app.estimate_quote = true;
+        app.quote_options = serde_json::from_str(r#"{"image":false,"single":true}"#).unwrap();
+        app.estimate_pricing = serde_json::from_str(r#"{"hourly":42.0,"markup":20.0,"vat":5.0}"#).unwrap();
         app.router_rates = time_estimates::RouterRates { setup_minutes: 3.5, minutes_per_meter: 2.25 };
         app.joinery_rates.set_minutes(JointKind::Dovetail, 31.5);
         app.joinery_rates.set_minutes(JointKind::Rabbet, 0.);
@@ -5267,6 +5283,9 @@ mod preference_tests {
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
         assert_eq!(restored.time_estimates, app.time_estimates);
+        assert!(restored.estimate_quote);
+        assert_eq!(restored.quote_options, app.quote_options);
+        assert_eq!(restored.estimate_pricing, app.estimate_pricing);
         assert_eq!(restored.router_rates, app.router_rates);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Dovetail), 31.5);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Rabbet), 0.);
@@ -5298,6 +5317,8 @@ mod preference_tests {
         });
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.time_estimates, time_estimates::Settings::default());
+        assert!(!old.estimate_quote);
+        assert_eq!(old.estimate_pricing, Default::default());
         assert_eq!(old.router_rates, time_estimates::RouterRates::default());
         assert_eq!(
             JointKind::ALL.map(|kind| old.joinery_rates.minutes(kind)),

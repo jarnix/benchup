@@ -340,7 +340,7 @@ fn screenshot_group_divider(ui: &mut egui::Ui) {
     ui.add_space(10.);
 }
 
-fn preview_paper_rect(viewport: Rect, settings: &Settings) -> Rect {
+pub(super) fn preview_paper_rect(viewport: Rect, settings: &Settings) -> Rect {
     let [width, height] = settings.paper_mm().map(|v| v as f32);
     let available = (viewport.size() - Vec2::splat(32.)).max(Vec2::ZERO);
     let scale = (available.x / width).min(available.y / height);
@@ -395,12 +395,13 @@ fn screenshot_preview(
             }
         });
     let viewport = Rect::from_min_max(egui::pos2(bounds.left(), ui.cursor().top()), bounds.max);
-    paint_paper(ui, viewport, settings, previews.get((*page).min(previews.len().saturating_sub(1))), rendering, exporting, project_name, tr!("screenshot_dialog.model_views"), "");
+    paint_paper(ui, viewport, preview_paper_rect(viewport, settings), settings, previews.get((*page).min(previews.len().saturating_sub(1))), rendering, exporting, project_name, tr!("screenshot_dialog.model_views"), "");
 }
 
 pub(super) fn paint_paper(
     ui: &egui::Ui,
     viewport: Rect,
+    paper: Rect,
     settings: &Settings,
     preview: Option<&egui::TextureHandle>,
     rendering: bool,
@@ -410,7 +411,6 @@ pub(super) fn paint_paper(
     caption: &str,
 ) {
     let painter = ui.painter().with_clip_rect(viewport);
-    let paper = preview_paper_rect(viewport, settings);
     painter.rect_filled(
         paper.translate(egui::vec2(0., 3.)),
         0.,
@@ -560,6 +560,11 @@ pub(crate) struct Capture {
     views: Vec<Readback>,
     started: f64,
 }
+enum PreviewSize {
+    Paper(f64),
+    Viewport(Vec2),
+}
+
 impl Capture {
     #[cfg(test)]
     fn new(
@@ -577,33 +582,64 @@ impl Capture {
         export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, 900.)
+        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.))
     }
 
     pub(super) fn drawing(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
         settings: &Settings, export: bool, denominator: Option<u16>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator, 900.)
+        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator, PreviewSize::Paper(900.))
     }
 
     pub(super) fn thumbnail(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document, settings: &Settings, denominator: Option<u16>) -> Result<Self,String> {
-        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,320.)
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,PreviewSize::Paper(320.))
+    }
+
+    /// Isometric material render on paper, independent of the editor theme.
+    pub(super) fn quote_preview(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document) -> Result<Self,String> {
+        let mut settings=Settings::default();
+        settings.views=[false;8];
+        settings.views[7]=true;
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),&settings,false,None,None,
+            PreviewSize::Viewport(egui::vec2(220.,150.)))
+    }
+
+    pub(super) fn model_preview(
+        device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: &Document, size: Vec2,
+    ) -> Result<Self, String> {
+        let mut settings = Settings::default();
+        settings.views = [false; 8];
+        settings.views[7] = true;
+        Self::build(device, queue, ctx, std::borrow::Cow::Borrowed(doc), &settings, false,
+            None, None, PreviewSize::Viewport(size))
     }
 
     fn build(
         device: &wgpu::Device, queue: &wgpu::Queue, parent: &egui::Context,
         doc: std::borrow::Cow<'_, Document>, settings: &Settings, export: bool,
-        retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview_extent: f64,
+        retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview: PreviewSize,
     ) -> Result<Self, String> {
         if export {
             settings.validate()?;
         }
         let mut page_size = settings.pixels();
-        if !export {
-            let scale = preview_extent / page_size[0].max(page_size[1]) as f64;
-            page_size = page_size.map(|v| (v as f64 * scale).round().max(1.) as u32);
-        }
+        // A model card uses screen-space stroke widths. Render at twice
+        // its physical resolution so linear sampling covers the entire pixel.
+        let viewport_scale = match preview {
+            PreviewSize::Viewport(size) => {
+                let scale = 2. * parent.pixels_per_point();
+                page_size = [size.x, size.y].map(|v| (v * scale).round().max(1.) as u32);
+                Some(scale)
+            }
+            PreviewSize::Paper(extent) => {
+                if !export {
+                    let scale = extent / page_size[0].max(page_size[1]) as f64;
+                    page_size = page_size.map(|v| (v as f64 * scale).round().max(1.) as u32);
+                }
+                None
+            }
+        };
         let [cols, rows] = settings.grid();
         let size = [page_size[0] / cols, page_size[1] / rows];
         if size
@@ -629,10 +665,10 @@ impl Capture {
         let drawing = matches!(&doc, std::borrow::Cow::Owned(_));
         let dark = !drawing && parent.global_style().visuals.dark_mode;
         ctx.set_visuals(if drawing { egui::Visuals::light() } else { parent.global_style().visuals.clone() });
-        let scale = (page_size[0] as f32 / settings.pixels()[0] as f32
+        let scale = viewport_scale.unwrap_or_else(|| (page_size[0] as f32 / settings.pixels()[0] as f32
             * settings.dpi.clamp(72, 300) as f32
             / 96.)
-            .max(0.1);
+            .max(0.1));
         ctx.set_pixels_per_point(scale);
         let current = doc.camera.clone();
         let units = doc.display.units;
@@ -688,7 +724,9 @@ impl Capture {
             let rect = Rect::from_min_size(Pos2::ZERO, logical);
             // Leave a title and a margin around every view, including sheets.
             let measured = bounds.filter(|_| view != 7);
-            let scene = if shop_sheet && view==7 {
+            let scene = if viewport_scale.is_some() {
+                rect.shrink(4.)
+            } else if shop_sheet && view==7 {
                 Rect::from_min_max(rect.min+egui::vec2(16.,36.),egui::pos2(rect.right()-16.,rect.top()+rect.height()*0.60))
             } else if shop_sheet {
                 let horizontal = (logical.x * 0.12).min(85.);
@@ -731,13 +769,15 @@ impl Capture {
                     if let Some(bounds) = measured {
                         drawings::paint_extents(ui,scene,&camera,bounds,units);
                     }
-                    ui.painter().text(
-                        egui::pos2(16., 16.),
-                        Align2::LEFT_CENTER,
-                        view_labels()[view],
-                        FontId::proportional(14.),
-                        INK,
-                    );
+                    if viewport_scale.is_none() {
+                        ui.painter().text(
+                            egui::pos2(16., 16.),
+                            Align2::LEFT_CENTER,
+                            view_labels()[view],
+                            FontId::proportional(14.),
+                            INK,
+                        );
+                    }
                 },
             );
             let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -1075,8 +1115,13 @@ mod tests {
             ..Default::default()
         };
         settings.views[7] = true;
-        for export in [false, true] {
-            let mut capture = Capture::new(&device, &queue, &ctx, &doc, &settings, export).unwrap();
+        let card = egui::vec2(300., 204.);
+        for (export, viewport) in [(false, false), (true, false), (false, true)] {
+            let mut capture = if viewport {
+                Capture::model_preview(&device, &queue, &ctx, &doc, card).unwrap()
+            } else {
+                Capture::new(&device, &queue, &ctx, &doc, &settings, export).unwrap()
+            };
             device
                 .poll(wgpu::PollType::Wait {
                     submission_index: None,
@@ -1085,13 +1130,15 @@ mod tests {
                 .unwrap();
             let pages = capture.poll(&ctx).unwrap().unwrap();
             let page = &pages[0];
-            let scale = (capture.page_size[0] as f32 / settings.pixels()[0] as f32
-                * settings.dpi as f32
-                / 96.)
-                .max(0.1);
-            let logical = egui::vec2(page.width() as f32, page.height() as f32) / scale;
-            let scene =
-                Rect::from_min_max(egui::pos2(16., 36.), logical.to_pos2() - Vec2::splat(16.));
+            let (scale, scene) = if viewport {
+                assert_eq!(page.dimensions(), (600, 408));
+                (2., Rect::from_min_size(Pos2::ZERO, card).shrink(4.))
+            } else {
+                let scale = (capture.page_size[0] as f32 / settings.pixels()[0] as f32
+                    * settings.dpi as f32 / 96.).max(0.1);
+                let logical = egui::vec2(page.width() as f32, page.height() as f32) / scale;
+                (scale, Rect::from_min_max(egui::pos2(16., 36.), logical.to_pos2() - Vec2::splat(16.)))
+            };
             let camera = screenshots::view_camera(
                 &doc.model,
                 &doc.camera,

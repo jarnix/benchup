@@ -22,7 +22,9 @@ pub(super) struct Preferences {
     paper: Paper,
     landscape: bool,
     current: usize,
-    zoom: u16,
+    zoom: f32,
+    // Offset from the canvas center, as a fraction of the zoomed paper size.
+    pan: Vec2,
     filter: String,
     units: Option<benchup_core::LengthUnit>,
     fraction: benchup_core::LengthFormat,
@@ -34,11 +36,34 @@ impl Default for Preferences {
             paper: Paper::A3,
             landscape: true,
             current: 0,
-            zoom: 100,
+            zoom: 100.,
+            pan: Vec2::ZERO,
             filter: String::new(),
             units: None,
             fraction: Default::default(),
         }
+    }
+}
+
+impl Preferences {
+    fn zoom_at(&mut self, anchor: Vec2, fit: Vec2, scroll: f32) {
+        let old = self.zoom;
+        self.zoom = (old * (scroll * 0.003).exp()).clamp(50., 300.);
+        if self.zoom != old && fit.min_elem() > 0. {
+            // Keep the same point on the sheet under the cursor.
+            self.pan += anchor / fit * (100. / self.zoom - 100. / old);
+        }
+    }
+
+    fn paper_rect(&mut self, canvas: Rect, fit: Vec2, drag: Vec2) -> Rect {
+        let size = fit * (self.zoom / 100.);
+        if size.min_elem() > 0. {
+            // Keep at least a small strip of the sheet within reach on both axes.
+            let overlap = size.min(canvas.size()).min(Vec2::splat(32.));
+            let limit = ((canvas.size() + size) * 0.5 - overlap) / size;
+            self.pan = (self.pan + drag / size).clamp(-limit, limit);
+        }
+        Rect::from_center_size(canvas.center() + self.pan * size, size)
     }
 }
 
@@ -1098,23 +1123,29 @@ impl BenchUpApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let zoom = &mut self.drawings.preferences.zoom;
+                                    let prefs = &mut self.drawings.preferences;
                                     if ui
-                                        .add_enabled(*zoom < 300, egui::Button::new("+"))
+                                        .add_enabled(prefs.zoom < 300., egui::Button::new("+"))
                                         .clicked()
                                     {
-                                        *zoom = zoom.saturating_add(25).min(300);
+                                        prefs.zoom = (prefs.zoom + 25.).min(300.);
                                     }
-                                    ui.label(format!("{} %", *zoom));
-                                    if ui.add_enabled(*zoom > 50, egui::Button::new("−")).clicked()
-                                    {
-                                        *zoom = zoom.saturating_sub(25).max(50);
-                                    }
+                                    ui.label(format!("{:.0} %", prefs.zoom));
                                     if ui
-                                        .selectable_label(*zoom == 100, tr!("drawings.fit"))
+                                        .add_enabled(prefs.zoom > 50., egui::Button::new("−"))
                                         .clicked()
                                     {
-                                        *zoom = 100;
+                                        prefs.zoom = (prefs.zoom - 25.).max(50.);
+                                    }
+                                    if ui
+                                        .selectable_label(
+                                            prefs.zoom == 100. && prefs.pan == Vec2::ZERO,
+                                            tr!("drawings.fit"),
+                                        )
+                                        .clicked()
+                                    {
+                                        prefs.zoom = 100.;
+                                        prefs.pan = Vec2::ZERO;
                                     }
                                 },
                             );
@@ -1135,28 +1166,38 @@ impl BenchUpApp {
                 } else {
                     tr!("drawings.excluded").into()
                 };
-                let size = ui.available_size()
-                    * (f32::from(self.drawings.preferences.zoom.clamp(50, 300)) / 100.);
-                let scroll = sidebar::restored_scroll_area(
-                    ui,
-                    "drawings/preview",
-                    egui::ScrollArea::both().id_salt("drawings_preview"),
-                );
-                let output = scroll.show(ui, |ui| {
-                    let (viewport, _) = ui.allocate_exact_size(size, Sense::hover());
-                    screenshot_dialog::paint_paper(
-                        ui,
-                        viewport,
-                        &settings,
-                        self.drawings.preview.as_ref(),
-                        self.drawings.capture.is_some(),
-                        false,
-                        &self.doc.name,
-                        tr!("app.main_section.drawings"),
-                        &footer,
-                    );
+                let (canvas, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+                let fit = screenshot_dialog::preview_paper_rect(canvas, &settings);
+                let prefs = &mut self.drawings.preferences;
+                if response.hovered() && let Some(cursor) = response.hover_pos() {
+                    let scroll = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
+                    let speed = self.general_settings.mouse_zoom_speed() as f32;
+                    prefs.zoom_at(cursor - canvas.center(), fit.size(), scroll * speed);
+                }
+                let dragging = response.dragged_by(egui::PointerButton::Primary);
+                let delta = if dragging {
+                    response.drag_delta()
+                } else {
+                    Vec2::ZERO
+                };
+                response.on_hover_cursor(if dragging {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
                 });
-                sidebar::remember_scroll(&ctx, "drawings/preview", output.state.clamped_offset());
+                let paper = prefs.paper_rect(canvas, fit.size(), delta);
+                screenshot_dialog::paint_paper(
+                    ui,
+                    canvas,
+                    paper,
+                    &settings,
+                    self.drawings.preview.as_ref(),
+                    self.drawings.capture.is_some(),
+                    false,
+                    &self.doc.name,
+                    tr!("app.main_section.drawings"),
+                    &footer,
+                );
             });
     }
 }
@@ -1290,6 +1331,29 @@ impl BenchUpApp {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawings_canvas_anchors_zoom_and_restores_framing() {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"zoom":125}"#).unwrap();
+        let canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(640., 480.));
+        let fit = egui::vec2(608., 430.);
+        let cursor = egui::pos2(470., 200.);
+        let initial = prefs.paper_rect(canvas, fit, egui::vec2(15., -30.));
+        let point = (cursor - initial.min) / initial.size();
+        prefs.zoom_at(cursor - canvas.center(), fit, 80.);
+        let zoomed = prefs.paper_rect(canvas, fit, Vec2::ZERO);
+        assert!(zoomed.width() > initial.width());
+        assert!((zoomed.min + point * zoomed.size()).distance(cursor) < 0.001);
+        prefs.zoom_at(cursor - canvas.center(), fit, -80.);
+        let restored = prefs.paper_rect(canvas, fit, Vec2::ZERO);
+        assert!(initial.min.distance(restored.min) < 0.001);
+        let delta = egui::vec2(40., -25.);
+        let dragged = prefs.paper_rect(canvas, fit, delta);
+        assert!(dragged.min.distance(restored.min + delta) < 0.001);
+        assert_eq!(prefs, serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap());
+        let extreme = prefs.paper_rect(canvas, fit, Vec2::splat(10000.));
+        assert!(extreme.intersect(canvas).size().min_elem() >= 31.99);
+    }
 
     #[test]
     fn drawings_preserve_part_sheets_in_project_and_checkpoint() {
