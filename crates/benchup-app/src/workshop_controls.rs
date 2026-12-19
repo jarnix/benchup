@@ -130,6 +130,7 @@ pub(super) fn tile(
     response
 }
 
+/// Keep the existing workshop hit targets inside the shared segmented frame.
 pub(super) fn group(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     crate::theme::segment_group_sized(ui, 2, 28., egui::vec2(8., 4.), add);
 }
@@ -142,7 +143,7 @@ pub(super) fn list_row(
     detail: &str,
     selected: bool,
 ) -> egui::Response {
-    let colors = Palette::for_ui(ui);
+    let colors = ControlPalette::for_ui(ui);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.), Sense::click());
     response.widget_info(|| {
@@ -155,21 +156,14 @@ pub(super) fn list_row(
     });
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
     let fill = if selected {
-        colors.selected
+        colors.subtle
     } else if response.hovered() {
-        colors.hovered
+        colors.hover
     } else {
         Color32::TRANSPARENT
     };
     painter.rect_filled(rect, 8, fill);
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.shrink(0.5),
-            8,
-            Stroke::new(1., colors.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
+    colors.paint_focus(ui, &response, 8);
     let center = egui::pos2(rect.left() + 19., rect.center().y);
     painter.circle(
         center,
