@@ -1040,7 +1040,9 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             if label == "Estimate" {
                 assert_eq!(h.app.main_section, MainSection::Estimate);
                 assert_eq!(h.app.viewport, Rect::NOTHING);
-                text_position(&h.frame(vec![], egui::Modifiers::NONE), tr!("sidebar.time_cost_estimates"));
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("estimate_page.breakdown"));
+                text_position(&content, tr!("estimate_page.quote"));
                 continue;
             }
             if label == "Drawings" {
@@ -6572,6 +6574,19 @@ fn properties_display_part_dimensions_at_the_configured_precision() {
 
 #[test]
 fn inspector_hide_retains_selection_until_deselected_and_restores_it_per_section() {
+    // Run the recovery round trip with its own autosave token and edit base.
+    const CHILD: &str = "BENCHUP_INSPECTOR_HIDE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::tests::inspector_hide_retains_selection_until_deselected_and_restores_it_per_section"])
+            .env(CHILD, "1")
+            .env("BENCHUP_DATA_DIR", directory.path())
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+        return;
+    }
     let mut h = Harness::new();
     let first = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::splat(0.2));
     let second = ui_solid_box(&mut h.app.doc.model, DVec3::X, DVec3::X + DVec3::splat(0.2));

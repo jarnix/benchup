@@ -2475,6 +2475,7 @@ mod preference_tests {
             ctx.set_theme(theme);
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             let mut header = Rect::NOTHING;
+            let mut section_right = 0.;
             let mut placeholder_color = Color32::TRANSPARENT;
             let mut outline = Stroke::NONE;
             let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
@@ -2482,6 +2483,7 @@ mod preference_tests {
                 placeholder_color = colors.muted;
                 outline = Stroke::new(1., colors.border);
                 ui.set_width(400.);
+                section_right = ui.available_rect_before_wrap().right();
                 let viewport = ui.clip_rect();
                 let panel = inspector_section_sized(
                     ui,
@@ -2500,7 +2502,7 @@ mod preference_tests {
                 .unwrap()
                 .rect;
             assert!((search.left() - header.left() - 4.).abs() <= 1.);
-            assert!((header.right() - search.right() - 4.).abs() <= 1.);
+            assert!((section_right - search.right() - 4.).abs() <= 1.);
             assert!((search.top() - header.bottom() - 6.).abs() <= 1.);
             assert!((search.height() - 32.).abs() <= 1.);
             assert!(output.shapes.iter().any(|shape| {

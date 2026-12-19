@@ -2542,12 +2542,12 @@ mod tests {
 
         #[test]
         fn estimate_layout_saves_independently_without_a_model_edit() {
-            use crate::app::estimate_stage::Section::{Parts, Materials};
+            use crate::app::estimate_stage::Section::{Breakdown, Materials, Parts, Pricing, Quote, Totals};
             let ctx = egui::Context::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.restore_inspector_preferences(&ctx, None);
-            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts]]);
-            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Right), [vec![Materials]]);
+            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Breakdown]]);
+            assert_eq!(app.estimate_sidebar.areas(InspectorSide::Right), [vec![Materials, Pricing, Quote, Totals]]);
             let design = app.inspector_layout.saved();
             let cut_list = app.cut_list_sidebar.saved();
             let mut storage = Storage::default();
@@ -2557,7 +2557,8 @@ mod tests {
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Materials]]);
+            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Materials, Breakdown]]);
+            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Right), [vec![Pricing, Quote, Totals]]);
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
         }
