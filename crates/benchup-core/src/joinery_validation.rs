@@ -121,6 +121,7 @@ impl Model {
         stock: &Model,
         members: [u64; 2],
         overlap: JoineryOverlap,
+        settings: &JointSettings,
     ) -> Result<Vec<JointDefect>, &'static str> {
         let copies = members.map(|id| self.copy_entities(&BTreeSet::from([id])));
         let frame = Frame::new(&[&copies[0], &copies[1]])?;
@@ -128,7 +129,6 @@ impl Model {
             solids::import(&copies[0], frame)?,
             solids::import(&copies[1], frame)?,
         ];
-        let (lo, hi) = overlap.bounds;
         let mut defects = Vec::new();
         for (index, body) in bodies.iter().enumerate() {
             let shells = solids::material_shells(body, frame)?;
@@ -137,6 +137,16 @@ impl Model {
             }
             let source = stock.copy_entities(&BTreeSet::from([members[index]]));
             let before = solids::material_shells(&solids::import(&source, frame)?, frame)?;
+            let (mut lo, mut hi) = overlap.bounds;
+            if index == 1 {
+                // Receiver clearance can push the entire severed face outside
+                // the original stock intersection, as with a through rabbet.
+                let lateral = DVec3::from_array(std::array::from_fn(|axis| {
+                    if axis == settings.depth_axis { 0. } else { settings.clearance }
+                }));
+                lo -= lateral;
+                hi += lateral;
+            }
             // Shells are sorted by decreasing volume. Keep the largest
             // remnant of EACH original body, even for multi-body imports.
             let mut retained = BTreeSet::new();
@@ -237,17 +247,9 @@ mod tests {
         let overlap = stock.prepare_joinery(members).unwrap().overlap();
         for (d, u, detached) in [(1, 0, true), (0, 1, false), (2, 0, true)] {
             let mut result = stock.clone();
-            result
-                .test_cut_joint(
-                    members,
-                    &JointSettings {
-                        depth_axis: d,
-                        width_axis: u,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let defect = result.joint_defects(&stock, members, overlap).unwrap();
+            let settings = JointSettings { depth_axis: d, width_axis: u, ..Default::default() };
+            result.test_cut_joint(members, &settings).unwrap();
+            let defect = result.joint_defects(&stock, members, overlap, &settings).unwrap();
             assert_eq!(defect.len(), usize::from(detached));
             if let Some(issue) = defect.first() {
                 assert_eq!(issue.fault, JointFault::Detached);
@@ -261,19 +263,48 @@ mod tests {
     fn finger_fragments(stock: &Model, members: [u64; 2], fingers: u32) -> Vec<JointDefect> {
         let overlap = stock.prepare_joinery(members).unwrap().overlap();
         let mut result = stock.clone();
-        result
-            .test_cut_joint(
-                members,
-                &JointSettings {
-                    kind: JointKind::Finger,
-                    depth_axis: 2,
-                    width_axis: 0,
-                    fingers,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        result.joint_defects(stock, members, overlap).unwrap()
+        let settings = JointSettings {
+            kind: JointKind::Finger,
+            depth_axis: 2,
+            width_axis: 0,
+            fingers,
+            ..Default::default()
+        };
+        result.test_cut_joint(members, &settings).unwrap();
+        result.joint_defects(stock, members, overlap, &settings).unwrap()
+    }
+
+    #[test]
+    fn through_rabbet_reports_the_fragment_beyond_the_original_overlap() {
+        let mut stock = Model::default();
+        let stem = board_at(&mut stock, DVec3::new(0.2, 0.089, 0.),
+            DVec3::new(0.3, 0.489, 0.04), false);
+        let bar = board_at(&mut stock, DVec3::ZERO, DVec3::new(0.8, 0.089, 0.04), false);
+        let members = [stem, bar];
+        let extension = stock.touching_joinery_extension(members).unwrap();
+        stock.extend_joinery_stock(extension).unwrap();
+        let overlap = stock.prepare_joinery(members).unwrap().overlap();
+        let settings = JointSettings {
+            kind: JointKind::Rabbet,
+            depth_axis: 1,
+            width_axis: 0,
+            clearance: 0.0002,
+            ..Default::default()
+        };
+
+        let mut result = stock.clone();
+        result.test_cut_joint(members, &settings).unwrap();
+        let defects = result.joint_defects(&stock, members, overlap, &settings).unwrap();
+        assert_eq!(defects.len(), 1);
+        let defect = &defects[0];
+        assert_eq!((defect.fault, defect.member), (JointFault::Detached, Some(1)));
+        assert!(!defect.triangles.is_empty());
+        assert!(defect.triangles.iter().flatten().all(|point| point.x < overlap.bounds.0.x - EPS));
+
+        let across_thickness = JointSettings { width_axis: 2, ..settings };
+        let mut result = stock.clone();
+        result.test_cut_joint(members, &across_thickness).unwrap();
+        assert!(result.joint_defects(&stock, members, overlap, &across_thickness).unwrap().is_empty());
     }
 
     #[test]
@@ -335,7 +366,7 @@ mod tests {
             result
                 .test_cut_joint(members, &settings)
                 .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
-            let defect = result.joint_defects(&stock, members, overlap).unwrap();
+            let defect = result.joint_defects(&stock, members, overlap, &settings).unwrap();
             assert!(defect.is_empty(), "{kind:?}: {defect:?}");
         }
     }
@@ -365,7 +396,7 @@ mod tests {
             .unwrap();
         assert!(
             machined
-                .joint_defects(&stock, members, overlap)
+                .joint_defects(&stock, members, overlap, &Default::default())
                 .unwrap()
                 .is_empty()
         );
@@ -376,7 +407,7 @@ mod tests {
         let (mut stock, [a, b]) = pair();
         let overlap = stock.prepare_joinery([a, b]).unwrap().overlap();
         let issue = stock
-            .joint_defects(&stock, [a, b], overlap)
+            .joint_defects(&stock, [a, b], overlap, &Default::default())
             .unwrap()
             .pop()
             .unwrap();

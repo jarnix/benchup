@@ -97,7 +97,10 @@ pub fn object_entry(model: &Model, id: u64) -> Option<Value> {
         map.insert("tag".into(), json!(tag.name));
     }
     if let Some(bounds) = bounds_json(model, &BTreeSet::from([id])) {
-        map.insert("bounds_mm".into(), json!({"min": bounds["min"], "max": bounds["max"]}));
+        map.insert(
+            "bounds_mm".into(),
+            json!({"min": bounds["min"], "max": bounds["max"]}),
+        );
         map.insert("size_mm".into(), bounds["size"].clone());
     }
     if let ObjectKind::Component { definition } = object.kind {
@@ -119,7 +122,11 @@ pub fn object_entry(model: &Model, id: u64) -> Option<Value> {
     if model.is_locked(id) {
         map.insert("locked".into(), json!(true));
     }
-    let profiles = object.entities.iter().filter(|e| model.routes.contains_key(e)).count();
+    let profiles = object
+        .entities
+        .iter()
+        .filter(|e| model.routes.contains_key(e))
+        .count();
     if profiles > 0 {
         map.insert("profiles".into(), json!(profiles));
     }
@@ -128,10 +135,30 @@ pub fn object_entry(model: &Model, id: u64) -> Option<Value> {
 
 /// Fields of an object entry that `get_scene{fields}` may pick.
 pub const OBJECT_FIELDS: &[&str] = &[
-    "name", "kind", "parent", "tag", "bounds_mm", "size_mm", "definition", "material", "grain", "hidden", "locked", "profiles",
+    "name",
+    "kind",
+    "parent",
+    "tag",
+    "bounds_mm",
+    "size_mm",
+    "definition",
+    "material",
+    "grain",
+    "hidden",
+    "locked",
+    "profiles",
 ];
 /// Parts of the scene summary that `get_scene{sections}` may pick.
-pub const SECTIONS: &[&str] = &["objects", "joints", "dimensions", "texts", "tags", "stock", "loose_geometry", "selection"];
+pub const SECTIONS: &[&str] = &[
+    "objects",
+    "joints",
+    "dimensions",
+    "texts",
+    "tags",
+    "stock",
+    "loose_geometry",
+    "selection",
+];
 
 /// What `get_scene` lists. The default lists everything.
 #[derive(Default)]
@@ -159,7 +186,9 @@ impl Filter {
 /// and the directions of the two faces the edge lies between.
 pub fn profiles_json(model: &Model, board: u64) -> Vec<Value> {
     use benchup_core::router::Profile;
-    let Some(object) = model.objects.get(&board) else { return Vec::new() };
+    let Some(object) = model.objects.get(&board) else {
+        return Vec::new();
+    };
     if !object.entities.iter().any(|e| model.routes.contains_key(e)) {
         return Vec::new();
     }
@@ -172,7 +201,9 @@ pub fn profiles_json(model: &Model, board: u64) -> Vec<Value> {
             let mut entry = json!({"edge": id, "profile": profile_name(settings.profile)});
             match settings.profile {
                 Profile::Chamfer => entry["width_mm"] = json!(mm(settings.width)),
-                Profile::Roundover | Profile::Cove | Profile::Ogee => entry["radius_mm"] = json!(mm(settings.width)),
+                Profile::Roundover | Profile::Cove | Profile::Ogee => {
+                    entry["radius_mm"] = json!(mm(settings.width))
+                }
                 Profile::Bevel => {
                     entry["width_mm"] = json!(mm(settings.width));
                     entry["angle_degrees"] = json!(settings.angle_degrees);
@@ -228,7 +259,9 @@ pub fn profile_name(profile: benchup_core::router::Profile) -> &'static str {
 
 /// Each edge of a board with the faces of the board that use it.
 pub fn edge_faces(model: &Model, board: u64) -> BTreeMap<u64, Vec<u64>> {
-    let Some(object) = model.objects.get(&board) else { return BTreeMap::new() };
+    let Some(object) = model.objects.get(&board) else {
+        return BTreeMap::new();
+    };
     let mut by_ends: BTreeMap<(u64, u64), u64> = BTreeMap::new();
     for id in &object.entities {
         if let Some(edge) = model.edges.get(id) {
@@ -237,7 +270,9 @@ pub fn edge_faces(model: &Model, board: u64) -> BTreeMap<u64, Vec<u64>> {
     }
     let mut out: BTreeMap<u64, Vec<u64>> = by_ends.values().map(|id| (*id, Vec::new())).collect();
     for id in &object.entities {
-        let Some(face) = model.faces.get(id) else { continue };
+        let Some(face) = model.faces.get(id) else {
+            continue;
+        };
         for ring in std::iter::once(&face.vertices).chain(&face.holes) {
             for (i, a) in ring.iter().enumerate() {
                 let b = ring[(i + 1) % ring.len()];
@@ -307,11 +342,9 @@ pub fn finish_json(model: &Model, id: u64) -> Option<Value> {
     }))
 }
 
-pub fn stock_list(
-    model: &Model,
-    catalog: &BTreeMap<MaterialId, StockMaterial>,
-) -> Vec<Value> {
-    let mut all: BTreeMap<MaterialId, &StockMaterial> = model.stock_materials.iter().map(|(k, v)| (*k, v)).collect();
+pub fn stock_list(model: &Model, catalog: &BTreeMap<MaterialId, StockMaterial>) -> Vec<Value> {
+    let mut all: BTreeMap<MaterialId, &StockMaterial> =
+        model.stock_materials.iter().map(|(k, v)| (*k, v)).collect();
     all.extend(catalog.iter().map(|(k, v)| (*k, v)));
     all.into_iter()
         .map(|(id, stock)| {
@@ -358,18 +391,34 @@ pub fn joint_detail(model: &Model, id: u64) -> Option<Value> {
                 params["haunched"] = json!(s.haunched);
                 params["pegged"] = json!(s.pegged);
             }
-            JointKind::TongueGroove | JointKind::Rabbet => params["width_ratio"] = json!(s.width_ratio),
+            JointKind::TongueGroove | JointKind::Rabbet => {
+                params["width_ratio"] = json!(s.width_ratio)
+            }
             JointKind::Dovetail => {
                 params["dovetails"] = json!(s.dovetails);
                 params["width_ratio"] = json!(s.width_ratio);
+                params["dovetail_length_mm"] = json!(s.dovetail_length.map(mm));
                 params["taper_degrees"] = json!(s.taper_degrees);
             }
             JointKind::Finger => params["fingers"] = json!(s.fingers),
-            JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => {
+            JointKind::PocketScrew
+            | JointKind::Dowel
+            | JointKind::Biscuit
+            | JointKind::Domino
+            | JointKind::Groove
+            | JointKind::LooseTongue => {
                 params["pocket_thickness_mm"] = json!(mm(s.pocket_thickness));
                 params["pocket_depth_mm"] = json!(mm(s.pocket_depth));
-                if matches!(s.kind, JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino) {
-                    if matches!(s.kind, JointKind::Biscuit | JointKind::Domino) { params["pocket_width_mm"] = json!(mm(s.pocket_width)); }
+                if matches!(
+                    s.kind,
+                    JointKind::PocketScrew
+                        | JointKind::Dowel
+                        | JointKind::Biscuit
+                        | JointKind::Domino
+                ) {
+                    if matches!(s.kind, JointKind::Biscuit | JointKind::Domino) {
+                        params["pocket_width_mm"] = json!(mm(s.pocket_width));
+                    }
                     params["pocket_count"] = json!(s.pocket_count);
                 }
             }
@@ -377,7 +426,8 @@ pub fn joint_detail(model: &Model, id: u64) -> Option<Value> {
         }
         joint["params"] = params;
         let stock = model.prepare_joinery(connection.members).ok();
-        let supported: Vec<Value> = stock.map_or_else(Vec::new, |o| o.supported_axes(s))
+        let supported: Vec<Value> = stock
+            .map_or_else(Vec::new, |o| o.supported_axes(s))
             .into_iter()
             .map(|(d, w)| json!({"depth_axis": d, "width_axis": w}))
             .collect();
@@ -418,9 +468,17 @@ fn joint_geometry(
     let frame = overlap.frame;
     let (lo, hi) = overlap.bounds;
     let corners: Vec<DVec3> = (0..8)
-        .map(|i| frame.world(DVec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z })))
+        .map(|i| {
+            frame.world(DVec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            ))
+        })
         .collect();
-    let (wlo, whi) = corners.iter().fold((corners[0], corners[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+    let (wlo, whi) = corners
+        .iter()
+        .fold((corners[0], corners[0]), |(a, b), p| (a.min(*p), b.max(*p)));
     let size = hi - lo;
     let axis_vector = |i: usize| -> DVec3 {
         let mut v = DVec3::ZERO;
@@ -440,7 +498,9 @@ fn joint_geometry(
         "depth_direction": facing_name(direction).map_or_else(|| unit(direction), Value::from),
     });
     match s.kind {
-        JointKind::TongueGroove | JointKind::Rabbet => out["tongue_thickness_mm"] = json!(mm(size[width] * s.width_ratio)),
+        JointKind::TongueGroove | JointKind::Rabbet => {
+            out["tongue_thickness_mm"] = json!(mm(size[width] * s.width_ratio))
+        }
         JointKind::MortiseTenon => {
             out["tenon_thickness_mm"] = json!(mm(size[width] * s.width_ratio));
             out["tenon_height_mm"] = json!(mm(size[height] * s.height_ratio));
@@ -449,8 +509,8 @@ fn joint_geometry(
     }
     // The part of the overlap that is cut, as the core lays it out: a tongue
     // or tenon centred across the width (and height for a tenon), a rabbet's
-    // tongue at the low end of the width, half the height for a lap. Fingers
-    // and dovetails use the whole overlap.
+    // tongue at the low end of the width, half the height for a lap. Dovetails
+    // use the full depth unless the tail length stops them inside the receiver.
     let (mut cl, mut ch) = (lo, hi);
     match s.kind {
         JointKind::TongueGroove | JointKind::MortiseTenon => {
@@ -460,24 +520,52 @@ fn joint_geometry(
             if s.kind == JointKind::MortiseTenon {
                 let shoulders = size[height] * (1. - s.height_ratio);
                 cl[height] += shoulders * s.shoulder_balance;
-                if !s.haunched { ch[height] -= shoulders * (1. - s.shoulder_balance); }
+                if !s.haunched {
+                    ch[height] -= shoulders * (1. - s.shoulder_balance);
+                }
                 let length = s.tenon_length.unwrap_or(size[depth]);
-                if towards > 0. { ch[depth] = lo[depth]+length; } else { cl[depth] = hi[depth]-length; }
+                if towards > 0. {
+                    ch[depth] = lo[depth] + length;
+                } else {
+                    cl[depth] = hi[depth] - length;
+                }
                 out["depth_mm"] = json!(mm(length));
                 out["mortise_depth_mm"] = json!(mm(length + s.mortise_extra_depth));
             }
         }
         JointKind::Rabbet => ch[width] = lo[width] + size[width] * s.width_ratio,
         JointKind::HalfLap => ch[height] = lo[height] + size[height] * 0.5,
-        JointKind::Dovetail | JointKind::Finger => {}
+        JointKind::Dovetail => {
+            let length = s.dovetail_length.unwrap_or(size[depth]).min(size[depth]);
+            if towards > 0. {
+                ch[depth] = lo[depth] + length;
+            } else {
+                cl[depth] = hi[depth] - length;
+            }
+            out["depth_mm"] = json!(mm(length));
+        }
+        JointKind::Finger => {}
         // Pocket cuts use their own dimensions and can extend beyond the
         // overlap; the traditional profile bounds would misrepresent them.
-        JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => return None,
+        JointKind::PocketScrew
+        | JointKind::Dowel
+        | JointKind::Biscuit
+        | JointKind::Domino
+        | JointKind::Groove
+        | JointKind::LooseTongue => return None,
     }
     let cut: Vec<DVec3> = (0..8)
-        .map(|i| frame.world(DVec3::new(if i & 1 == 0 { cl.x } else { ch.x }, if i & 2 == 0 { cl.y } else { ch.y }, if i & 4 == 0 { cl.z } else { ch.z })))
+        .map(|i| {
+            frame.world(DVec3::new(
+                if i & 1 == 0 { cl.x } else { ch.x },
+                if i & 2 == 0 { cl.y } else { ch.y },
+                if i & 4 == 0 { cl.z } else { ch.z },
+            ))
+        })
         .collect();
-    let (clo, chi) = cut.iter().fold((cut[0], cut[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+    let (clo, chi) = cut
+        .iter()
+        .fold((cut[0], cut[0]), |(a, b), p| (a.min(*p), b.max(*p)));
     out["cut_mm"] = json!({"min": point_mm(clo), "max": point_mm(chi)});
     // The mortise, groove or socket in b along the axes across the depth:
     // open at both of b's faces (through), at one (stopped) or at none (closed).
@@ -492,11 +580,19 @@ fn joint_geometry(
             _ => "stopped",
         };
         let name = ["x", "y", "z"][axis];
-        let key = if frame.is_project_aligned() { name.to_owned() } else { format!("{name} (a's axes)") };
+        let key = if frame.is_project_aligned() {
+            name.to_owned()
+        } else {
+            format!("{name} (a's axes)")
+        };
         ends.insert(key, json!(kind));
     }
     out["cut_in_b"] = Value::Object(ends);
-    let extra = if s.kind == JointKind::MortiseTenon { s.mortise_extra_depth } else { 0. };
+    let extra = if s.kind == JointKind::MortiseTenon {
+        s.mortise_extra_depth
+    } else {
+        0.
+    };
     let depth_lo = cl[depth] - if towards < 0. { extra } else { 0. };
     let depth_hi = ch[depth] + if towards > 0. { extra } else { 0. };
     out["through_b"] = json!(depth_lo <= b_box.0[depth] + eps && depth_hi >= b_box.1[depth] - eps);
@@ -528,8 +624,14 @@ pub fn joint_kind(connection: &benchup_core::connections::Connection) -> &'stati
 fn joint_json(model: &Model, id: u64) -> Option<Value> {
     let connection = model.connections.get(&id)?;
     let kind = json!(joint_kind(connection));
-    let mut joint = json!({"id": id, "a": connection.members[0], "b": connection.members[1], "kind": kind});
-    let missing: Vec<u64> = connection.members.iter().copied().filter(|m| !model.contains_entity(m)).collect();
+    let mut joint =
+        json!({"id": id, "a": connection.members[0], "b": connection.members[1], "kind": kind});
+    let missing: Vec<u64> = connection
+        .members
+        .iter()
+        .copied()
+        .filter(|m| !model.contains_entity(m))
+        .collect();
     if !missing.is_empty() {
         // Erase, explode, solid operations and component edits remove or
         // relink the joints of boards they replace, but projects saved before
@@ -574,8 +676,13 @@ pub fn summary_with(
         })
         .collect();
     let root = model.root_entities();
-    let loose = |pick: &dyn Fn(&u64) -> bool| -> Vec<u64> { root.iter().copied().filter(|id| pick(id)).collect() };
-    let (loose_edges, loose_faces) = (loose(&|id| model.edges.contains_key(id)), loose(&|id| model.faces.contains_key(id)));
+    let loose = |pick: &dyn Fn(&u64) -> bool| -> Vec<u64> {
+        root.iter().copied().filter(|id| pick(id)).collect()
+    };
+    let (loose_edges, loose_faces) = (
+        loose(&|id| model.edges.contains_key(id)),
+        loose(&|id| model.faces.contains_key(id)),
+    );
     let mut out = json!({
         "units": "mm",
         "up_axis": "z",
@@ -625,8 +732,18 @@ pub fn summary_with(
             let in_scope: BTreeSet<u64> = model.selectable_entities();
             let mut order: Vec<u64> = Vec::with_capacity(model.objects.len());
             order.extend(selection.iter().filter(|id| model.objects.contains_key(id)));
-            order.extend(model.objects.keys().filter(|id| in_scope.contains(id) && !selection.contains(id)));
-            order.extend(model.objects.keys().filter(|id| !in_scope.contains(id) && !selection.contains(id)));
+            order.extend(
+                model
+                    .objects
+                    .keys()
+                    .filter(|id| in_scope.contains(id) && !selection.contains(id)),
+            );
+            order.extend(
+                model
+                    .objects
+                    .keys()
+                    .filter(|id| !in_scope.contains(id) && !selection.contains(id)),
+            );
             order
         }
     };
@@ -636,7 +753,9 @@ pub fn summary_with(
     let mut used = out.to_string().len() + 160;
     let mut objects = Vec::new();
     for id in &order {
-        let Some(entry) = object_entry(model, *id).map(|e| filter.trim(e)) else { continue };
+        let Some(entry) = object_entry(model, *id).map(|e| filter.trim(e)) else {
+            continue;
+        };
         let cost = entry.to_string().len() + 1;
         if used + cost > budget {
             break;
@@ -651,7 +770,9 @@ pub fn summary_with(
     out["objects"] = Value::Array(objects);
     if omitted > 0 {
         out["omitted"] = json!(omitted);
-        out["hint"] = json!("Scene truncated: use find_objects{query} or get_object{id} to inspect omitted objects.");
+        out["hint"] = json!(
+            "Scene truncated: use find_objects{query} or get_object{id} to inspect omitted objects."
+        );
     }
     out
 }
@@ -680,7 +801,13 @@ pub fn outward_sign(model: &Model, face_id: u64) -> f64 {
             .iter()
             .filter(|id| **id != face_id)
             .filter_map(|id| model.faces.get(id))
-            .map(|other| model.face_triangles(other).iter().filter(|t| ray_hits(start, direction, t)).count())
+            .map(|other| {
+                model
+                    .face_triangles(other)
+                    .iter()
+                    .filter(|t| ray_hits(start, direction, t))
+                    .count()
+            })
             .sum();
         Some(if crossings % 2 == 1 { -1. } else { 1. })
     };
@@ -732,7 +859,11 @@ fn face_json(model: &Model, id: u64) -> Option<Value> {
     });
     // The core has no centroid for some concave faces; any interior point will do.
     let center = model.face_center(face).or_else(|| {
-        model.face_triangles(face).into_iter().max_by(|a, b| triangle_area(a).total_cmp(&triangle_area(b))).map(|[a, b, c]| (a + b + c) / 3.)
+        model
+            .face_triangles(face)
+            .into_iter()
+            .max_by(|a, b| triangle_area(a).total_cmp(&triangle_area(b)))
+            .map(|[a, b, c]| (a + b + c) / 3.)
     });
     if let Some(center) = center {
         entry["center_mm"] = point_mm(center);
