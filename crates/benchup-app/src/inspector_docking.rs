@@ -2557,7 +2557,7 @@ mod tests {
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(!app.project.modified && app.dirty_since.is_none());
             let restored = restored(&storage);
-            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Materials, Breakdown]]);
+            assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Left), [vec![Parts, Breakdown, Materials]]);
             assert_eq!(restored.estimate_sidebar.areas(InspectorSide::Right), [vec![Pricing, Quote, Totals]]);
             assert_eq!(restored.inspector_layout.saved(), design);
             assert_eq!(restored.cut_list_sidebar.saved(), cut_list);
