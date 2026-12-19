@@ -993,7 +993,7 @@ impl Outliner<'_> {
         let hidden_color = text_colors.muted.gamma_multiply(0.5);
         let text = RichText::new(&label).color(if hidden { hidden_color } else { colors.ink });
         let paint_color = match paint {
-            OutlinerPaint::Color([r, g, b]) => Some(Color32::from_rgb(r, g, b)),
+            OutlinerPaint::Color([r, g, b]) if self.grouping != PartsGrouping::Tags => Some(Color32::from_rgb(r, g, b)),
             _ => None,
         };
         let material = id
@@ -1104,12 +1104,12 @@ impl Outliner<'_> {
                 ui.spacing_mut().button_padding = padding;
                 let column_gap = 10.;
                 let contents = if is_group || measurement.is_some() {
-                    let align_with_material = self.grouping == PartsGrouping::Materials && is_group;
+                    let align_with_heading = self.grouping != PartsGrouping::Shape && is_group;
                     // Material swatches and headings can replace the leading type icon.
                     let show_component_marker =
-                        is_component && (swatch.is_some() || align_with_material);
+                        is_component && (swatch.is_some() || align_with_heading);
                     let marker_width = if show_component_marker { 18. } else { 0. };
-                    let icon_width = if align_with_material {
+                    let icon_width = if align_with_heading {
                         0.
                     } else {
                         icon_size.x + column_gap
@@ -1140,7 +1140,7 @@ impl Outliner<'_> {
                     let dimension_slot = dimensions
                         .as_ref()
                         .map_or(0., |galley| galley.size().x + column_gap);
-                    let name_indent = if align_with_material {
+                    let name_indent = if align_with_heading {
                         MATERIAL_SWATCH_SIZE + ui.spacing().item_spacing.x
                     } else {
                         0.
@@ -1187,7 +1187,7 @@ impl Outliner<'_> {
                         },
                     );
                     let mut contents = egui::Atoms::new(body);
-                    if !align_with_material {
+                    if !align_with_heading {
                         contents.push_left(icon);
                     }
                     contents
@@ -2545,6 +2545,10 @@ mod tests {
             .stock_materials
             .insert(stock.id, stock.definition());
         app.general_settings.stock.wood.push(stock);
+        let tag = app.doc.model.add_tag("Hardware").unwrap();
+        app.doc.model.assign_tag(&BTreeSet::from([component]), Some(tag)).unwrap();
+        let [r, g, b] = app.doc.model.tags[&tag].color;
+        let tag_color = Color32::from_rgb(r, g, b);
         app.selected.insert(component);
         let size = format_row_size([1., 0., 0.], app.doc.display.units);
         assert_eq!(size, "1 × 0 × 0");
@@ -2554,9 +2558,9 @@ mod tests {
             ctx.set_theme(theme);
             ctx.style_mut_of(theme, |style| style.animation_time = 0.);
             set_section_open(&ctx, &format!("outliner_object/{group}"), true);
-            for mode in [FaceStyle::Materials, FaceStyle::Shaded] {
-                app.doc.display.face_style = mode;
-                app.parts_grouping = if mode == FaceStyle::Materials { PartsGrouping::Materials } else { PartsGrouping::Shape };
+            let mut material_columns = Vec::new();
+            for grouping in [PartsGrouping::Materials, PartsGrouping::Tags, PartsGrouping::Shape] {
+                app.parts_grouping = grouping;
                 let output = ctx.run_test_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(292., 600.))),
@@ -2580,7 +2584,7 @@ mod tests {
                 };
                 assert_eq!(
                     text_bounds("White oak").len(),
-                    if mode == FaceStyle::Materials { 2 } else { 0 }
+                    if grouping == PartsGrouping::Materials { 2 } else { 0 }
                 );
                 let dimensions = text_bounds(&size);
                 assert_eq!(dimensions.len(), 2);
@@ -2601,6 +2605,12 @@ mod tests {
                             && shape.clip_rect.contains_rect(bounds)
                     });
                     assert_eq!(has_component_marker, is_component);
+                    let columns = (name[0].left(), lengths.left(), lengths.right());
+                    match grouping {
+                        PartsGrouping::Materials => material_columns.push(columns),
+                        PartsGrouping::Tags => assert_eq!(columns, material_columns[usize::from(is_component)]),
+                        PartsGrouping::Shape => {}
+                    }
                 }
 
                 let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
@@ -2616,20 +2626,31 @@ mod tests {
                         _ => None,
                     })
                     .collect();
-                let expected = if mode == FaceStyle::Materials {
+                let expected = if grouping == PartsGrouping::Materials {
                     text_bounds("White oak")
-                } else {
+                } else if grouping == PartsGrouping::Shape {
                     [text_bounds("Cabinet"), text_bounds("Handle")].concat()
+                } else {
+                    Vec::new()
                 };
                 assert_eq!(swatches.len(), expected.len());
                 for (swatch, label) in swatches.iter().zip(expected) {
                     assert!((swatch.center().y - label.center().y).abs() <= 1.);
                 }
-                if mode == FaceStyle::Materials {
+                if grouping == PartsGrouping::Materials {
                     let headings = text_bounds("White oak");
                     for (name, heading) in ["Cabinet", "Handle"].into_iter().zip(headings) {
                         assert!((text_bounds(name)[0].left() - heading.left()).abs() <= 1.);
                     }
+                } else if grouping == PartsGrouping::Tags {
+                    let tags = text_bounds("Hardware");
+                    assert_eq!(tags.len(), 1);
+                    let tag_swatches: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == tag_color => Some(r.rect),
+                        _ => None,
+                    }).collect();
+                    assert_eq!(tag_swatches.len(), 1);
+                    assert!((tag_swatches[0].center().y - tags[0].center().y).abs() <= 1.);
                 } else {
                     assert!((swatches[0].left() - text_bounds("ASSEMBLIES")[0].left()).abs() <= 1.);
                 }
@@ -2969,16 +2990,18 @@ fn component_library_row(
 
 impl BenchUpApp {
     pub(super) fn parts_header_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let add = Rect::from_min_max(egui::pos2(rect.right() - 32., rect.top()), rect.max);
-        let toggle = Rect::from_center_size(
-            egui::pos2((rect.left() + add.left() - 4.) / 2., rect.center().y),
-            egui::vec2(add.left() - 4. - rect.left(), 28.),
-        );
+        let mut toggle = Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 30.));
+        if self.main_section == MainSection::Design {
+            let add = Rect::from_min_max(egui::pos2(rect.right() - 32., rect.top()), rect.max);
+            toggle.max.x = add.left() - 4.;
+            self.parts_add_menu(ui, add);
+        }
         let mut controls = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(toggle)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
+        controls.spacing_mut().interact_size.y = toggle.height();
         crate::theme::select_box("parts_grouping")
             .width(toggle.width())
             .selected_text(self.parts_grouping.label())
@@ -2986,8 +3009,9 @@ impl BenchUpApp {
                 for grouping in PartsGrouping::ALL {
                     ui.selectable_value(&mut self.parts_grouping, grouping, grouping.label());
                 }
-            });
-        self.parts_add_menu(ui, add);
+            })
+            .response
+            .on_hover_cursor(egui::CursorIcon::Default);
     }
 
     pub(super) fn parts_add_menu(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -3236,11 +3260,7 @@ impl BenchUpApp {
             });
         });
         if roots.is_empty() {
-            crate::empty_state::EmptyState::new(
-                tr!("outliner.no_objects_or_geometry_yet"),
-                tr!("outliner.draw_geometry_or_import_a_model_to_see"),
-            )
-            .show(ui);
+            crate::empty_state::EmptyState::empty_parts().show(ui);
             return;
         }
         let filtered_objects = &self.outliner_cache.filtered_objects;
