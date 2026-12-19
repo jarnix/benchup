@@ -9846,11 +9846,72 @@ fn shaping_profiles_document() -> Document {
 }
 
 #[test]
+fn design_and_shaping_render_legacy_stock_tints_with_wood_grain() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let size = DVec3::new(0.46, 0.15, 0.1);
+    let tinted = ui_solid_box(model, DVec3::ZERO, size);
+    let partly_painted = ui_solid_box(model, DVec3::Y, DVec3::Y + size);
+    let unassigned = ui_solid_box(model, DVec3::Y * 2., DVec3::Y * 2. + size);
+    let material = benchup_core::MaterialId::new_v4();
+    for id in [tinted, partly_painted] {
+        model.objects.get_mut(&id).unwrap().stock_material_id = Some(material);
+    }
+    let tint = [123, 83, 56];
+    let paint = [23, 87, 213];
+    let face = |model: &Model, part| {
+        *model.objects[&part]
+            .entities
+            .iter()
+            .find(|id| model.faces.contains_key(id))
+            .unwrap()
+    };
+    let samples = [
+        (face(model, tinted), tint, true),
+        (face(model, partly_painted), paint, false),
+        (face(model, unassigned), tint, false),
+    ];
+    for part in [tinted, unassigned] {
+        for &id in &model.objects[&part].entities {
+            if model.faces.contains_key(&id) {
+                model.face_colors.insert(id, tint);
+            }
+        }
+    }
+    model.face_colors.insert(samples[1].0, paint);
+
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    h.app.viewport = rect;
+    for stage in [MainSection::Design, MainSection::Shaping] {
+        h.app.switch_main_section(stage, &h.ctx);
+        assert_eq!(h.app.main_section, stage);
+        let raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let _ = h.ctx.run_test_ui(raw, |ui| h.app.paint_scene(ui, rect));
+        let model = h.app.render_model.shared();
+        let key = h.app.scene_cache.key.as_ref().unwrap();
+        let mut materials = surface_appearance::Materials::new(
+            &model,
+            &h.app.entity_cache,
+            key.surface_catalog.as_deref(),
+        );
+        for (face, expected_color, textured) in samples {
+            let (finish, color) = materials.appearance(face, &key.display, key.highlight_routes, true);
+            assert_eq!(color, Some(expected_color));
+            assert_eq!(finish.is_some_and(|material| material.params[0] > 0), textured);
+        }
+    }
+}
+
+#[test]
 fn shaping_only_highlights_machined_faces_while_its_stage_is_active() {
     use benchup_core::router::CUT_COLOR;
     let mut h = Harness::new();
     h.app.doc = shaping_profiles_document();
     let paint = [123, 83, 56];
+    let material = benchup_core::MaterialId::new_v4();
+    for object in h.app.doc.model.objects.values_mut() {
+        object.stock_material_id = Some(material);
+    }
     for &face in h.app.doc.model.faces.keys() {
         h.app.doc.model.face_colors.insert(face, paint);
     }
@@ -9866,9 +9927,11 @@ fn shaping_only_highlights_machined_faces_while_its_stage_is_active() {
         assert_eq!(key.highlight_routes, stage == MainSection::Shaping);
         assert!(!model.routing_appearance.faces.is_empty());
         let mut materials = surface_appearance::Materials::new(&model, &h.app.render_entity_cache, key.surface_catalog.as_deref());
-        for &face in &model.routing_appearance.faces {
-            let (_, color) = materials.appearance(face, &key.display, key.highlight_routes, true);
-            assert_eq!(color, Some(if stage == MainSection::Shaping { CUT_COLOR } else { paint }));
+        for &face in model.faces.keys() {
+            let highlighted = key.highlight_routes && model.routing_appearance.faces.contains(&face);
+            let (finish, color) = materials.appearance(face, &key.display, key.highlight_routes, true);
+            assert_eq!(color, Some(if highlighted { CUT_COLOR } else { paint }));
+            assert_eq!(finish.is_some_and(|material| material.params[0] > 0), !highlighted);
         }
     }
 }

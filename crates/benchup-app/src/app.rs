@@ -6539,9 +6539,7 @@ impl BenchUpApp {
             && (self.render_model.has_assigned_stock() || routed))
             .then(|| surface_appearance::Catalog::for_viewport(
                 ui.ctx(), &self.general_settings.stock, &self.time_estimates,
-                (self.main_section == MainSection::Joinery || routed)
-                    .then_some((model_revision, source_stock)),
-                self.main_section,
+                model_revision, source_stock,
             ));
         if background {
             crate::environment::paint(&p, rect, camera, display, ui.visuals().dark_mode, self.doc.display.shadows);

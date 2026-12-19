@@ -62,7 +62,6 @@ pub(crate) struct Catalog {
     products: BTreeMap<MaterialId, Layer>,
     defaults: Recipe,
     stock_tints: Option<Arc<BTreeMap<u64, [u8; 3]>>>,
-    texture_painted_stock: bool,
 }
 
 impl Catalog {
@@ -103,7 +102,6 @@ impl Catalog {
                 .collect(),
             defaults: Recipe::from_settings(defaults),
             stock_tints: None,
-            texture_painted_stock: false,
         }
     }
 
@@ -111,28 +109,27 @@ impl Catalog {
         ctx: &egui::Context,
         stock: &stock_settings::Settings,
         defaults: &Settings,
-        source: Option<(u64, &Model)>,
-        stage: super::MainSection,
+        revision: u64,
+        source: &Model,
     ) -> Arc<Self> {
         // Legacy projects paint every face of a board. Read only uniform tints
         // from uncut stock, before CSG can create faces or copy a tool's color.
-        let stock_tints = source.map(|(revision, model)| {
+        let stock_tints = (!source.face_colors.is_empty()).then(|| {
             type Tints = (u64, Arc<BTreeMap<u64, [u8; 3]>>);
             let id = egui::Id::unique("viewport stock colors");
             if let Some((_, tints)) = ctx.data(|d| d.get_temp::<Tints>(id)).filter(|t| t.0 == revision) {
                 return tints;
             }
-            let tints = Arc::new(model.objects.iter().filter_map(|(&id, board)| {
-                let mut faces = board.entities.iter().filter(|f| model.faces.contains_key(f));
-                let tint = *model.face_colors.get(faces.next()?)?;
-                faces.all(|f| model.face_colors.get(f) == Some(&tint)).then_some((id, tint))
+            let tints = Arc::new(source.objects.iter().filter_map(|(&id, board)| {
+                let mut faces = board.entities.iter().filter(|f| source.faces.contains_key(f));
+                let tint = *source.face_colors.get(faces.next()?)?;
+                faces.all(|f| source.face_colors.get(f) == Some(&tint)).then_some((id, tint))
             }).collect::<BTreeMap<_,_>>());
             ctx.data_mut(|d| d.insert_temp(id, (revision, tints.clone())));
             tints
         });
         let candidate = Self {
             stock_tints,
-            texture_painted_stock: stage == super::MainSection::Joinery,
             ..Self::new(stock, defaults)
         };
         ctx.data_mut(|data| {
@@ -431,7 +428,7 @@ impl<'a> Materials<'a> {
     pub fn for_face(&mut self, face: u64) -> Option<FaceMaterial> {
         let catalog = self.catalog?;
         let owner = self.entities.parent(face)?;
-        let tint = catalog.stock_tints.as_ref().filter(|_| catalog.texture_painted_stock)
+        let tint = catalog.stock_tints.as_ref()
             .and_then(|colors| colors.get(&owner));
         if tint.is_none() && self.paint(face).is_some() { return None; }
         *self.objects.entry(owner).or_insert_with(|| {
