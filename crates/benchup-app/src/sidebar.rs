@@ -327,7 +327,7 @@ mod guide_preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         crate::test_ui::add_part(&mut app.doc.model);
         assert_eq!(app.main_section, MainSection::Design);
-        for section in [MainSection::Joinery, MainSection::Shaping, MainSection::Drawings, MainSection::CutList, MainSection::Estimate, MainSection::Plan, MainSection::Design] {
+        for section in MainSection::NUMBERED.into_iter().chain(MainSection::PLANNING) {
             app.main_section = section;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -339,6 +339,29 @@ mod guide_preference_tests {
             let mut restored = BenchUpApp::with_document(app.doc.clone(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.main_section, section);
+        }
+    }
+
+    #[test]
+    fn saved_plan_view_opens_in_design_and_preserves_preferences() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let saved = InspectorPreferences {
+            main_section: MainSection::Plan,
+            plan_options: serde_json::from_value(serde_json::json!({"step": "cut"})).unwrap(),
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &saved);
+
+        let mut doc = Document::default();
+        crate::test_ui::add_part(&mut doc.model);
+        for initial in [Document::default(), doc.clone()] {
+            let mut app = BenchUpApp::with_document(initial, None, true);
+            app.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(app.main_section, MainSection::Design);
+            assert_eq!(app.plan_options, saved.plan_options);
+            app.replace_project(doc.clone(), None, &ctx);
+            assert_eq!(app.main_section, MainSection::Design);
         }
     }
 
@@ -1419,7 +1442,10 @@ impl BenchUpApp {
         self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
-        self.main_section = preferences.main_section;
+        self.main_section = match preferences.main_section {
+            MainSection::Plan => MainSection::Design,
+            section => section,
+        };
         self.deferred_section = None;
         if first_launch {
             self.general_settings.language = detect_language().into();

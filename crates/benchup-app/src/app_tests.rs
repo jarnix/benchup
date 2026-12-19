@@ -964,7 +964,7 @@ fn planning_tabs_ignore_loose_geometry_and_use_all_project_parts() {
     h.app.parts_grouping = PartsGrouping::Tags;
     h.app.selected.clear();
     h.app.doc.model.edit_context = Some(part);
-    assert!(h.app.section_available(MainSection::Plan));
+    assert!(h.app.section_available(MainSection::Drawings));
     h.app.doc.model.edit_context = None;
     h.app.doc.model.hidden.insert(part);
     for section in MainSection::PLANNING {
@@ -979,8 +979,8 @@ fn planning_tabs_ignore_loose_geometry_and_use_all_project_parts() {
     assert!(!h.app.section_available(MainSection::Drawings));
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.main_section, MainSection::Design);
-    h.app.switch_main_section(MainSection::Plan, &h.ctx);
-    assert_eq!(h.app.main_section, MainSection::Plan);
+    h.app.switch_main_section(MainSection::Drawings, &h.ctx);
+    assert_eq!(h.app.main_section, MainSection::Drawings);
     h.app.undo(&h.ctx, true);
     assert_eq!(h.app.main_section, MainSection::Design);
 }
@@ -1011,10 +1011,12 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 nodes.extend(update.nodes);
             }
         }
+        assert!(!nodes.values().any(|node| {
+            node.label() == Some(MainSection::Plan.label())
+                && node.bounds().is_some_and(|bounds| bounds.y1 <= 64.)
+        }), "Plan should be hidden at width {width}");
         let mut previous_right = 0.;
-        for label in [
-            "Design", "Joinery", "Shaping", "Cut list", "Estimate", "Plan", "Drawings",
-        ] {
+        for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
             let (node, bounds) = nodes
                 .values()
                 .find_map(|node| {
@@ -1048,13 +1050,6 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             if label == "Drawings" {
                 assert_eq!(h.app.main_section, MainSection::Drawings);
                 assert_eq!(h.app.viewport, Rect::NOTHING);
-                continue;
-            }
-            if label == "Plan" {
-                assert_eq!(h.app.main_section, MainSection::Plan);
-                assert_eq!(h.app.viewport, Rect::NOTHING);
-                let content = h.frame(vec![], egui::Modifiers::NONE);
-                text_position(&content, tr!("plan.steps"));
                 continue;
             }
             if label == "Shaping" {
@@ -2984,7 +2979,7 @@ fn section_views_follow_number_keys_through_planning_without_sharing_modes_or_pi
     h.app.doc.display.joinery_exploded = true;
     h.app.doc.display.joinery_preview = false;
     let joinery = view(&h);
-    h.app.switch_main_section(MainSection::Plan, &h.ctx);
+    h.app.switch_main_section(MainSection::Drawings, &h.ctx);
     h.key(Key::Num3);
     assert_eq!(view(&h), design, "first visit starts from Design");
     h.app.doc.camera.orbit(DVec2::new(-80., 60.));

@@ -220,7 +220,7 @@ enum MainSection {
 
 impl MainSection {
     const NUMBERED: [Self; 3] = [Self::Design, Self::Joinery, Self::Shaping];
-    const PLANNING: [Self; 4] = [Self::CutList, Self::Estimate, Self::Plan, Self::Drawings];
+    const PLANNING: [Self; 3] = [Self::CutList, Self::Estimate, Self::Drawings];
     const BADGE_SIZE: f32 = 20.;
 
     fn label(self) -> &'static str {
