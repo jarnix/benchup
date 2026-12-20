@@ -212,6 +212,37 @@ fn roundover_reaches_the_sloped_end_of_the_wine_rack_side() {
 }
 
 #[test]
+fn cove_routes_around_wine_rack_corner_in_either_order() {
+    let stock = crate::files::decode(include_bytes!("../../../assets/start/wine-rack.bup"))
+        .unwrap()
+        .model;
+    let side = 163;
+    let mut evaluation = benchup_core::joinery::EvaluationCache::default();
+    let joined = evaluation.evaluate(&stock);
+    assert!(joined.errors.is_empty(), "{:?}", joined.errors);
+    let joined_volume = joined.model.solid_volume(side).unwrap();
+    let cove = benchup_core::router::Settings {
+        profile: Profile::Cove,
+        ..Default::default()
+    };
+
+    // The top, diagonal and upright edges meet around the angled corner.
+    for edges in [[143, 144, 145], [145, 144, 143]] {
+        let mut source = stock.clone();
+        let mut previous_volume = joined_volume;
+        for edge in edges {
+            source.routes.insert(edge, cove);
+            let machined = evaluation.evaluate(&source);
+            assert!(machined.errors.is_empty(), "Edge {edge}: {:?}", machined.errors);
+            machined.model.validate().unwrap();
+            let volume = machined.model.solid_volume(side).unwrap();
+            assert!(volume > 0. && volume < previous_volume, "Edge {edge}: {volume}");
+            previous_volume = volume;
+        }
+    }
+}
+
+#[test]
 fn joints_can_be_trimmed_and_changed_and_report_their_geometry() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
     let (left, _right, shelf, j1, _j2) = carcass(&mut model, &mut env);

@@ -143,12 +143,31 @@ fn indexed(
                 }
             }
             splits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            ring.extend(splits.into_iter().map(|(_, id)| id));
+            for (_, id) in splits {
+                // A point within tolerance of two edges can make the stitched
+                // ring walk out and back along the same segment.
+                if ring.len() >= 2 && ring[ring.len() - 2] == id {
+                    ring.pop();
+                } else if ring.last() != Some(&id) {
+                    ring.push(id);
+                }
+            }
         }
-        ring.dedup();
-        if ring.first() == ring.last() {
-            ring.pop();
+        // Remove the same retracing when it straddles the ring's start.
+        let (mut start, mut end) = (0, ring.len());
+        while end - start >= 2 {
+            if ring[start] == ring[end - 1] {
+                end -= 1;
+            } else if end - start >= 3 && ring[start] == ring[end - 2] {
+                end -= 2;
+            } else if end - start >= 3 && ring[start + 1] == ring[end - 1] {
+                start += 2;
+            } else {
+                break;
+            }
         }
+        ring.truncate(end);
+        ring.drain(..start);
     }
     rings.retain(|(r, _)| r.len() >= 3);
     Ok(Indexed {
