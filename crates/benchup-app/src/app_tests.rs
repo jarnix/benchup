@@ -489,13 +489,13 @@ fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
     assert!(h.app.doc.display.grain_direction);
     assert!(h.app.doc.display.tool_tooltips);
-    let selected_dimensions = h.app.doc.display.face_side_lengths;
+    let selected_dimensions = h.app.doc.display.selected_dimensions;
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
     assert!(!h.app.doc.display.grain_direction);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&output, tr!("sidebar.selected_dimensions")));
-    assert_ne!(h.app.doc.display.face_side_lengths, selected_dimensions);
+    assert_ne!(h.app.doc.display.selected_dimensions, selected_dimensions);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let output = h.click(menu_text_position(&output, tr!("app.show_tool_tooltips")));
     assert!(!h.app.doc.display.tool_tooltips);
@@ -10323,12 +10323,12 @@ fn view_menu_localizes_display_options_and_toggles_selected_dimensions_without_m
     ] {
         h.app.general_settings.language = language.into();
         benchup_core::i18n::set_language(language);
-        let before = h.app.doc.display.face_side_lengths;
+        let before = h.app.doc.display.selected_dimensions;
         let output = h.open_main_menu_section(view);
         menu_text_position(&output, wireframe);
         h.click(menu_text_position(&output, lengths));
         h.key(Key::Escape);
-        assert_eq!(h.app.doc.display.face_side_lengths, !before);
+        assert_eq!(h.app.doc.display.selected_dimensions, !before);
         assert!(!h.app.project.modified);
         assert!(h.app.doc.history.is_empty());
     }
@@ -10355,6 +10355,8 @@ fn selected_dimensions_measure_geometry_in_design_only() {
         )
     };
     h.app.selected = BTreeSet::from([edge]);
+    assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
+    h.app.doc.display.selected_dimensions = true;
     let output = render(&mut h);
     text_position(&output, "3.00 m");
     assert!(find_text_position(&output, "5.00 m").is_none());
@@ -10367,9 +10369,9 @@ fn selected_dimensions_measure_geometry_in_design_only() {
     h.app.main_section = MainSection::Shaping;
     assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
     h.app.main_section = MainSection::Design;
-    h.app.doc.display.face_side_lengths = false;
+    h.app.doc.display.selected_dimensions = false;
     assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
-    h.app.doc.display.face_side_lengths = true;
+    h.app.doc.display.selected_dimensions = true;
     h.app.selected.clear();
     assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
     assert!(h.app.doc.model.dimensions.is_empty());
@@ -10378,11 +10380,14 @@ fn selected_dimensions_measure_geometry_in_design_only() {
 }
 
 #[test]
-fn selected_part_dimensions_use_its_rotated_local_axes() {
+fn selected_part_dimensions_measure_world_axes_even_in_top_view() {
     let mut h = Harness::new();
+    h.app.doc.display.selected_dimensions = true;
     let part = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(3., 5., 2.));
     h.app.selected = BTreeSet::from([part]);
     h.app.doc.model.rotate_selection(&h.app.selected, DVec3::ZERO, DVec3::Z, 19.).unwrap();
+    h.app.doc.camera.projection = benchup_core::Projection::Parallel;
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
     h.app.doc.display.units.precision.length = Some(2);
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
     h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(rect.size()));
@@ -10390,43 +10395,35 @@ fn selected_part_dimensions_use_its_rotated_local_axes() {
         egui::RawInput { screen_rect: Some(rect), ..Default::default() },
         |ui| h.app.paint_scene(ui, rect),
     );
-    for length in ["3.00 m", "5.00 m", "2.00 m"] {
+    for length in ["4.46 m", "5.70 m", "2.00 m"] {
         text_position(&output, length);
     }
     assert!(h.app.doc.model.dimensions.is_empty());
 }
 
 #[test]
-fn selected_edge_length_labels_hide_behind_faces() {
-    fn contains_length(shape: &egui::Shape) -> bool {
-        match shape {
-            egui::Shape::Text(text) => text.galley.job.text == "3.00 m",
-            egui::Shape::Vec(shapes) => shapes.iter().any(contains_length),
-            _ => false,
-        }
-    }
-    for cover_height in [1., -1., 0.] {
-        let mut h = Harness::new();
-        h.app.doc.display.face_side_lengths = true;
-        let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X * 3.).unwrap();
-        properties_outline(&mut h.app.doc.model, &[
-            DVec3::new(-10., -10., cover_height),
-            DVec3::new(10., -10., cover_height),
-            DVec3::new(10., 10., cover_height),
-            DVec3::new(-10., 10., cover_height),
-        ]);
-        h.app.selected = BTreeSet::from([edge]);
-        h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
-        h.app.doc.display.units.precision.length = Some(2);
-        h.app.fit(&h.ctx);
-        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
-        let app = &mut h.app;
-        let output = h.ctx.run_test_ui(egui::RawInput {
-            screen_rect: Some(rect), ..Default::default()
-        }, |ui| app.paint_scene(ui, rect));
-        assert_eq!(output.shapes.iter().any(|shape| contains_length(&shape.shape)),
-            cover_height <= 0., "cover height {cover_height}");
-    }
+fn selected_diagonal_edge_dimensions_stay_visible_in_front_of_covering_faces() {
+    let mut h = Harness::new();
+    h.app.doc.display.selected_dimensions = true;
+    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::new(3., 4., 0.)).unwrap();
+    properties_outline(&mut h.app.doc.model, &[
+        DVec3::new(-10., -10., 1.),
+        DVec3::new(10., -10., 1.),
+        DVec3::new(10., 10., 1.),
+        DVec3::new(-10., 10., 1.),
+    ]);
+    h.app.selected = BTreeSet::from([edge]);
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.doc.display.units.precision.length = Some(2);
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+    h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(rect.size()));
+    let output = h.ctx.run_test_ui(
+        egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+        |ui| h.app.paint_scene(ui, rect),
+    );
+    text_position(&output, "3.00 m");
+    text_position(&output, "4.00 m");
+    assert!(find_text_position(&output, "5.00 m").is_none());
 }
 
 #[test]

@@ -24,7 +24,7 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
             // Keys come from a static schema below to retain useful report names.
             let key = match key.as_str() {
                 "router_preview" => "router_preview",
-                "face_side_lengths" => "face_side_lengths",
+                "selected_dimensions" => "selected_dimensions",
                 "dimension_input_overlay" => "dimension_input_overlay",
                 "tool_tooltips" => "tool_tooltips",
                 "grain_direction" => "grain_direction",

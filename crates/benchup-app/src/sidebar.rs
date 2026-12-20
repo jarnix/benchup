@@ -12,7 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_basis, part_shape_label};
+pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_shape_label};
 
 #[path = "sidebar_list.rs"]
 mod list_section;
@@ -3509,23 +3509,28 @@ mod preference_tests {
     }
 
     #[test]
-    fn selected_dimensions_restore_without_model_edits_and_default_on() {
+    fn selected_dimensions_restore_without_model_edits_and_default_off() {
         let old: DisplaySettings = serde_json::from_str("{}").unwrap();
-        assert!(old.face_side_lengths);
+        assert!(!old.selected_dimensions);
+        let old: DisplaySettings = serde_json::from_str(r#"{"face_side_lengths":true}"#).unwrap();
+        assert!(!old.selected_dimensions);
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
+        storage.set_string(PREFERENCE_KEY, "(display:Some((face_side_lengths:true)))".into());
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        for enabled in [false, true] {
-            app.doc.display.face_side_lengths = enabled;
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(!app.doc.display.selected_dimensions);
+        for enabled in [true, false] {
+            app.doc.display.selected_dimensions = enabled;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);
             assert!(!app.project.modified);
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&ctx, Some(&storage));
-            assert_eq!(restored.doc.display.face_side_lengths, enabled);
+            assert_eq!(restored.doc.display.selected_dimensions, enabled);
             restored.new_model(&ctx);
-            assert_eq!(restored.doc.display.face_side_lengths, enabled);
+            assert_eq!(restored.doc.display.selected_dimensions, enabled);
         }
     }
 
@@ -7041,7 +7046,7 @@ impl BenchUpApp {
         Self::menu_checkbox(ui, &mut d.group_names, tr!("sidebar.group_names"));
         Self::menu_checkbox(ui, &mut d.dimensions, tr!("sidebar.dimensions"));
         if self.main_section == MainSection::Design {
-            Self::menu_checkbox(ui, &mut d.face_side_lengths, tr!("sidebar.selected_dimensions"));
+            Self::menu_checkbox(ui, &mut d.selected_dimensions, tr!("sidebar.selected_dimensions"));
         }
         for (value, label) in [
             (&mut d.dimension_input_overlay, tr!("sidebar.floating_dimension_input")),
@@ -7062,7 +7067,7 @@ impl BenchUpApp {
         }
 
         // These application preferences do not modify the project.
-        before.face_side_lengths = d.face_side_lengths;
+        before.selected_dimensions = d.selected_dimensions;
         before.dimension_input_overlay = d.dimension_input_overlay;
         before.grain_direction = d.grain_direction;
         before.group_emphasis = d.group_emphasis;

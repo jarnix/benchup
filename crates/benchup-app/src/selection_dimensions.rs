@@ -1,219 +1,199 @@
-//! Design viewport measurements derived from the selection and kept out of the model.
+//! Foreground, world-axis dimensions for the Design selection.
 use super::*;
-use benchup_core::{CameraView, Dimension, DimensionAnchor, DisplaySettings};
-use glam::DMat3;
+use benchup_core::{CameraView, DisplaySettings, UnitSettings};
 
-// Bound viewport work and label density for box selections and complex outlines.
-const MAX_DIMENSIONS: usize = 32;
-const OFFSET_POINTS: f64 = 30.;
+const OFFSET_POINTS: f64 = 64.;
 
 #[derive(Default)]
 pub(super) struct Cache {
-    revision: Option<u64>,
-    selected: Vec<u64>,
-    geometry: Vec<(u64, Geometry)>,
-}
-
-enum Geometry {
-    Span {
-        points: [DVec3; 2],
-        away_from: Option<DVec3>,
-    },
-    Part {
-        low: DVec3,
-        high: DVec3,
-        basis: DMat3,
-    },
-}
-
-pub(super) struct Annotation {
-    pub points: [DVec3; 4],
-    pub midpoint: DVec2,
-    pub anchor: DVec3,
-    pub tick: DVec2,
-    pub length: f64,
+    key: Option<(u64, u64, bool, bool)>,
+    selected: BTreeSet<u64>,
+    bounds: Option<(DVec3, DVec3)>,
 }
 
 impl Cache {
-    fn update(&mut self, model: &Model, revision: u64, selected: &BTreeSet<u64>) {
-        let ids = || selected.iter().copied().take(MAX_DIMENSIONS);
-        if self.revision == Some(revision) && self.selected.iter().copied().eq(ids()) {
-            return;
-        }
-        self.revision = Some(revision);
-        self.selected.clear();
-        self.selected.extend(ids());
-        self.geometry.clear();
-        let mut sides = BTreeSet::new();
-        for id in self.selected.iter().copied() {
-            if self.geometry.len() == MAX_DIMENSIONS {
-                break;
-            }
-            if let Some(object) = model.objects.get(&id) {
-                let basis = sidebar::part_basis(object);
-                let inverse = basis.inverse();
-                let mut points = model
-                    .selection_vertices(&BTreeSet::from([id]))
-                    .into_iter()
-                    .map(|vertex| inverse * model.vertices[&vertex].position);
-                if let Some(first) = points.next() {
-                    let (low, high) =
-                        points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
-                    self.geometry
-                        .push((id, Geometry::Part { low, high, basis }));
-                }
-            } else if let Some(face) = model.faces.get(&id) {
-                for (index, ring) in std::iter::once(&face.vertices)
-                    .chain(&face.holes)
-                    .enumerate()
-                {
-                    let center = ring
-                        .iter()
-                        .map(|v| model.vertices[v].position)
-                        .sum::<DVec3>()
-                        / ring.len().max(1) as f64;
-                    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                        if self.geometry.len() == MAX_DIMENSIONS {
-                            break;
-                        }
-                        if sides.insert((a.min(b), a.max(b))) {
-                            let points = [a, b].map(|vertex| model.vertices[&vertex].position);
-                            let away_from = if index == 0 {
-                                center
-                            } else {
-                                points[0] + points[1] - center
-                            };
-                            self.geometry.push((
-                                id,
-                                Geometry::Span {
-                                    points,
-                                    away_from: Some(away_from),
-                                },
-                            ));
-                        }
-                    }
-                    if self.geometry.len() == MAX_DIMENSIONS {
-                        break;
-                    }
-                }
-            } else if let Some(edge) = model.edges.get(&id) {
-                let (a, b) = (edge.a, edge.b);
-                if sides.insert((a.min(b), a.max(b))) {
-                    let (a, b) = model.points(edge);
-                    self.geometry.push((
-                        id,
-                        Geometry::Span {
-                            points: [a, b],
-                            away_from: None,
-                        },
-                    ));
-                }
-            }
-        }
-    }
-
-    pub(super) fn layout(
+    pub(super) fn bounds(
         &mut self,
         model: &Model,
         revision: u64,
         selected: &BTreeSet<u64>,
         entities: &renderer::EntityCache,
         display: &DisplaySettings,
-        camera: &Camera,
-        view: &CameraView,
-    ) -> Vec<Annotation> {
-        self.update(model, revision, selected);
-        let mut annotations = Vec::new();
-        for (id, geometry) in &self.geometry {
-            if !entities.get(*id).displayed(display) {
-                continue;
-            }
-            let mut add = |points, away_from| {
-                if annotations.len() < MAX_DIMENSIONS
-                    && let Some(annotation) = layout_span(model, camera, view, points, away_from)
-                {
-                    annotations.push(annotation);
-                }
-            };
-            match *geometry {
-                Geometry::Span { points, away_from } => add(points, away_from),
-                Geometry::Part { low, high, basis } => {
-                    let center = basis * ((low + high) * 0.5);
-                    let toward_eye = basis.inverse() * camera.toward_eye(center);
-                    let corner = DVec3::select(toward_eye.cmpge(DVec3::ZERO), high, low);
-                    for axis in 0..3 {
-                        let mut end = corner;
-                        end[axis] = if toward_eye[axis] >= 0. {
-                            low[axis]
-                        } else {
-                            high[axis]
-                        };
-                        add([basis * corner, basis * end], Some(center));
-                    }
-                }
-            }
+    ) -> Option<(DVec3, DVec3)> {
+        let key = (
+            revision,
+            entities.revision(),
+            display.hidden_geometry,
+            display.hidden_objects,
+        );
+        if self.key != Some(key) || &self.selected != selected {
+            self.key = Some(key);
+            self.selected.clone_from(selected);
+            let visible = selected
+                .iter()
+                .copied()
+                .filter(|id| entities.get(*id).displayed(display))
+                .collect();
+            let mut points = model
+                .selection_vertices(&visible)
+                .into_iter()
+                .map(|vertex| model.vertices[&vertex].position);
+            self.bounds = points.next().map(|first| {
+                points.fold((first, first), |(low, high), point| {
+                    (low.min(point), high.max(point))
+                })
+            });
         }
-        annotations
+        self.bounds
     }
 }
 
-fn layout_span(
-    model: &Model,
-    camera: &Camera,
+/// Produce one candidate per box edge and outward axis perpendicular to the measured axis.
+fn spans([low, high]: [DVec3; 2], axis: usize, padding: f64) -> impl Iterator<Item = [DVec3; 4]> {
+    (0..3)
+        .filter(move |&offset_axis| offset_axis != axis)
+        .flat_map(move |offset_axis| {
+            let other_axis = 3 - axis - offset_axis;
+            [low, high]
+                .into_iter()
+                .zip([-padding, padding])
+                .flat_map(move |(side, offset)| {
+                    [low, high].map(|depth| {
+                        let mut start = low;
+                        start[offset_axis] = side[offset_axis];
+                        start[other_axis] = depth[other_axis];
+                        let mut end = start;
+                        end[axis] = high[axis];
+                        let mut delta = DVec3::ZERO;
+                        delta[offset_axis] = offset;
+                        [start, end, start + delta, end + delta]
+                    })
+                })
+        })
+}
+
+pub(super) fn paint(
+    painter: &egui::Painter,
+    rect: Rect,
     view: &CameraView,
-    [a, b]: [DVec3; 2],
-    away_from: Option<DVec3>,
-) -> Option<Annotation> {
-    let length = a.distance(b);
-    if length <= 1e-7 {
-        return None;
+    (low, high): (DVec3, DVec3),
+    units: UnitSettings,
+    color: Color32,
+) {
+    let viewport = rect.shrink(8.);
+    if !viewport.is_positive() {
+        return;
     }
-    let (start, end) = (view.project(a)?, view.project(b)?);
-    if start.distance_squared(end) < 4. {
-        return None;
+    let center = (low + high) * 0.5;
+    let to_screen = |point| rect.min + pv(point);
+    let screen_center = view.project(center).map_or(rect.center(), to_screen);
+    let matrix = view.matrix();
+    let clip_w = (matrix * center.extend(1.)).w.abs();
+    let scale = matrix.row(1).truncate().length() * f64::from(rect.height()) * 0.5;
+    let padding = OFFSET_POINTS * clip_w / scale;
+    let mut labels: Vec<(Rect, egui::Shape)> = Vec::with_capacity(3);
+    for axis in 0..3 {
+        let extent = high[axis] - low[axis];
+        if extent <= 1e-7 {
+            continue;
+        }
+        let text = units.format_length(extent);
+        let (label_at_origin, mut label) =
+            measurement_tools::measurement_label_shape(painter, Pos2::ZERO, text, color);
+        let label_centers = viewport.shrink2(label_at_origin.size() * 0.5);
+        if !label_centers.is_positive() {
+            continue;
+        }
+        let mut best: Option<(f64, [DVec3; 4], Pos2)> = None;
+        for gap in [padding, padding * 0.55] {
+            for points @ [_, _, start, end] in spans([low, high], axis, gap) {
+                let projected = view
+                    .segment(start, end)
+                    .or_else(|| Some((view.project(start)?, view.project(end)?)));
+                let Some((start, end)) = projected else {
+                    continue;
+                };
+                let position = to_screen((start + end) * 0.5);
+                let at = position.clamp(label_centers.min, label_centers.max);
+                let bounds = label_at_origin.translate(at.to_vec2());
+                let normal = (end - start).try_normalize();
+                let radial = dv(position - screen_center);
+                let separation = normal.map_or(radial.length(), |dir| dir.perp_dot(radial).abs());
+                // Prefer a clear label near its dimension line and farther from the selection.
+                let overlap = labels
+                    .iter()
+                    .any(|(label, _)| label.expand(4.).intersects(bounds));
+                let score = separation.min(400.)
+                    - f64::from(at.distance(position)) * 4.
+                    - if overlap { 1000. } else { 0. };
+                if best.as_ref().is_none_or(|(previous, ..)| score > *previous) {
+                    best = Some((score, points, at));
+                }
+            }
+        }
+        let at = if let Some((_, [a, b, c, d], at)) = best {
+            // Use egui's GPU overlay so model depth cannot hide the dimension lines.
+            let stroke = Stroke::new(1., color);
+            for (start, end) in [(a, c), (b, d), (c, d)] {
+                if let Some((start, end)) = view.segment(start, end) {
+                    painter.line_segment([to_screen(start), to_screen(end)], stroke);
+                }
+            }
+            if let (Some(c), Some(d)) = (view.project(c), view.project(d))
+                && let Some(direction) = (d - c).try_normalize()
+            {
+                let tick = pv(DVec2::new(-direction.y, direction.x) * 4. + direction * 3.);
+                for point in [to_screen(c), to_screen(d)] {
+                    painter.line_segment([point - tick, point + tick], Stroke::new(1.5, color));
+                }
+            }
+            at
+        } else {
+            // Keep the value readable even when the selected axis is behind the view.
+            label_centers.left_top() + egui::vec2(0., (label_at_origin.height() + 4.) * axis as f32)
+        };
+        let at = at.clamp(label_centers.min, label_centers.max);
+        // When offscreen spans clamp to the same viewport edge, use the nearest
+        // available row so their labels stay readable.
+        let clear = |at: Pos2| {
+            label_centers.contains(at)
+                && labels.iter().all(|(label, _)| {
+                    !label
+                        .expand(4.)
+                        .intersects(label_at_origin.translate(at.to_vec2()))
+                })
+        };
+        let row_height = label_at_origin.height() + 5.;
+        let at = [0., 1., -1., 2., -2.]
+            .into_iter()
+            .map(|row| at + egui::vec2(0., row * row_height))
+            .find(|&at| clear(at))
+            .unwrap_or(at);
+        label.translate(at.to_vec2());
+        labels.push((label_at_origin.translate(at.to_vec2()), label));
     }
-    let direction = (end - start).normalize();
-    let mut outward = DVec2::new(direction.y, -direction.x);
-    let center = (a + b) * 0.5;
-    let screen_center = view.project(center)?;
-    let side = away_from
-        .and_then(|point| view.project(point))
-        .map_or(0., |inside| outward.dot(screen_center - inside));
-    if side < -1e-4
-        || (side.abs() <= 1e-4 && (outward.y > 0. || (outward.y.abs() < 1e-4 && outward.x < 0.)))
-    {
-        outward = -outward;
+    painter.extend(labels.into_iter().map(|(_, label)| label));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimension_and_extension_lines_follow_world_axes() {
+        let low = DVec3::new(-1., 2., 3.);
+        let high = DVec3::new(6., 8., 9.);
+        for axis in 0..3 {
+            for [a, b, c, d] in spans([low, high], axis, 4.) {
+                let mut expected = DVec3::ZERO;
+                expected[axis] = high[axis] - low[axis];
+                assert_eq!(d - c, expected);
+                let extension = c - a;
+                assert_eq!(extension, d - b);
+                assert_eq!(extension[axis], 0.);
+                assert_eq!(extension.abs().element_sum(), 4.);
+                assert_eq!(extension.length(), 4.);
+            }
+        }
     }
-    // Offset in world space so both extension lines have the same vector.
-    // Use a small, screen-sized offset even when zoomed far out.
-    let forward = (camera.target - camera.eye()).normalize();
-    let ray = view.ray(screen_center + outward * OFFSET_POINTS);
-    let denominator = ray.direction.dot(forward);
-    if denominator.abs() < 1e-8 {
-        return None;
-    }
-    let depth = (center - ray.origin).dot(forward) / denominator;
-    let offset_end = ray.origin + ray.direction * depth;
-    let anchor = |point| DimensionAnchor {
-        point,
-        weights: vec![],
-    };
-    let dimension = Dimension {
-        id: 0,
-        start: anchor(a),
-        end: anchor(b),
-        offset: offset_end - center,
-        axis: None,
-        plane: None,
-        vertex: None,
-    };
-    let points = dimension.layout(model);
-    let (midpoint, anchor, tick) = measurement_tools::linear_dimension_label(view, points)?;
-    Some(Annotation {
-        points,
-        midpoint,
-        anchor,
-        tick,
-        length,
-    })
 }

@@ -820,7 +820,7 @@ fn dimension_shapes(
     shapes
 }
 
-pub(super) fn linear_dimension_label(
+fn linear_dimension_label(
     view: &benchup_core::CameraView,
     [_, _, start, end]: [DVec3; 4],
 ) -> Option<(DVec2, DVec3, DVec2)> {
@@ -832,7 +832,7 @@ pub(super) fn linear_dimension_label(
     let anchor = view.ray(midpoint).segment_point(start, end);
     Some((midpoint, anchor, normal * 4. + direction * 3.))
 }
-fn measurement_label_shape(
+pub(super) fn measurement_label_shape(
     p: &egui::Painter,
     at: Pos2,
     text: String,
@@ -848,6 +848,6 @@ fn measurement_label_shape(
         ]),
     )
 }
-pub(super) fn measurement_label(p: &egui::Painter, at: Pos2, text: String, color: Color32) {
+fn measurement_label(p: &egui::Painter, at: Pos2, text: String, color: Color32) {
     p.add(measurement_label_shape(p, at, text, color).1);
 }

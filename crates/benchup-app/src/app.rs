@@ -6556,11 +6556,6 @@ impl BenchUpApp {
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
-        themed_display.face_side_lengths &= background
-            && self.main_section == MainSection::Design
-            && self.history_preview.is_none()
-            && self.modeling.is_none()
-            && !self.tool.is_measuring();
         if shaping_focus.is_some() {
             themed_display.group_emphasis = false;
         }
@@ -6574,18 +6569,22 @@ impl BenchUpApp {
             themed_display.section_fill = false;
         }
         let display = &themed_display;
-        let selection_dimensions = if display.face_side_lengths {
-            self.selection_dimensions.layout(
+        let selection_dimension_bounds = if background
+            && self.main_section == MainSection::Design
+            && display.selected_dimensions
+            && self.history_preview.is_none()
+            && self.modeling.is_none()
+            && !self.tool.is_measuring()
+        {
+            self.selection_dimensions.bounds(
                 &self.doc.model,
                 source_revision.or(machining_revision).unwrap_or(cache_revision),
                 source_selection,
                 entities,
                 display,
-                camera,
-                &view,
             )
         } else {
-            Vec::new()
+            None
         };
         let move_axis_guide = if background
             && display.guides
@@ -6711,9 +6710,6 @@ impl BenchUpApp {
             }
             self.add_drawing_preview(&mut references, camera, ui);
             if has_joint_preview { self.paint_joinery_extension(&mut references); }
-            for dimension in &selection_dimensions {
-                references.draw_selection_dimension(dimension.points, dimension.tick, colors.ink);
-            }
             self.scene_cache.paint_resident(key, model, &self.face_cache, entities, ui, rect, references);
             self.picking_cache.update(&self.face_cache);
             self.paint_resident_angle_labels(&p, rect, model);
@@ -7141,9 +7137,6 @@ impl BenchUpApp {
             }
             if detail.is_none() { self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode); }
             if has_joint_preview { self.paint_joinery_extension(&mut mesh); }
-            for dimension in &selection_dimensions {
-                mesh.draw_selection_dimension(dimension.points, dimension.tick, colors.ink);
-            }
             let annotations = {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = viewport_benchmark::scope("annotations");
@@ -7173,23 +7166,6 @@ impl BenchUpApp {
         let screen = |point: DVec3| view.project(point).map(|v| rect.min + pv(v));
         self.picking_cache.set_display(display);
         self.picking_cache.update(&self.face_cache);
-        // Glyphs use egui's GPU font atlas. Billboards have no world depth test,
-        // so limit CPU occlusion to two retained BVH queries per annotation.
-        let no_owners = BTreeSet::new();
-        for dimension in &selection_dimensions {
-            let at = rect.min + pv(dimension.midpoint);
-            if rect.contains(at)
-                && [(dimension.points[0] + dimension.points[1]) * 0.5, dimension.anchor]
-                    .into_iter()
-                    .all(|point| self.picking_cache.marker_visible(
-                        &self.face_cache, entities, camera, size, point, &no_owners,
-                    ))
-            {
-                measurement_tools::measurement_label(
-                    &p, at, display.units.format_length(dimension.length), colors.ink,
-                );
-            }
-        }
         if display.group_names {
             #[cfg(not(target_arch = "wasm32"))]
             let _profile = viewport_benchmark::scope("group_labels");
@@ -7693,6 +7669,9 @@ impl BenchUpApp {
         self.paint_scale_cage(&p, rect);
         self.paint_dimension_overlay(&p, rect);
         self.paint_volume_warning(ui.ctx(), &p, rect, colors.paper, colors.ink, cache_revision);
+        if let Some(bounds) = selection_dimension_bounds {
+            selection_dimensions::paint(&p, rect, &view, bounds, display.units, colors.ink);
+        }
     }
     fn edit_context_bar(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
