@@ -59,6 +59,7 @@ struct Outliner<'a> {
     measurements: &'a mut BTreeMap<u64, Option<PartSize>>,
     units: benchup_core::UnitSettings,
     grouping: PartsGrouping,
+    show_geometry: bool,
     filtered_objects: Option<&'a BTreeSet<u64>>,
     selected: &'a BTreeSet<u64>,
     reveal: Option<u64>,
@@ -911,6 +912,16 @@ fn matching_outliner_objects(model: &Model, query: &str) -> Option<BTreeSet<u64>
     Some(visible)
 }
 
+fn has_outliner_children(model: &Model, id: u64, show_geometry: bool) -> bool {
+    model.objects.get(&id).is_some_and(|object| {
+        if show_geometry {
+            !object.entities.is_empty()
+        } else {
+            object.entities.iter().any(|id| model.objects.contains_key(id))
+        }
+    })
+}
+
 impl Outliner<'_> {
     fn geometry_selected(&self, ids: &[u64]) -> bool {
         // Both iterators are in ID order, so a selected mesh needs only one pass.
@@ -1533,7 +1544,7 @@ impl Outliner<'_> {
                 self.group_row(ui, OutlinerRow::Entity(id), right_edge);
             }
         }
-        if self.filtered_objects.is_some() {
+        if !self.show_geometry || self.filtered_objects.is_some() {
             return;
         }
         let geometry: Vec<_> = ids
@@ -1630,6 +1641,12 @@ impl Outliner<'_> {
                 self.level(ui, &model.objects[&id].entities, Some(id), right_edge);
             });
             return response;
+        }
+        if !self.show_geometry
+            && let OutlinerRow::Entity(id) = row
+            && !has_outliner_children(model, id, false)
+        {
+            return self.row(ui, row, right_edge);
         }
         let (state_id, key) = match row {
             OutlinerRow::Entity(id) => (
@@ -2707,6 +2724,28 @@ mod tests {
 
         set_section_open(&ctx, ROOT_GEOMETRY_SECTION, true);
         assert!(render(&mut app).contains(&format!("#{loose_edge}")));
+
+        for section in [MainSection::CutList, MainSection::Estimate] {
+            app.main_section = section;
+            let labels = render(&mut app);
+            assert!(labels.contains(&"Cabinet · Locked".into()));
+            assert!(labels.contains(&"Handle · Locked".into()));
+            assert!(!labels.contains(&"Geometry".into()));
+            assert!(!labels.contains(&format!("#{edge} · Locked")));
+            assert!(!labels.contains(&format!("#{loose_edge}")));
+
+            app.selected = BTreeSet::from([component]);
+            app.set_outliner_children_open(&ctx, false);
+            assert_eq!(
+                remembered_section_open(&ctx, &format!("outliner_object/{component}")),
+                Some(true)
+            );
+        }
+
+        app.main_section = MainSection::Design;
+        let labels = render(&mut app);
+        assert!(labels.contains(&format!("#{edge} · Locked")));
+        assert!(labels.contains(&format!("#{loose_edge}")));
     }
 
     #[test]
@@ -3188,6 +3227,7 @@ impl BenchUpApp {
         fill_pane: bool,
         reveal: Option<u64>,
     ) {
+        let show_geometry = self.show_outliner_geometry();
         let colors = Palette::for_ui(ui);
         let text_colors = PartsTextColors::for_ui(ui);
         let revision = self.document_revision(ui.ctx());
@@ -3259,7 +3299,9 @@ impl BenchUpApp {
                 }
             });
         });
-        if roots.is_empty() {
+        if roots.is_empty()
+            || (!show_geometry && !roots.iter().any(|id| self.doc.model.objects.contains_key(id)))
+        {
             crate::empty_state::EmptyState::empty_parts().show(ui);
             return;
         }
@@ -3281,6 +3323,7 @@ impl BenchUpApp {
             measurements: &mut self.outliner_cache.measurements,
             units: self.doc.display.units,
             grouping: self.parts_grouping,
+            show_geometry,
             paint: &self.outliner_cache.paint,
             filtered_objects: filtered_objects.as_ref(),
             selected: &self.selected,
@@ -3406,12 +3449,8 @@ impl BenchUpApp {
                 }
                 let geometry = matches!(target, OutlinerMenuTarget::RootGeometry);
                 let has_children = geometry
-                    || app.selected.iter().any(|id| {
-                        app.doc
-                            .model
-                            .objects
-                            .get(id)
-                            .is_some_and(|object| !object.entities.is_empty())
+                    || app.selected.iter().any(|&id| {
+                        has_outliner_children(&app.doc.model, id, show_geometry)
                     });
                 ui.separator();
                 for (label, open) in [
@@ -3433,7 +3472,12 @@ impl BenchUpApp {
         }
     }
 
+    fn show_outliner_geometry(&self) -> bool {
+        !matches!(self.main_section, MainSection::CutList | MainSection::Estimate)
+    }
+
     fn set_outliner_children_open(&self, ctx: &egui::Context, open: bool) {
+        let show_geometry = self.show_outliner_geometry();
         let objects = &self.doc.model.objects;
         let mut pending: Vec<_> = if self.selected.len() <= objects.len() {
             self.selected
@@ -3453,7 +3497,9 @@ impl BenchUpApp {
             if !visited.insert(id) {
                 continue;
             }
-            set_section_open(ctx, &format!("outliner_object/{id}"), open);
+            if show_geometry || has_outliner_children(&self.doc.model, id, false) {
+                set_section_open(ctx, &format!("outliner_object/{id}"), open);
+            }
             // Walk objects only; large meshes need no per-entity expansion state.
             pending.extend(
                 objects[&id]
@@ -3521,6 +3567,7 @@ impl BenchUpApp {
     }
 
     fn outliner_range(&mut self, anchor: u64, target: u64, ctx: &egui::Context) -> BTreeSet<u64> {
+        let show_geometry = self.show_outliner_geometry();
         let revision = self.document_revision(ctx);
         let model = &self.doc.model;
         let cache = &mut self.outliner_cache;
@@ -3551,7 +3598,8 @@ impl BenchUpApp {
             });
         }
         let mut order: Vec<_> = groups.into_values().flatten().collect();
-        if visible.is_none()
+        if show_geometry
+            && visible.is_none()
             && (model.edit_context.is_some()
                 || remembered_section_open(ctx, ROOT_GEOMETRY_SECTION).unwrap_or(false))
         {
