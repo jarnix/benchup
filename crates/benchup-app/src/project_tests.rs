@@ -709,10 +709,11 @@ fn invalid_import_keeps_current_geometry_selection_and_history() {
 
 #[test]
 fn cutting_plan_section_defaults_to_selection_and_keeps_project_actions_available() {
+    let ctx = egui::Context::default();
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
     crate::test_ui::add_part(&mut app.doc.model);
     assert!(app.project.cutting_plan_layout.allow_rotation);
-    app.prepare_cut_report(CutReport::CuttingPlan);
+    app.prepare_cut_report(CutReport::CuttingPlan, &ctx);
     assert_eq!(app.main_section, MainSection::CutList);
     assert!(!app.project.blocked());
     assert!(!app.cut_report_selection());
@@ -727,15 +728,15 @@ fn cutting_plan_remembers_scope_and_falls_back_when_no_parts_are_selected() {
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
     crate::test_ui::add_part(&mut app.doc.model);
     app.project.cutting_plan_selection_preference = Some(true);
-    app.prepare_cut_report(CutReport::CuttingPlan);
+    app.prepare_cut_report(CutReport::CuttingPlan, &ctx);
     assert!(!app.cut_report_selection());
     assert_eq!(app.project.cutting_plan_selection_preference, Some(true));
     let edge = app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     app.selected.insert(edge);
-    app.prepare_cut_report(CutReport::CuttingPlan);
+    app.prepare_cut_report(CutReport::CuttingPlan, &ctx);
     assert!(app.cut_report_selection());
     app.project.cutting_plan_selection_preference = Some(false);
-    app.prepare_cut_report(CutReport::CuttingPlan);
+    app.prepare_cut_report(CutReport::CuttingPlan, &ctx);
     assert!(!app.cut_report_selection());
     app.new_model(&ctx);
     assert_eq!(app.project.cutting_plan_selection_preference, Some(false));

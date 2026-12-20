@@ -233,7 +233,7 @@ impl BenchUpApp {
         self.project.cut_view = cache;
 
         if labels {
-            self.prepare_cut_report(CutReport::WorkshopLabels);
+            self.prepare_cut_report(CutReport::WorkshopLabels, &ctx);
         }
         if pdf {
             self.export_cut_report(&ctx, CutReport::CuttingPlan, selection);

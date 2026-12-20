@@ -41,7 +41,7 @@ impl BenchUpApp {
         if matches!(self.main_section, MainSection::CutList | MainSection::Estimate)
             && matches!(action, Duplicate | Paste | AutomaticFasteners)
         {
-            self.switch_section_selection(MainSection::Design, true);
+            self.switch_section_selection(MainSection::Design, true, ctx);
             self.pending_viewport_action = Some(action);
             ctx.request_repaint();
             return;

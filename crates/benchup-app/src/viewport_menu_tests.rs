@@ -51,6 +51,38 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
 }
 
 #[test]
+fn tags_paint_and_snapping_menus_only_open_in_design() {
+    for (label, item) in [
+        (tr!("sidebar.tags"), tr!("tag_menu.add_tag")),
+        (tr!("view_controls.color"), tr!("view_controls.paint_by")),
+        (tr!("app.snapping"), tr!("app.snap_to_edge")),
+    ] {
+        let mut h = Harness::new();
+        for section in [MainSection::Joinery, MainSection::Shaping] {
+            h.app.switch_main_section(MainSection::Design, &h.ctx);
+            let button = accessible_control_position(&mut h, label);
+            h.click(button);
+            menu_text_position(&h.frame(vec![], Modifiers::NONE), item);
+
+            h.app.switch_main_section(section, &h.ctx);
+            let output = h.frame(vec![Event::PointerGone], Modifiers::NONE);
+            assert!(
+                find_text_position(&output, item).is_none(),
+                "{label} in {section:?}"
+            );
+            assert!(!h.app.viewport_menu_open(&h.ctx));
+
+            let button = accessible_control_position(&mut h, label);
+            assert!(find_text_position(&hover(&mut h, button), item).is_none());
+            h.click(button);
+            let output = h.frame(vec![Event::PointerGone], Modifiers::NONE);
+            assert!(find_text_position(&output, item).is_none());
+            assert!(!h.app.viewport_menu_open(&h.ctx));
+        }
+    }
+}
+
+#[test]
 fn preview_crosses_the_gap_and_stays_open_in_a_nested_picker() {
     let mut h = Harness::new();
     let units = accessible_control_position(&mut h, tr!("sidebar.units"));

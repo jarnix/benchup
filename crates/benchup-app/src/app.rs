@@ -978,6 +978,9 @@ impl BenchUpApp {
         ctx.request_repaint_after(Duration::from_secs(5));
     }
     fn set_tool(&mut self, tool: Tool) {
+        if tool == Tool::Walk && self.main_section != MainSection::Design {
+            return;
+        }
         if matches!(tool, Tool::Select | Tool::Orbit) {
             match self.main_section {
                 MainSection::Joinery => self.joinery.orbit = tool == Tool::Orbit,
@@ -1354,7 +1357,7 @@ impl BenchUpApp {
         // Show a three-meter vertical span at the origin, leaving room to
         // work around a typical 1.5 m outdoor bench.
         const WORK_AREA_HEIGHT: f64 = 3.;
-        self.switch_section_selection(MainSection::Design, false);
+        self.switch_section_selection(MainSection::Design, false, ctx);
         let fov = self.doc.camera.fov;
         let mut doc = Document {
             snap_to_geometry: self.doc.snap_to_geometry,
@@ -2784,7 +2787,10 @@ impl BenchUpApp {
         self.push_pull_modifier_down = ctx.input(|i| i.modifiers.ctrl);
         // Walk owns movement keys, including Space and Shift, before modeling
         // shortcuts can select tools, edit geometry, or open project dialogs.
-        if !self.project.start_open && self.main_section.has_modeling_tools() && self.tool == Tool::Walk {
+        if !self.project.start_open
+            && self.main_section == MainSection::Design
+            && self.tool == Tool::Walk
+        {
             self.walk_keyboard(ctx);
             return;
         }
@@ -8004,7 +8010,7 @@ impl BenchUpApp {
     }
 
     fn switch_main_section(&mut self, section: MainSection, ctx: &egui::Context) {
-        if !self.switch_section_selection(section, false) {
+        if !self.switch_section_selection(section, false, ctx) {
             return;
         }
         match section {
@@ -8019,13 +8025,21 @@ impl BenchUpApp {
     }
 
     /// Explicit commands such as Duplicate need the source parts in the destination.
-    fn switch_section_selection(&mut self, section: MainSection, carry_selection: bool) -> bool {
+    fn switch_section_selection(
+        &mut self,
+        section: MainSection,
+        carry_selection: bool,
+        ctx: &egui::Context,
+    ) -> bool {
         if !self.section_available(section) {
             return false;
         }
         self.deferred_section = None;
         if section == self.main_section {
             return false;
+        }
+        if self.tool == Tool::Walk {
+            self.exit_walk(ctx);
         }
         let source = self.main_section;
         self.sync_section_state();

@@ -52,12 +52,14 @@ impl Walk {
 impl BenchUpApp {
     pub(super) fn walk_button(&mut self, ui: &mut egui::Ui) {
         let ink = Palette::for_ui(ui).muted;
-        let active = self.tool == Tool::Walk;
+        let enabled = self.main_section == MainSection::Design;
+        let active = enabled && self.tool == Tool::Walk;
         let icon = egui::Atom::paint(egui::vec2(20., 20.), move |ui, args| {
             icons::rail_tool(ui.painter(), args.rect, Tool::Walk, ink);
         });
         let response = ui
-            .add(
+            .add_enabled(
+                enabled,
                 egui::Button::new(icon)
                     .min_size(egui::vec2(32., 32.))
                     .frame_when_inactive(active)
@@ -65,7 +67,7 @@ impl BenchUpApp {
             )
             .accessible_name(tr!("walk.walk"))
             .on_hover_text(Tool::Walk.instructions());
-        if response.clicked() {
+        if response.enabled() && response.clicked() {
             response.surrender_focus();
             if active {
                 self.exit_walk(ui.ctx());
@@ -78,7 +80,7 @@ impl BenchUpApp {
     // Run after dialogs and viewport input, so capture reflects the final state
     // of the frame. Capture itself is transient, never a saved user preference.
     pub(super) fn sync_walk_cursor(&mut self, ctx: &egui::Context) {
-        let active = self.main_section.has_modeling_tools() && self.tool == Tool::Walk;
+        let active = self.main_section == MainSection::Design && self.tool == Tool::Walk;
         let enabled = active && !self.walk_input_blocked(ctx);
         let placed = active && self.walk.person.is_some();
         #[cfg(not(target_arch = "wasm32"))]
@@ -173,7 +175,7 @@ impl BenchUpApp {
         self.sidebar_shortcut(ctx);
     }
 
-    fn exit_walk(&mut self, ctx: &egui::Context) {
+    pub(super) fn exit_walk(&mut self, ctx: &egui::Context) {
         if let Some(camera) = self.walk.original_camera.take() {
             if self.doc.camera != camera {
                 self.doc.camera = camera;

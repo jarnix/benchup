@@ -884,6 +884,28 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn saved_walk_tool_does_not_activate_outside_design() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let preferences = InspectorPreferences {
+            main_section: MainSection::Shaping,
+            tools: ToolPreferences {
+                active: Tool::Walk,
+                walk_sitting: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(restored.main_section, MainSection::Shaping);
+        assert_eq!(restored.tool, Tool::Select);
+        assert!(restored.walk.sitting);
+        assert!(restored.walk.original_camera.is_none());
+    }
+
+    #[test]
     fn hold_v_to_orbit_defaults_on_and_saves_without_a_model_edit() {
         let old: InspectorPreferences =
             serde_json::from_str(r#"{"general":{"middle_mouse_pan":true}}"#).unwrap();
@@ -6939,7 +6961,7 @@ impl BenchUpApp {
         let anchor = points.fold(first, |lo, point| lo.min(point));
         let clipboard = GeometryClipboard { model, anchor };
         if matches!(self.main_section, MainSection::CutList | MainSection::Estimate) {
-            self.switch_section_selection(MainSection::Design, true);
+            self.switch_section_selection(MainSection::Design, true, ctx);
         }
         self.set_tool(Tool::Move);
         self.paste_preview = Some(PastePreview {

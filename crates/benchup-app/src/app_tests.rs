@@ -228,6 +228,49 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
 }
 
 #[test]
+fn leaving_design_exits_walk_and_disables_its_button() {
+    for section in [
+        MainSection::Joinery,
+        MainSection::Shaping,
+        MainSection::CutList,
+    ] {
+        let mut h = Harness::new();
+        crate::test_ui::add_part(&mut h.app.doc.model);
+        let original_camera = h.app.doc.camera.clone();
+        let button = accessible_control_position(&mut h, tr!("walk.walk"));
+        h.click(button);
+        h.click(h.at(DVec3::Y * 0.2));
+        assert!(h.app.walk.person.is_some());
+        let tab = accessible_control_position(&mut h, section.label());
+        let output = h.click(tab);
+        assert_eq!(h.app.main_section, section);
+        assert_ne!(h.app.tool, Tool::Walk);
+        assert!(h.app.walk.person.is_none());
+        assert!(window_commands(&output).contains(&egui::ViewportCommand::CursorVisible(true)));
+
+        let current_tool = h.app.tool;
+        if section.has_modeling_tools() {
+            let label = tr!("walk.walk");
+            let button = accessible_control_position(&mut h, label);
+            let output = h.click(button);
+            let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+            assert!(nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(label) && node.is_disabled()));
+            assert_eq!(h.app.tool, current_tool);
+        }
+        h.app.set_tool(Tool::Walk);
+        assert_eq!(h.app.tool, current_tool);
+
+        h.app.switch_main_section(MainSection::Design, &h.ctx);
+        assert_eq!(h.app.doc.camera, original_camera);
+        let button = accessible_control_position(&mut h, tr!("walk.walk"));
+        h.click(button);
+        assert_eq!(h.app.tool, Tool::Walk);
+    }
+}
+
+#[test]
 fn walk_click_in_empty_space_places_feet_at_the_ground_point() {
     let mut h = Harness::new();
     let point = DVec3::new(0.7, -0.4, 0.);
@@ -948,13 +991,13 @@ fn planning_tabs_ignore_loose_geometry_and_use_all_project_parts() {
     let mut h = Harness::new();
     let model = &mut h.app.doc.model;
     model.add_guide(DVec3::ZERO, Some(DVec3::Y)).unwrap();
-    h.app.prepare_cut_report(CutReport::CuttingPlan);
+    h.app.prepare_cut_report(CutReport::CuttingPlan, &h.ctx);
     assert_eq!(h.app.main_section, MainSection::Design);
     properties_outline(&mut h.app.doc.model, &[DVec3::ZERO, DVec3::X, DVec3::Y]);
     assert!(!h.app.doc.model.faces.is_empty());
     h.app.selected.insert(*h.app.doc.model.faces.keys().next().unwrap());
     for section in MainSection::PLANNING {
-        assert!(!h.app.switch_section_selection(section, true));
+        assert!(!h.app.switch_section_selection(section, true, &h.ctx));
         h.app.switch_main_section(section, &h.ctx);
         assert_eq!(h.app.main_section, MainSection::Design);
     }
@@ -8728,7 +8771,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     crate::test_ui::add_part(&mut h.app.doc.model);
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app.selected.insert(edge);
-    h.app.prepare_cut_report(CutReport::WorkshopLabels);
+    h.app.prepare_cut_report(CutReport::WorkshopLabels, &h.ctx);
     assert_eq!(h.app.project.workshop_labels_selection, Some(true));
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -8740,7 +8783,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     assert!(!h.app.project.modified);
     assert_eq!(h.app.project.cutting_plan_selection_preference, Some(false));
 
-    h.app.prepare_cut_report(CutReport::CuttingPlan);
+    h.app.prepare_cut_report(CutReport::CuttingPlan, &h.ctx);
     assert_eq!(h.app.main_section, MainSection::CutList);
     assert!(!h.app.cut_report_selection());
 }

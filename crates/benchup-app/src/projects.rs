@@ -453,12 +453,14 @@ impl BenchUpApp {
     }
 
     #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
-    pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
+    pub(super) fn prepare_cut_report(&mut self, report: CutReport, ctx: &egui::Context) {
         if self.project.blocked() {
             return;
         }
         match report {
-            CutReport::CuttingPlan => { self.switch_section_selection(MainSection::CutList, false); }
+            CutReport::CuttingPlan => {
+                self.switch_section_selection(MainSection::CutList, false, ctx);
+            }
             CutReport::WorkshopLabels => {
                 self.project.workshop_labels_selection = Some(self.cut_report_selection());
             }

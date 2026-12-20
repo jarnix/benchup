@@ -53,7 +53,14 @@ struct ViewportMenus {
 }
 
 impl ViewportMenu {
-    fn button(self, ui: &mut egui::Ui, selected: bool) -> egui::Response {
+    fn available_in(self, section: MainSection) -> bool {
+        match self {
+            Self::Tags | Self::Paint | Self::Snap => section == MainSection::Design,
+            Self::Fit | Self::Units | Self::Display => true,
+        }
+    }
+
+    fn button(self, ui: &mut egui::Ui, enabled: bool, selected: bool) -> egui::Response {
         let (label, icon) = match self {
             Self::Fit => (tr!("view_controls.camera"), "fit"),
             Self::Snap => (tr!("app.snapping"), "magnet"),
@@ -76,7 +83,8 @@ impl ViewportMenu {
         } else {
             label
         };
-        ui.add(
+        ui.add_enabled(
+            enabled,
             egui::Button::new((icon, icons::dropdown_atom(ink)))
                 .min_size(egui::vec2(if self == Self::Snap { 48. } else { 0. }, 32.))
                 .selected(selected),
@@ -108,14 +116,17 @@ impl ViewportMenus {
                 i.time,
             )
         });
-        let hovered = buttons
-            .iter()
-            .find(|(_, button)| pointer.is_some_and(|p| button.interact_rect.contains(p)));
+        let hovered = buttons.iter().find(|(_, button)| {
+            button.enabled() && pointer.is_some_and(|p| button.interact_rect.contains(p))
+        });
         // Track entry even while pressed or dismissed. Escape and click-to-close must
         // not reopen the menu until the pointer leaves and re-enters the trigger.
         let was_hovered = std::mem::replace(&mut self.hovered, hovered.map(|(menu, _)| *menu));
         let previous = active;
-        let clicked = buttons.iter().find(|(_, button)| button.clicked());
+        active = active.filter(|menu| menu.available_in(app.main_section));
+        let clicked = buttons
+            .iter()
+            .find(|(_, button)| button.enabled() && button.clicked());
         if let Some(&(menu, _)) = clicked {
             // A first click confirms a hover preview. A second click toggles it off.
             active = (self.preview || active != Some(menu)).then_some(menu);
@@ -186,9 +197,13 @@ impl ViewportMenus {
 
 impl BenchUpApp {
     pub(in crate::app) fn viewport_menu_open(&self, ctx: &egui::Context) -> bool {
-        self.tags_menu_open || self.display_menu_open || self.units_menu_open
-            || ctx.data(|d| d.get_temp::<ViewportMenus>(ViewportMenus::id()))
-                .is_some_and(|state| state.transient.is_some())
+        (self.tags_menu_open && ViewportMenu::Tags.available_in(self.main_section))
+            || self.display_menu_open
+            || self.units_menu_open
+            || ctx
+                .data(|d| d.get_temp::<ViewportMenus>(ViewportMenus::id()))
+                .and_then(|state| state.transient)
+                .is_some_and(|menu| menu.available_in(self.main_section))
     }
 
     pub(in crate::app) fn viewport_menus(&mut self, ui: &mut egui::Ui) {
@@ -210,8 +225,10 @@ impl BenchUpApp {
         // Resolve all triggers before drawing a popup so switching in either direction
         // never paints the previous menu underneath the new one.
         let buttons = [Fit, Snap, Paint, Units, Display, Tags].map(|menu| {
-            let selected = active == Some(menu) || (menu == Paint && self.tool == Tool::Paint);
-            let response = menu.button(ui, selected);
+            let enabled = menu.available_in(self.main_section);
+            let selected =
+                enabled && (active == Some(menu) || (menu == Paint && self.tool == Tool::Paint));
+            let response = menu.button(ui, enabled, selected);
             if menu == Fit {
                 ui.separator();
             }

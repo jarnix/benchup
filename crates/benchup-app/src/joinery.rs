@@ -1299,7 +1299,7 @@ impl BenchUpApp {
         }
         // Save the source section before changing either its group or its selection.
         // A marker identifies the destination explicitly, even on a return visit.
-        self.switch_section_selection(MainSection::Joinery, true);
+        self.switch_section_selection(MainSection::Joinery, true, ctx);
         self.navigate_context(parent, ctx);
         self.selected = pair;
         self.show_joinery_editor(ctx, Some(id));
@@ -1434,7 +1434,7 @@ impl BenchUpApp {
     pub(super) fn open_joinery(&mut self, ctx: &egui::Context) {
         let Some(members) = self.selected_fastener_pair(ctx) else { return; };
         let saved = self.saved_joint_for_pair(members);
-        self.switch_section_selection(MainSection::Joinery, true);
+        self.switch_section_selection(MainSection::Joinery, true, ctx);
         self.show_joinery_editor(ctx, saved);
     }
 
