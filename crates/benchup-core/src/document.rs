@@ -655,6 +655,8 @@ pub struct DrawingSheet {
     pub included: bool,
     /// Plan, front, right and isometric views.
     pub views: [bool; 4],
+    /// Back, left and bottom views. Kept separately to preserve the saved `views` array.
+    pub additional_views: [bool; 3],
     pub dimensions: bool,
     pub back_edges: bool,
     /// Model length divided by printed length, or camera fit for each view.
@@ -670,10 +672,17 @@ impl Default for DrawingSheet {
             machining: DrawingMachining::default(),
             included: true,
             views: [true; 4],
+            additional_views: [false; 3],
             dimensions: true,
             back_edges: false,
             scale: None,
         }
+    }
+}
+
+impl DrawingSheet {
+    pub fn has_views(&self) -> bool {
+        self.views.contains(&true) || self.additional_views.contains(&true)
     }
 }
 

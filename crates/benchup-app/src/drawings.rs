@@ -22,7 +22,8 @@ use machining::MachiningNotes;
 mod part_groups;
 use part_groups::PartGroups;
 
-const VIEWS: [usize; 4] = [1, 2, 5, 7];
+// Screenshot view indices in DrawingSheet field order (views, then additional_views).
+const VIEWS: [usize; 7] = [1, 2, 5, 7, 3, 4, 6];
 const MIN_PREVIEW_ZOOM: f32 = 50.;
 const MAX_PREVIEW_ZOOM: f32 = 300.;
 
@@ -218,7 +219,7 @@ impl SheetThumbnails {
         }
         if let Some(&i) = visible.iter().find(|i| !self.pages.contains_key(i)) {
             let Some(sheet) = set.sheets.get(i) else { return };
-            if !sheet.views.contains(&true) {
+            if !sheet.has_views() {
                 self.pages.insert(i, None);
                 ctx.request_repaint();
                 return;
@@ -334,7 +335,8 @@ fn title<'a>(sheet: &'a DrawingSheet, model: &'a Model) -> &'a str {
 }
 fn settings(sheet: &DrawingSheet, prefs: &Preferences) -> Settings {
     let mut views = [false; 8];
-    for (view, on) in VIEWS.into_iter().zip(sheet.views) {
+    let enabled = sheet.views.into_iter().chain(sheet.additional_views);
+    for (view, on) in VIEWS.into_iter().zip(enabled) {
         views[view] = on;
     }
     Settings {
@@ -547,7 +549,7 @@ impl SectionContents<Section> for Sections<'_> {
                 let mut included = set.sheets.iter().filter(|s| s.included).peekable();
                 let valid = included.peek().is_some()
                     && included.all(|s| {
-                        s.views.contains(&true)
+                        s.has_views()
                             && s.object.is_none_or(|id| model.objects.contains_key(&id))
                     });
                 self.export |= workshop_controls::export_pdf_button(ui, self.gpu && valid).clicked();
@@ -684,13 +686,15 @@ impl SectionContents<Section> for Sections<'_> {
                     use crate::inspector_table::{Column, InspectorTable};
                     let mut table =
                         InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
-                    for row in 0..2 {
-                        table.row(ui, ("projection", row), |col, ui| {
-                            let index = row * 2 + col;
-                            ui.control_checkbox(
-                                &mut sheet.views[index],
-                                screenshots::view_labels()[VIEWS[index]],
-                            );
+                    let labels = screenshots::view_labels();
+                    let mut views = VIEWS
+                        .into_iter()
+                        .zip(sheet.views.iter_mut().chain(&mut sheet.additional_views));
+                    for row in 0..VIEWS.len().div_ceil(2) {
+                        table.row(ui, ("projection", row), |_, ui| {
+                            if let Some((view, enabled)) = views.next() {
+                                ui.control_checkbox(enabled, labels[view]);
+                            }
                         });
                     }
                     ui.separator();
@@ -2361,6 +2365,31 @@ mod tests {
     }
 
     #[test]
+    fn drawing_settings_include_additional_projections_and_preserve_legacy_defaults() {
+        let prefs = Preferences::default();
+        let legacy: DrawingSheet =
+            serde_json::from_str(r#"{"views":[false,true,false,false]}"#).unwrap();
+        assert_eq!(legacy.additional_views, [false; 3]);
+        assert_eq!(settings(&legacy, &prefs).selected(), vec![2]);
+        assert_eq!(
+            settings(&DrawingSheet::default(), &prefs).selected(),
+            vec![1, 2, 5, 7]
+        );
+
+        let mut sheet = DrawingSheet {
+            views: [false; 4],
+            ..legacy
+        };
+        assert!(!sheet.has_views());
+        for (index, projection) in [3, 4, 6].into_iter().enumerate() {
+            sheet.additional_views[index] = true;
+            assert!(sheet.has_views());
+            assert_eq!(settings(&sheet, &prefs).selected(), vec![projection]);
+            sheet.additional_views[index] = false;
+        }
+    }
+
+    #[test]
     fn drawings_preserve_part_sheets_in_project_and_checkpoint() {
         let mut doc = Document::default();
         let edge = doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
@@ -2374,6 +2403,7 @@ mod tests {
             object: Some(part),
             machining: DrawingMachining { joinery: true, shaping: false },
             views: [false, true, false, false],
+            additional_views: [true, false, true],
             scale: Some(10),
             ..Default::default()
         };
@@ -2386,6 +2416,10 @@ mod tests {
         );
         let checkpoint = serde_json::to_value(doc.checkpoint(&doc.model, &doc.history)).unwrap();
         assert_eq!(checkpoint["metadata"]["drawings"]["designer"], "Léa");
+        assert_eq!(
+            checkpoint["metadata"]["drawings"]["sheets"][1],
+            serde_json::to_value(&sheet).unwrap()
+        );
         let legacy = {
             let mut json = serde_json::to_value(&doc).unwrap();
             json.as_object_mut().unwrap().remove("drawings");
@@ -2402,7 +2436,7 @@ mod tests {
         assert!(doc.model.dimensions.is_empty());
         assert_eq!(
             settings(&sheet, &Preferences::default()).selected(),
-            vec![2]
+            vec![2, 3, 6]
         );
         assert!(
             source(

@@ -1221,6 +1221,18 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     h.click(text_position(&output,tr!("screenshots.front")));
     assert!(!h.app.doc.drawings.sheets[1].views[1]);
     assert!(h.app.doc.drawings.sheets[0].views[1]);
+    for label in [
+        tr!("screenshots.back"),
+        tr!("screenshots.left"),
+        tr!("screenshots.bottom"),
+    ] {
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let position = text_position(&output, label);
+        assert!(position.x > h.size.x / 2.);
+        h.click(position);
+    }
+    assert_eq!(h.app.doc.drawings.sheets[1].additional_views, [true; 3]);
+    assert_eq!(h.app.doc.drawings.sheets[0].additional_views, [false; 3]);
     let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Walnut stile"));
     h.click(remove);
     assert_eq!(h.app.doc.drawings.sheets.len(),1);
