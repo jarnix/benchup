@@ -269,8 +269,16 @@ fn import_surfaces(model: &Model, frame: Frame) -> Result<Vec<Polygon>, &'static
         .values()
         .flat_map(|f| {
             model.face_triangles(f).into_iter().filter_map(move |t| {
+                let vertices = t.map(|p| frame.local(p));
+                // Triangulating a clipped face can leave a sliver whose tip
+                // falls on its opposite edge at the stitching tolerance.
+                // Keep its boundary points for stitching, without importing
+                // a triangle that would traverse the same edge twice.
+                if faces::min_altitude(vertices[0], vertices[1], vertices[2]) <= frame.epsilon {
+                    return None;
+                }
                 Polygon::new(
-                    t.into_iter().map(|p| frame.local(p)).collect(),
+                    vertices.to_vec(),
                     model.face_colors.get(&f.id).copied(),
                     frame.epsilon,
                 )

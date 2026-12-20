@@ -760,12 +760,39 @@ fn cutter(
     if settings.profile != Profile::Groove {
         ring.push(DVec2::new(left, start.y * scale));
     }
-    // Profile coordinates are monotone, so both caps can be triangulated
-    // from the lower left. Extend just beyond the source ends to avoid
-    // coplanar cutter caps on square stock.
-    let (a, b) = (a - tangent * pad, b + tangent * pad);
-    let near: Vec<_> = ring.iter().map(|p| a + u * p.x + v * p.y).collect();
-    let far: Vec<_> = ring.iter().map(|p| b + u * p.x + v * p.y).collect();
+    let offsets: Vec<_> = ring.iter().map(|p| u * p.x + v * p.y).collect();
+    // An angled end face can extend beyond the picked edge inside the cutter
+    // footprint. Clear that face so the roundover runs out through the stock.
+    // Only extend through a supporting plane, which leaves split or stopped
+    // edges bounded by their original endpoints.
+    let cap = |end: DVec3, outward: DVec3| {
+        let extension = surfaces
+            .iter()
+            .filter_map(|face| {
+                let slope = face.normal.dot(outward);
+                if slope <= 1e-7
+                    || !on_polygon(face, end, eps)
+                    || surfaces
+                        .iter()
+                        .flat_map(|p| &p.vertices)
+                        .any(|p| face.normal.dot(*p) - face.w > eps)
+                {
+                    return None;
+                }
+                let reach = offsets
+                    .iter()
+                    .map(|offset| -face.normal.dot(*offset))
+                    .fold(0., f64::max);
+                Some(reach / slope)
+            })
+            .min_by(f64::total_cmp)
+            .unwrap_or(0.);
+        end + outward * (extension + pad)
+    };
+    let a = cap(a, -tangent);
+    let b = cap(b, tangent);
+    let near: Vec<_> = offsets.iter().map(|offset| a + *offset).collect();
+    let far: Vec<_> = offsets.iter().map(|offset| b + *offset).collect();
     let flip = u.cross(v).dot(tangent) < 0.;
     let mut result = Vec::new();
     let mut add = |mut ring: Vec<_>| {
@@ -775,6 +802,7 @@ fn cutter(
         result.push(Polygon::new(ring, first.color, eps).ok_or(tr!("router.profile_too_small"))?);
         Ok::<_, &'static str>(())
     };
+    // The profile is monotone, so triangulate both caps from the lower left.
     for i in 1..near.len() - 1 {
         add(vec![near[0], near[i + 1], near[i]])?;
         add(vec![far[0], far[i], far[i + 1]])?;

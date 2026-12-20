@@ -171,6 +171,47 @@ fn add_profile_routes_edges_between_named_faces() {
 }
 
 #[test]
+fn roundover_reaches_the_sloped_end_of_the_wine_rack_side() {
+    let mut model = crate::files::decode(include_bytes!("../../../assets/start/wine-rack.bup"))
+        .unwrap()
+        .model;
+    let mut env = ToolEnv::default();
+    let (side, edge) = (97, 88);
+    let joined = model.evaluate_joinery();
+    assert!(joined.errors.is_empty(), "{:?}", joined.errors);
+    let volume = joined.model.solid_volume(side).unwrap();
+
+    let result = ok(
+        &mut model,
+        &mut env,
+        "add_profile",
+        json!({"id": side, "edges": [edge], "profile": "roundover", "width_mm": 5}),
+    );
+    assert_eq!(result["edges"], json!([edge]));
+    let machined = model.evaluate_joinery();
+    assert!(machined.errors.is_empty(), "{:?}", machined.errors);
+    machined.model.validate().unwrap();
+    assert_eq!(
+        machined.model.connections.len(),
+        joined.model.connections.len()
+    );
+    let finished = machined.model.solid_volume(side).unwrap();
+    assert!(finished > 0. && finished < volume);
+    // The selected edge starts at y = 22 mm. The curved surface should meet the
+    // sloped end face below that mark, where the panel extends farther forward.
+    assert!(
+        machined
+            .model
+            .routing_appearance
+            .faces
+            .iter()
+            .flat_map(|id| &machined.model.faces[id].vertices)
+            .map(|id| machined.model.vertices[id].position)
+            .any(|p| p.y < 0.021 && (p.z - p.y - 0.228).abs() < 1e-7)
+    );
+}
+
+#[test]
 fn joints_can_be_trimmed_and_changed_and_report_their_geometry() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
     let (left, _right, shelf, j1, _j2) = carcass(&mut model, &mut env);
