@@ -117,6 +117,9 @@ pub(crate) struct MaterialRequirement {
     pub quantity: usize,
     pub parts: usize,
     pub excluded: usize,
+    /// Area of blanks placed in the stock actually purchased, in square metres.
+    pub used_area: f64,
+    pub bought_area: f64,
 }
 
 // Both the estimate and PDF must pack identical marks in identical order.
@@ -436,6 +439,8 @@ impl CuttingPlan {
                 quantity: section.sheets(),
                 parts: section.rows.iter().map(|row| row.quantity).sum(),
                 excluded: section.excluded(),
+                used_area: section.used_area(),
+                bought_area: section.sheets() as f64 * section.sheet_area(),
                 material_id: section.material_id,
                 material: section.material,
             })

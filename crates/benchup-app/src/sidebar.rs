@@ -88,6 +88,7 @@ pub(super) struct InspectorPreferences {
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
     estimate_pricing: time_estimates::Pricing,
+    estimate_category: time_estimates::BreakdownCategory,
     quote_options: time_estimates::QuoteOptions,
     estimate_quote: bool,
     finish_product_filters: std::collections::BTreeMap<String, String>,
@@ -190,6 +191,7 @@ impl Default for InspectorPreferences {
             joinery_rates: Default::default(),
             router_rates: Default::default(),
             estimate_pricing: Default::default(),
+            estimate_category: Default::default(),
             quote_options: Default::default(),
             estimate_quote: false,
             finish_product_filters: Default::default(),
@@ -1401,7 +1403,6 @@ pub(super) fn set_section_open(ctx: &egui::Context, key: &str, open: bool) {
 
 impl BenchUpApp {
     pub(super) fn request_outliner_search(&mut self, ctx: &egui::Context) {
-        self.inspector = true;
         let (key, search_id) = match self.main_section {
             MainSection::Joinery => (joinery_stage::JoinerySection::Joints.key(), "joinery_stage/search"),
             MainSection::Shaping => (
@@ -1411,9 +1412,10 @@ impl BenchUpApp {
             MainSection::CutList => (cut_list_stage::CutListSection::Parts.key(), OUTLINER_SEARCH_ID),
             MainSection::Plan => (plan_stage::Section::Steps.key(), plan_stage::SEARCH_ID),
             MainSection::Drawings => (drawings::Section::Sheets.key(), drawings::SEARCH_ID),
-            MainSection::Estimate => (estimate_stage::Section::Parts.key(), OUTLINER_SEARCH_ID),
+            MainSection::Estimate => return,
             _ => (InspectorSection::Outliner.key(), OUTLINER_SEARCH_ID),
         };
+        self.inspector = true;
         self.focus_outliner_search = search_id == OUTLINER_SEARCH_ID;
         set_section_open(ctx, key, true);
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique(search_id)));
@@ -1570,6 +1572,7 @@ impl BenchUpApp {
         self.router_rates = preferences.router_rates;
         self.estimate_pricing = preferences.estimate_pricing;
         self.estimate_pricing.sanitize();
+        self.estimate_category = preferences.estimate_category;
         self.quote_options = preferences.quote_options;
         self.estimate_quote = preferences.estimate_quote;
         self.router_rates.sanitize();
@@ -1763,6 +1766,7 @@ impl BenchUpApp {
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
             estimate_pricing: self.estimate_pricing,
+            estimate_category: self.estimate_category,
             quote_options: self.quote_options,
             estimate_quote: self.estimate_quote,
             finish_product_filters: self.finish_product_filters.clone(),
@@ -5351,7 +5355,9 @@ mod preference_tests {
         app.time_estimates.sanding_after_varnish = vec![false, true, false, true, false, true];
         app.estimate_quote = true;
         app.quote_options = serde_json::from_str(r#"{"image":false,"single":true}"#).unwrap();
-        app.estimate_pricing = serde_json::from_str(r#"{"hourly":42.0,"markup":20.0,"vat":5.0}"#).unwrap();
+        app.estimate_pricing = serde_json::from_str(r#"{"hourly":42.0,"markup":20.0,"vat":5.0,"rounding":10}"#).unwrap();
+        app.estimate_category = time_estimates::BreakdownCategory::Router;
+        app.general_settings.stock.currency = "EUR".into();
         app.router_rates = time_estimates::RouterRates { setup_minutes: 3.5, minutes_per_meter: 2.25 };
         app.joinery_rates.set_minutes(JointKind::Dovetail, 31.5);
         app.joinery_rates.set_minutes(JointKind::Rabbet, 0.);
@@ -5383,6 +5389,7 @@ mod preference_tests {
             ("time_estimates_stain", true),
             ("time_estimates_varnish", false),
             ("time_estimates_material_cost", true),
+            ("estimate_stage/quote_details", true),
             (time_estimates::JOINERY_SECTION_KEY, false),
             (time_estimates::ROUTER_SECTION_KEY, true),
         ];
@@ -5403,6 +5410,8 @@ mod preference_tests {
         assert!(restored.estimate_quote);
         assert_eq!(restored.quote_options, app.quote_options);
         assert_eq!(restored.estimate_pricing, app.estimate_pricing);
+        assert_eq!(restored.estimate_category, app.estimate_category);
+        assert_eq!(restored.general_settings.stock.currency, "EUR");
         assert_eq!(restored.router_rates, app.router_rates);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Dovetail), 31.5);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Rabbet), 0.);
@@ -5436,6 +5445,7 @@ mod preference_tests {
         assert_eq!(old.time_estimates, time_estimates::Settings::default());
         assert!(!old.estimate_quote);
         assert_eq!(old.estimate_pricing, Default::default());
+        assert_eq!(old.estimate_category, time_estimates::BreakdownCategory::Materials);
         assert_eq!(old.router_rates, time_estimates::RouterRates::default());
         assert_eq!(
             JointKind::ALL.map(|kind| old.joinery_rates.minutes(kind)),
@@ -6539,13 +6549,19 @@ fn inspector_header(
     ui: &egui::Ui,
     rect: Rect,
     title: &str,
-    count: Option<usize>,
     id: egui::Id,
     state: Option<&mut egui::collapsing_header::CollapsingState>,
-    action: InspectorHeaderAction,
-    compact: bool,
+    style: SectionStyle<'_>,
     sticky: bool,
 ) -> egui::Response {
+    let SectionStyle {
+        action,
+        count,
+        note,
+        compact,
+        divider,
+        ..
+    } = style;
     let colors = Palette::for_ui(ui);
     let sense = if sticky {
         Sense::click_and_drag()
@@ -6628,19 +6644,26 @@ fn inspector_header(
         .variation(b"wght", 600.)
         .extra_letter_spacing(if compact { 0.5 } else { 0. });
     let secondary = crate::theme::PartsTextColors::for_ui(ui);
-    if compact && count.is_some() {
+    if divider || (compact && count.is_some()) {
         painter.hline(rect.x_range(), rect.top(), Stroke::new(1., colors.border));
     }
-    let count_color = if compact { secondary.muted } else { secondary.faint };
-    let count_galley = count.map(|count| {
+    let detail_color = if compact || note.is_some() {
+        secondary.muted
+    } else {
+        secondary.faint
+    };
+    let detail = note
+        .map(str::to_owned)
+        .or_else(|| count.map(|count| count.to_string()));
+    let detail_galley = detail.map(|detail| {
         painter.layout_no_wrap(
-            count.to_string(),
+            detail,
             if compact {
                 font
             } else {
                 egui::TextStyle::Small.resolve(ui.style())
             },
-            count_color,
+            detail_color,
         )
     });
     let galley = egui::WidgetText::from(title).into_galley(
@@ -6648,25 +6671,25 @@ fn inspector_header(
         Some(egui::TextWrapMode::Truncate),
         (title_right
             - title_left
-            - count_galley
+            - detail_galley
                 .as_ref()
                 .map_or(0., |count| count.size().x + 6.))
         .max(0.),
         egui::TextStyle::Button,
     );
-    if let Some(count) = count_galley {
-        let count_left = if compact {
-            title_right - count.size().x
+    if let Some(detail) = detail_galley {
+        let detail_left = if compact || note.is_some() {
+            title_right - detail.size().x
         } else {
             title_left + galley.size().x + 6.
         };
-        let position = egui::pos2(count_left, rect.center().y - count.size().y * 0.5);
+        let position = egui::pos2(detail_left, rect.center().y - detail.size().y * 0.5);
         painter
             .with_clip_rect(
                 Rect::from_min_max(rect.min, egui::pos2(title_right, rect.bottom()))
                     .intersect(ui.clip_rect()),
             )
-            .galley(position, count, count_color);
+            .galley(position, detail, detail_color);
     }
     painter.galley(
         egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
@@ -6707,11 +6730,17 @@ pub(super) fn inspector_section_with_remove(
             ui,
             rect,
             title,
-            None,
             id,
             Some(&mut state),
-            InspectorHeaderAction::BeforeChevron,
-            false,
+            SectionStyle {
+                default_open: true,
+                action: InspectorHeaderAction::BeforeChevron,
+                count: None,
+                note: None,
+                compact: false,
+                divider: false,
+                flush: false,
+            },
             false,
         );
         let remove_rect = inspector_header_action_rect(rect, HEADER_ACTION_SIZE);
@@ -6773,7 +6802,9 @@ fn inspector_section_sized<R>(
             _ => InspectorHeaderAction::None,
         },
         count,
+        note: None,
         compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
+        divider: false,
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
@@ -6781,11 +6812,13 @@ fn inspector_section_sized<R>(
 
 /// How a sidebar section's header and body are drawn.
 #[derive(Clone, Copy)]
-struct SectionStyle {
+struct SectionStyle<'a> {
     default_open: bool,
     action: InspectorHeaderAction,
     count: Option<usize>,
+    note: Option<&'a str>,
     compact: bool,
+    divider: bool,
     /// Uses tighter spacing for lists that draw their own rows.
     flush: bool,
 }
@@ -6794,17 +6827,16 @@ fn inspector_section_styled<R>(
     ui: &mut egui::Ui,
     title: &str,
     key: &'static str,
-    style: SectionStyle,
+    style: SectionStyle<'_>,
     fill_height: Option<f32>,
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
     let SectionStyle {
         default_open,
-        action,
-        count,
         compact,
         flush,
+        ..
     } = style;
     let id = ui.make_persistent_id(key);
     // A lone section fills its pane without changing its saved disclosure.
@@ -6872,11 +6904,9 @@ fn inspector_section_styled<R>(
                 &header_ui,
                 rect,
                 title,
-                count,
                 id,
                 state.as_mut(),
-                action,
-                compact,
+                style,
                 true,
             );
             if let Some(state) = &state {
@@ -6888,11 +6918,9 @@ fn inspector_section_styled<R>(
                 ui,
                 natural_rect,
                 title,
-                count,
                 id,
                 state.as_mut(),
-                action,
-                compact,
+                style,
                 false,
             );
             show_body(ui, state.as_mut());

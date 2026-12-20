@@ -76,7 +76,7 @@ impl Palette {
         Self::new(p.ctx().global_style().visuals.dark_mode)
     }
 
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         if dark {
             Self {
                 ink: Color32::from_rgb(229, 234, 226),

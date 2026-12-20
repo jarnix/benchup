@@ -29,7 +29,7 @@ type WoodMaterials =
 
 #[path = "estimate_dashboard.rs"]
 mod dashboard;
-pub(super) use dashboard::{Pricing, QuoteOptions, QuoteRender};
+pub(super) use dashboard::{BreakdownCategory, Pricing, QuoteOptions, QuoteRender};
 
 pub(super) use benchup_core::surface_treatment::{Duration, Settings, Step};
 

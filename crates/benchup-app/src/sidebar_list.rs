@@ -73,7 +73,9 @@ impl<H: ?Sized> SidebarList<H> {
             default_open: section.default_open(),
             action: InspectorHeaderAction::None,
             count: self.total,
+            note: None,
             compact: false,
+            divider: false,
             flush: true,
         };
         let mut body_visible = false;

@@ -72,6 +72,9 @@ pub(in super::super) trait DockSection:
     fn compact(self) -> bool {
         false
     }
+    fn header_divider(self) -> bool {
+        false
+    }
     /// Whether the body spans the full width, for lists that draw their own rows.
     fn flush_body(self) -> bool {
         false
@@ -107,6 +110,10 @@ pub(in super::super) trait SectionContents<S: DockSection> {
     fn section_footer(&mut self, _ui: &mut egui::Ui, _side: InspectorSide) {}
 
     fn section_count(&self, _section: S) -> Option<usize> {
+        None
+    }
+
+    fn section_header_note(&mut self, _ctx: &egui::Context, _section: S) -> Option<String> {
         None
     }
 
@@ -1240,11 +1247,14 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
     }
     let background = floating.then(|| panel_ui.painter().add(egui::Shape::Noop));
     let list = host.sidebar_list(section);
+    let note = host.section_header_note(ui.ctx(), section);
     let style = SectionStyle {
         default_open: section.default_open(),
         action: list.as_ref().map_or_else(|| section.header_action(), |list| list.controls),
         count: list.as_ref().map_or_else(|| host.section_count(section), |list| list.total),
+        note: note.as_deref(),
         compact: section.compact(),
+        divider: section.header_divider(),
         flush: list.is_some() || section.flush_body(),
     };
     let context_title = host.context_title(section);

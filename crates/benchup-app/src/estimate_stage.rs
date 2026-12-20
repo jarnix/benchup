@@ -1,12 +1,14 @@
-//! The existing time and cost report, scoped by Estimate's own Parts selection.
+//! Dockable navigation, pricing and quote controls for the Estimate stage.
 use super::*;
 use sidebar::{
     DockSection, InspectorHeaderAction, InspectorSection, InspectorSide, SectionContents,
 };
+use time_estimates::BreakdownCategory;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Section {
+    // Retained for saved sidebar layouts.
     Parts,
     Materials,
     Pricing,
@@ -18,7 +20,6 @@ pub(super) enum Section {
 impl Section {
     fn inspector(self) -> Option<InspectorSection> {
         match self {
-            Self::Parts => Some(InspectorSection::Outliner),
             Self::Materials => Some(InspectorSection::MaterialEstimate),
             _ => None,
         }
@@ -26,7 +27,7 @@ impl Section {
 }
 
 impl DockSection for Section {
-    type Visibility = bool;
+    type Visibility = ();
     const SECTIONS: &'static [Self] = &[
         Self::Parts,
         Self::Materials,
@@ -58,12 +59,13 @@ impl DockSection for Section {
             Self::Quote => tr!("estimate_page.quote"),
             Self::Totals => tr!("quote.totals"),
             Self::Breakdown => tr!("estimate_page.breakdown"),
-            _ => DockSection::title(self.inspector().unwrap()),
+            Self::Materials => DockSection::title(InspectorSection::MaterialEstimate),
+            Self::Parts => DockSection::title(InspectorSection::Outliner),
         }
     }
 
     fn default_open(self) -> bool {
-        true
+        !matches!(self, Self::Parts | Self::Materials)
     }
 
     fn default_side(self) -> InspectorSide {
@@ -73,12 +75,20 @@ impl DockSection for Section {
         }
     }
 
-    fn visible(self, quote: bool) -> bool {
-        match self {
-            Self::Parts => true,
-            Self::Materials => !quote,
-            _ => quote,
-        }
+    fn compact(self) -> bool {
+        self != Self::Breakdown
+    }
+
+    fn header_divider(self) -> bool {
+        matches!(self, Self::Pricing | Self::Quote | Self::Totals)
+    }
+
+    fn visible(self, _: ()) -> bool {
+        self != Self::Parts
+    }
+
+    fn fills_pane(self) -> bool {
+        self != Self::Breakdown
     }
 
     fn scroll_key(side: InspectorSide) -> &'static str {
@@ -94,57 +104,57 @@ impl DockSection for Section {
     }
 
     fn flush_body(self) -> bool {
-        self.inspector().is_some_and(|s| s.flush_body())
+        self == Self::Breakdown || self.inspector().is_some_and(|s| s.flush_body())
     }
 }
 
-struct Sections<'a>(&'a mut BenchUpApp);
+struct Sections<'a> {
+    app: &'a mut BenchUpApp,
+    reveal: Option<BreakdownCategory>,
+}
 
 impl SectionContents<Section> for Sections<'_> {
-    fn stage_visibility(&self) -> bool {
-        self.0.estimate_quote
-    }
-
-    fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
-        (section == Section::Parts).then(|| {
-            sidebar::SidebarList::new(
-                section,
-                self.0.doc.model.objects.len(),
-                |host: &mut Self| host.0.parts_search_input(),
-            )
-        })
+    fn section_header_note(&mut self, ctx: &egui::Context, section: Section) -> Option<String> {
+        (section == Section::Breakdown).then(|| self.app.estimate_labour_time(ctx))
     }
 
     fn section_contents(&mut self, ui: &mut egui::Ui, section: Section, fill_pane: bool) {
         if let Some(inspector) = section.inspector() {
-            self.0.section_contents(ui, inspector, fill_pane);
-        } else {
-            self.0.quote_sidebar(ui, section);
-        }
-    }
-
-    fn has_footer(&self, side: InspectorSide) -> bool {
-        side == InspectorSide::Right
-    }
-
-    fn section_footer(&mut self, ui: &mut egui::Ui, _side: InspectorSide) {
-        if workshop_controls::export_pdf_button(
-            ui,
-            !self.0.project.blocked() && (!self.0.estimate_quote || self.0.quote_export_ready()),
-        )
-        .clicked()
-        {
-            if self.0.estimate_quote {
-                self.0.export_quote(ui.ctx());
-            } else {
-                self.0.export_time_estimates(ui.ctx());
+            self.app.section_contents(ui, inspector, fill_pane);
+        } else if section == Section::Breakdown {
+            if let Some(category) = self.app.estimate_breakdown_sidebar(ui) {
+                self.app.estimate_category = category;
+                self.app.estimate_quote = false;
+                self.reveal = Some(category);
             }
+        } else {
+            self.app.quote_sidebar(ui, section);
         }
     }
 
     fn section_header_action(&mut self, ui: &mut egui::Ui, section: Section, rect: Rect) {
         if let Some(inspector) = section.inspector() {
-            self.0.section_header_action(ui, inspector, rect);
+            self.app.section_header_action(ui, inspector, rect);
+        }
+    }
+
+    fn has_footer(&self, _side: InspectorSide) -> bool {
+        true
+    }
+
+    fn section_footer(&mut self, ui: &mut egui::Ui, side: InspectorSide) {
+        if side == InspectorSide::Left {
+            self.app.estimate_labour_footer(ui);
+            return;
+        }
+        let quote = self.app.estimate_quote;
+        let ready = !self.app.project.blocked() && (!quote || self.app.quote_export_ready());
+        if workshop_controls::export_pdf_button(ui, ready).clicked() {
+            if quote {
+                self.app.export_quote(ui.ctx());
+            } else {
+                self.app.export_time_estimates(ui.ctx());
+            }
         }
     }
 }
@@ -157,10 +167,15 @@ impl BenchUpApp {
         }
         let mut layout = std::mem::take(&mut self.estimate_sidebar);
         let mut widths = [self.left_inspector_width, self.inspector_width];
-        layout.show_stage_sidebars(ui, &mut widths, 360., &mut Sections(self));
+        let mut sections = Sections {
+            app: self,
+            reveal: None,
+        };
+        layout.show_stage_sidebars(ui, &mut widths, 360., &mut sections);
+        let reveal = sections.reveal;
         self.estimate_sidebar = layout;
         [self.left_inspector_width, self.inspector_width] = widths;
 
-        self.estimate_dashboard(ui);
+        self.estimate_dashboard(ui, reveal);
     }
 }

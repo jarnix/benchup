@@ -14,6 +14,7 @@ pub(in crate::app) struct Pricing {
     hourly: Option<f64>,
     markup: f64,
     vat: f64,
+    rounding: u8,
 }
 
 pub(super) struct Totals {
@@ -23,6 +24,8 @@ pub(super) struct Totals {
 }
 
 impl Pricing {
+    const ROUNDING_STEPS: [u8; 5] = [0, 1, 5, 10, 50];
+
     pub(in crate::app) fn sanitize(&mut self) {
         self.hourly = self
             .hourly
@@ -35,6 +38,9 @@ impl Pricing {
                 0.
             };
         }
+        if !Self::ROUNDING_STEPS.contains(&self.rounding) {
+            self.rounding = 0;
+        }
     }
 
     pub(super) fn totals(self, materials: f64, minutes: f64, partial: bool) -> Totals {
@@ -46,7 +52,15 @@ impl Pricing {
         let cost = labour
             .map(|v| v + materials)
             .filter(|v| !partial && v.is_finite());
-        let net = cost.map(|v| v * (1. + self.markup / 100.));
+        let net = cost.map(|v| {
+            let price = v * (1. + self.markup / 100.);
+            if self.rounding == 0 {
+                price
+            } else {
+                let step = f64::from(self.rounding);
+                (price / step).round() * step
+            }
+        });
         let gross = net.map(|v| v * (1. + self.vat / 100.));
         Totals { cost, net, gross }
     }
@@ -81,30 +95,21 @@ struct Paper {
     line: Color32,
     ink: Color32,
     muted: Color32,
-    faint: Color32,
+    accent: Color32,
+    hovered: Color32,
 }
 
 impl Paper {
     fn new(dark: bool) -> Self {
-        let rgb = Color32::from_rgb;
-        if dark {
-            Self {
-                bg: rgb(25, 24, 20),
-                panel: rgb(34, 33, 28),
-                line: rgb(52, 50, 43),
-                ink: rgb(236, 231, 220),
-                muted: rgb(170, 164, 151),
-                faint: rgb(148, 142, 129),
-            }
-        } else {
-            Self {
-                bg: rgb(245, 244, 241),
-                panel: Color32::WHITE,
-                line: rgb(232, 229, 223),
-                ink: rgb(29, 33, 38),
-                muted: rgb(111, 116, 123),
-                faint: rgb(154, 160, 166),
-            }
+        let colors = Palette::new(dark);
+        Self {
+            bg: if dark { colors.paper } else { colors.canvas },
+            panel: colors.surface,
+            line: colors.border,
+            ink: colors.ink,
+            muted: colors.muted,
+            accent: colors.accent,
+            hovered: colors.hovered,
         }
     }
 
@@ -131,7 +136,7 @@ impl Paper {
         ui.label(
             weighted(ui, text.to_uppercase(), 11., 600.)
                 .strong()
-                .color(self.faint),
+                .color(self.muted),
         );
     }
 }
@@ -141,6 +146,47 @@ const JOINT: Color32 = Color32::from_rgb(196, 106, 74);
 const ROUTE: Color32 = Color32::from_rgb(154, 134, 194);
 const SAND: Color32 = Color32::from_rgb(214, 179, 92);
 const FINISH: Color32 = Color32::from_rgb(111, 156, 120);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::app) enum BreakdownCategory {
+    #[default]
+    Materials,
+    Joinery,
+    Router,
+    Sanding,
+    Finishing,
+}
+
+impl BreakdownCategory {
+    const OPERATIONS: [Self; 4] = [Self::Joinery, Self::Router, Self::Sanding, Self::Finishing];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Materials => tr!("estimate_page.materials"),
+            Self::Joinery => tr!("app.main_section.joinery"),
+            Self::Router => tr!("router.router"),
+            Self::Sanding => tr!("time_estimates.sanding"),
+            Self::Finishing => tr!("time_estimates.finishing"),
+        }
+    }
+
+    fn color(self) -> Color32 {
+        match self {
+            Self::Materials => STOCK,
+            Self::Joinery => JOINT,
+            Self::Router => ROUTE,
+            Self::Sanding => SAND,
+            Self::Finishing => FINISH,
+        }
+    }
+
+    fn reveal(self, ui: &Ui, target: Option<Self>, rect: Rect) {
+        if target == Some(self) {
+            ui.scroll_to_rect(rect, Some(Align::Min));
+        }
+    }
+}
 
 struct StockLine {
     name: String,
@@ -160,6 +206,8 @@ struct Data {
     area: String,
     glue: String,
     issue: Option<String>,
+    /// Share of purchased area left over for solid wood and sheet goods.
+    waste: [Option<f64>; 2],
 }
 
 impl Data {
@@ -193,6 +241,8 @@ impl Data {
         let mut partial = finishes.iter().any(|row| row.amount.is_none());
         let mut issue = None;
         let mut stocks = Vec::new();
+        let mut used = [0.; 2];
+        let mut bought = [0.; 2];
         match app
             .estimate_cache
             .materials(model, &app.selected, app.project.cutting_plan_layout)
@@ -207,12 +257,23 @@ impl Data {
                 }
                 for row in &plan.requirements {
                     let price = catalog.wood_price(row.material_id, &row.material);
-                    let index = price.and_then(|_| {
-                        catalog
-                            .wood
-                            .iter()
-                            .position(|s| Some(s.id) == row.material_id)
-                    });
+                    let stock = catalog
+                        .wood
+                        .iter()
+                        .position(|s| Some(s.id) == row.material_id);
+                    if let Some(bucket) = stock.and_then(|i| match catalog.wood[i].wood_type {
+                        stock_settings::WoodType::SolidWood => Some(0),
+                        stock_settings::WoodType::Plywood
+                        | stock_settings::WoodType::Mdf
+                        | stock_settings::WoodType::Particleboard
+                        | stock_settings::WoodType::Osb
+                        | stock_settings::WoodType::Hardboard
+                        | stock_settings::WoodType::Veneer => Some(1),
+                        _ => None,
+                    }) {
+                        used[bucket] += row.used_area;
+                        bought[bucket] += row.bought_area;
+                    }
                     materials += price.unwrap_or_default() * row.quantity as f64;
                     partial |= price.is_none() || row.excluded > 0;
                     stocks.push(StockLine {
@@ -220,7 +281,7 @@ impl Data {
                         dimensions: row.material.dimensions,
                         count: row.quantity,
                         price,
-                        index,
+                        index: price.and(stock),
                         excluded: row.excluded,
                     });
                 }
@@ -237,6 +298,9 @@ impl Data {
             materials,
             partial,
             issue,
+            waste: std::array::from_fn(|i| {
+                (bought[i] > 0.).then(|| ((1. - used[i] / bought[i]) * 100.).clamp(0., 100.))
+            }),
             area: app.doc.display.units.format_area(area),
             glue: glue_area_value(app.estimate_cache.glue_area(model, &app.selected)),
         }
@@ -252,16 +316,16 @@ impl Data {
                 finishing += d.work;
             }
         }
-        [
-            (
-                tr!("app.main_section.joinery"),
-                JOINT,
-                self.time.joinery_work,
-            ),
-            (tr!("router.router"), ROUTE, self.time.router_work),
-            (tr!("time_estimates.sanding"), SAND, sanding),
-            (tr!("time_estimates.finishing"), FINISH, finishing),
-        ]
+        let work = [
+            self.time.joinery_work,
+            self.time.router_work,
+            sanding,
+            finishing,
+        ];
+        std::array::from_fn(|i| {
+            let category = BreakdownCategory::OPERATIONS[i];
+            (category.label(), category.color(), work[i])
+        })
     }
 }
 
@@ -277,14 +341,16 @@ fn dot(ui: &mut Ui, color: Color32) {
     ui.painter().rect_filled(r, 3., color);
 }
 
-fn heading(ui: &mut Ui, paper: Paper, name: &str, color: Color32, total: &str) {
+fn heading(ui: &mut Ui, paper: Paper, name: &str, color: Color32, total: &str) -> Rect {
     ui.horizontal_wrapped(|ui| {
         dot(ui, color);
         ui.label(weighted(ui, name, 15., 700.));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(weighted(ui, total, 13., 600.).color(paper.ink));
         });
-    });
+    })
+    .response
+    .rect
 }
 
 fn kpis(ui: &mut Ui, p: Paper, values: [(&str, String, String); 4]) {
@@ -363,13 +429,7 @@ fn stage_panel(ui: &mut Ui, p: Paper, data: &Data, curr: &str) {
         p.caption(ui, tr!("estimate_page.drivers"));
         let driver = |ui: &mut Ui, percent: f64, note: String| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(weighted(ui, format!("{percent:.0} %"), 13., 600.).color(
-                    if ui.visuals().dark_mode {
-                        Color32::from_rgb(255, 132, 115)
-                    } else {
-                        Color32::from_rgb(198, 57, 43)
-                    },
-                ));
+                ui.label(weighted(ui, format!("{percent:.0} %"), 13., 600.).color(p.accent));
                 ui.label(note);
             });
         };
@@ -465,7 +525,13 @@ fn table<T, const N: usize>(
     });
 }
 
-fn material_table(ui: &mut Ui, p: Paper, d: &Data, catalog: &mut stock_settings::Settings) {
+fn material_table(
+    ui: &mut Ui,
+    p: Paper,
+    d: &Data,
+    catalog: &mut stock_settings::Settings,
+    reveal: Option<BreakdownCategory>,
+) {
     let curr = catalog.currency.clone();
     let total: f64 = d
         .stocks
@@ -477,13 +543,14 @@ fn material_table(ui: &mut Ui, p: Paper, d: &Data, catalog: &mut stock_settings:
     } else {
         ""
     };
-    heading(
+    let heading_rect = heading(
         ui,
         p,
         tr!("estimate_pdf.materials"),
         STOCK,
         &format!("{}{suffix}", money(&curr, Some(total))),
     );
+    BreakdownCategory::Materials.reveal(ui, reveal, heading_rect);
     let unit_price = tr!("estimate_pdf.unit_price", currency::code(&curr));
     let columns = [
         (tr!("time_estimates.item"), 0.44),
@@ -581,16 +648,23 @@ fn stage_cost(curr: &str, pricing: Pricing, mins: f64) -> String {
     }
 }
 
-fn operations(ui: &mut Ui, p: Paper, app: &mut BenchUpApp, d: &Data) {
+fn operations(
+    ui: &mut Ui,
+    p: Paper,
+    app: &mut BenchUpApp,
+    d: &Data,
+    reveal: Option<BreakdownCategory>,
+) {
     let curr = &app.general_settings.stock.currency;
     let pricing = app.estimate_pricing;
-    heading(
+    let heading_rect = heading(
         ui,
         p,
         tr!("time_estimates.joinery_whole_project"),
         JOINT,
         &stage_cost(curr, pricing, d.time.joinery_work),
     );
+    BreakdownCategory::Joinery.reveal(ui, reveal, heading_rect);
     table(
         ui,
         p,
@@ -644,13 +718,14 @@ fn operations(ui: &mut Ui, p: Paper, app: &mut BenchUpApp, d: &Data) {
             .small()
             .color(p.muted),
     );
-    heading(
+    let heading_rect = heading(
         ui,
         p,
         tr!("time_estimates.router_whole_project"),
         ROUTE,
         &stage_cost(curr, pricing, d.time.router_work),
     );
+    BreakdownCategory::Router.reveal(ui, reveal, heading_rect);
     p.card(Margin::symmetric(14, 10)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         router_estimate_contents(
@@ -660,14 +735,9 @@ fn operations(ui: &mut Ui, p: Paper, app: &mut BenchUpApp, d: &Data) {
             &app.doc.display.units,
         );
     });
-    for (sanding, name, color, work) in [
-        (true, tr!("time_estimates.sanding"), SAND, d.stages()[2].2),
-        (
-            false,
-            tr!("time_estimates.finishing"),
-            FINISH,
-            d.stages()[3].2,
-        ),
+    for (sanding, category, work) in [
+        (true, BreakdownCategory::Sanding, d.stages()[2].2),
+        (false, BreakdownCategory::Finishing, d.stages()[3].2),
     ] {
         let rows: Vec<_> = d
             .time
@@ -678,7 +748,15 @@ fn operations(ui: &mut Ui, p: Paper, app: &mut BenchUpApp, d: &Data) {
         if rows.is_empty() {
             continue;
         }
-        heading(ui, p, name, color, &stage_cost(curr, pricing, work));
+        let name = category.label();
+        let rect = heading(
+            ui,
+            p,
+            name,
+            category.color(),
+            &stage_cost(curr, pricing, work),
+        );
+        category.reveal(ui, reveal, rect);
         table(
             ui,
             p,
@@ -704,9 +782,60 @@ fn operations(ui: &mut Ui, p: Paper, app: &mut BenchUpApp, d: &Data) {
     }
 }
 
-fn pricing_fields(ui: &mut Ui, pricing: &mut Pricing, curr: &str) {
-    let mut table =
-        InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::flex(0.9)]);
+fn estimate_form(ui: &Ui) -> InspectorTable<2> {
+    InspectorTable::new(ui.available_width(), [Column::flex(0.9), Column::flex(1.6)])
+        .row_height(28.)
+}
+
+fn estimate_segments<T: Copy + PartialEq, L: AsRef<str>, const N: usize>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: [(T, L); N],
+) -> egui::Response {
+    ui.scope(|ui| {
+        crate::theme::segment_group_sized(ui, 2, 24., egui::vec2(4., 2.), |ui| {
+            let available = ui.available_width();
+            let font = workshop_controls::label_font(12.);
+            let ink = Palette::for_ui(ui).ink;
+            let widths = choices.each_ref().map(|(_, label)| {
+                ui.painter()
+                    .layout_no_wrap(label.as_ref().to_owned(), font.clone(), ink)
+                    .size()
+                    .x
+                    .ceil()
+                    + 8.
+            });
+            let gap = ui.spacing().item_spacing.x * N.saturating_sub(1) as f32;
+            let extra = ((available - gap - widths.iter().sum::<f32>()).max(0.) / N as f32).floor();
+            for ((option, label), width) in choices.into_iter().zip(widths) {
+                let label = RichText::new(label.as_ref()).font(font.clone());
+                let button = egui::Button::selectable(*value == option, label)
+                    .wrap_mode(egui::TextWrapMode::Wrap);
+                if ui
+                    .add_sized([(width + extra).min(available), 24.], button)
+                    .clicked()
+                {
+                    *value = option;
+                }
+            }
+        });
+    })
+    .response
+}
+
+fn pricing_fields(
+    ui: &mut Ui,
+    pricing: &mut Pricing,
+    catalog: &mut stock_settings::Settings,
+    waste: [Option<f64>; 2],
+) {
+    let curr = catalog.currency.clone();
+    let width = ui.available_width();
+    let mut table = InspectorTable::new(
+        width,
+        [Column::flex(1.), Column::fixed((width * 0.54).min(108.))],
+    )
+    .row_height(30.);
     table.row(ui, "quote_labour_rate", |i, cell| {
         if i == 0 {
             let mut enabled = pricing.hourly.is_some();
@@ -716,12 +845,47 @@ fn pricing_fields(ui: &mut Ui, pricing: &mut Pricing, curr: &str) {
             {
                 pricing.hourly = enabled.then_some(0.);
             }
-        } else if let Some(rate) = &mut pricing.hourly {
-            cell.add(currency::price_input(curr, rate).suffix(" / h"));
         } else {
-            cell.label("—");
+            cell.with_layout(Layout::top_down_justified(Align::Max), |cell| {
+                if let Some(rate) = &mut pricing.hourly {
+                    cell.add(currency::price_input(&curr, rate).suffix(" / h"));
+                } else {
+                    cell.add_enabled(false, egui::Button::new("—"));
+                }
+            });
         }
     });
+    for (id, label, value) in [
+        (
+            "solid_wood_waste",
+            tr!("estimate_page.solid_wood_waste"),
+            waste[0],
+        ),
+        ("sheet_waste", tr!("estimate_page.sheet_waste"), waste[1]),
+    ] {
+        table.row(ui, id, |i, cell| {
+            if i == 0 {
+                cell.label(RichText::new(label).weak())
+                    .on_hover_text(tr!("estimate_page.waste_hint"));
+            } else {
+                let text = value.map_or_else(
+                    || "—".into(),
+                    |v| tr!("cutting_view.percent", value = v.round()),
+                );
+                let height = cell.spacing().interact_size.y;
+                crate::theme::ControlPalette::for_ui(cell)
+                    .dimension_frame(cell, Margin::symmetric(8, 0), false, |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), height),
+                            Layout::right_to_left(Align::Center),
+                            |ui| ui.label(RichText::new(text).weak()),
+                        )
+                        .response
+                    })
+                    .on_hover_text(tr!("estimate_page.waste_hint"));
+            }
+        });
+    }
     for (id, label, value, max) in [
         (
             "quote_markup",
@@ -738,16 +902,50 @@ fn pricing_fields(ui: &mut Ui, pricing: &mut Pricing, curr: &str) {
     ] {
         table.row(ui, id, |i, cell| {
             if i == 0 {
-                cell.label(label);
+                cell.label(RichText::new(label).weak());
             } else {
-                cell.add(
-                    egui::DragValue::new(&mut *value)
-                        .range(0. ..=max)
-                        .suffix(" %"),
-                );
+                cell.with_layout(Layout::top_down_justified(Align::Max), |cell| {
+                    cell.add(
+                        egui::DragValue::new(&mut *value)
+                            .range(0. ..=max)
+                            .suffix(" %"),
+                    );
+                });
             }
         });
     }
+    table.row(ui, "estimate_currency", |i, cell| {
+        let hint = tr!("stock_settings.used_for_all_prices_and_cost_estimates_in");
+        if i == 0 {
+            cell.label(RichText::new(tr!("stock_settings.currency")).weak())
+                .on_hover_text(hint);
+        } else {
+            let width = cell.available_width();
+            currency::selector_with_width(
+                cell,
+                &mut catalog.currency,
+                &mut catalog.currency_filter,
+                width,
+            )
+            .on_hover_text(hint);
+        }
+    });
+    estimate_form(ui).field(
+        ui,
+        "estimate_rounding",
+        tr!("estimate_page.round_price"),
+        |ui| {
+            let choices = Pricing::ROUNDING_STEPS.map(|step| {
+                let label = if step == 0 {
+                    tr!("common.none").into()
+                } else {
+                    step.to_string()
+                };
+                (step, label)
+            });
+            estimate_segments(ui, &mut pricing.rounding, choices)
+        },
+    );
 }
 
 // Allocate both tabs before painting either state. Active, hover and focus
@@ -794,15 +992,11 @@ fn switch_mode(ui: &mut Ui, p: Paper, quote: &mut bool) {
             ui.painter().rect(
                 rect,
                 6.,
-                if selected {
-                    p.panel
-                } else {
-                    p.bg.lerp_to_gamma(p.panel, 0.4)
-                },
+                if selected { p.panel } else { p.hovered },
                 Stroke::new(
                     1.,
                     if response.has_focus() {
-                        p.muted
+                        p.accent
                     } else {
                         p.line
                     },
@@ -857,14 +1051,22 @@ fn quote_line(ui: &mut Ui, label: &str, value: String) {
 }
 
 impl BenchUpApp {
-    fn breakdown(&mut self, ui: &mut Ui, p: Paper, d: &Data, curr: &str, totals: &Totals) {
+    fn breakdown(
+        &mut self,
+        ui: &mut Ui,
+        p: Paper,
+        d: &Data,
+        curr: &str,
+        totals: &Totals,
+        reveal: Option<BreakdownCategory>,
+    ) {
         let duration = &d.time.duration;
         if self.doc.model.objects.is_empty()
             && self.doc.model.connections.is_empty()
             && self.doc.model.edges.is_empty()
             && self.doc.model.faces.is_empty()
         {
-            p.card(Margin::same(16)).show(ui, |ui| {
+            let empty = p.card(Margin::same(16)).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 crate::empty_state::EmptyState::new(
                     tr!("time_estimates.no_estimates_yet"),
@@ -872,7 +1074,8 @@ impl BenchUpApp {
                 )
                 .show(ui);
             });
-            operations(ui, p, self, d);
+            BreakdownCategory::Materials.reveal(ui, reveal, empty.response.rect);
+            operations(ui, p, self, d, reveal);
             return;
         }
         let rate = self.estimate_pricing.hourly;
@@ -931,8 +1134,8 @@ impl BenchUpApp {
         ui.add_space(5.);
         stage_panel(ui, p, d, curr);
         ui.add_space(3.);
-        material_table(ui, p, d, &mut self.general_settings.stock);
-        operations(ui, p, self, d);
+        material_table(ui, p, d, &mut self.general_settings.stock, reveal);
+        operations(ui, p, self, d, reveal);
         ui.label(if self.selected.is_empty() {
             tr!("time_estimates.materials_all_visible_parts")
         } else {
@@ -968,7 +1171,11 @@ impl BenchUpApp {
         ));
     }
 
-    pub(in crate::app) fn estimate_dashboard(&mut self, ui: &mut Ui) {
+    pub(in crate::app) fn estimate_dashboard(
+        &mut self,
+        ui: &mut Ui,
+        reveal: Option<BreakdownCategory>,
+    ) {
         let p = Paper::new(ui.visuals().dark_mode);
         let d = Data::frame(self, ui.ctx());
         let curr = self.general_settings.stock.currency.clone();
@@ -978,12 +1185,6 @@ impl BenchUpApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg))
             .show(ui, |ui| {
-                let visuals = ui.visuals_mut();
-                visuals.override_text_color = Some(p.ink);
-                visuals.widgets.inactive.weak_bg_fill = p.bg;
-                visuals.widgets.inactive.bg_fill = p.bg;
-                visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-                visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., p.line);
                 Frame::new()
                     .fill(p.panel)
                     .inner_margin(Margin::symmetric(22, 12))
@@ -1023,7 +1224,7 @@ impl BenchUpApp {
                             if self.estimate_quote {
                                 quote_preview(ui, self, &d);
                             } else {
-                                self.breakdown(ui, p, &d, &curr, &totals);
+                                self.breakdown(ui, p, &d, &curr, &totals, reveal);
                             }
                         });
                 });
@@ -1118,11 +1319,17 @@ mod tests {
             hourly: Some(40.),
             markup: 25.,
             vat: 20.,
+            ..Default::default()
         };
         let t = p.totals(60., 60., false);
         assert_eq!(
             (t.cost, t.net, t.gross),
             (Some(100.), Some(125.), Some(150.))
+        );
+        let rounded = Pricing { rounding: 10, ..p }.totals(60., 60., false);
+        assert_eq!(
+            (rounded.cost, rounded.net, rounded.gross),
+            (Some(100.), Some(130.), Some(156.))
         );
         assert!(p.totals(60., 60., true).gross.is_none());
         assert!(Pricing::default().totals(60., 60., false).cost.is_none());
@@ -1136,5 +1343,60 @@ mod tests {
             .cost,
             Some(60.)
         );
+    }
+
+    #[test]
+    fn breakdown_navigation_returns_from_quote_to_the_requested_category() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut doc = Document::default();
+        let edge = doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+        doc.model
+            .routes
+            .insert(edge, benchup_core::router::Settings::default());
+        let mut app = BenchUpApp::with_document(doc, None, true);
+        app.estimate_quote = true;
+        let frame = |app: &mut BenchUpApp, events| {
+            ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1400., 850.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.estimate_stage(ui),
+            )
+        };
+        frame(&mut app, vec![]);
+        let out = frame(&mut app, vec![]);
+        let router = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.text == tr!("router.router") && text.pos.x < 200. =>
+                {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(router),
+                    egui::Event::PointerButton {
+                        pos: router,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.estimate_category, BreakdownCategory::Router);
+        assert!(!app.estimate_quote);
+        assert!(!app.project.modified);
     }
 }

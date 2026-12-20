@@ -600,6 +600,7 @@ pub struct BenchUpApp {
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
     estimate_pricing: time_estimates::Pricing,
+    estimate_category: time_estimates::BreakdownCategory,
     quote_render: time_estimates::QuoteRender,
     quote_options: time_estimates::QuoteOptions,
     estimate_quote: bool,
@@ -846,6 +847,7 @@ impl BenchUpApp {
             joinery_rates: Default::default(),
             router_rates: Default::default(),
             estimate_pricing: Default::default(),
+            estimate_category: Default::default(),
             quote_render: Default::default(),
             quote_options: Default::default(),
             estimate_quote: false,
@@ -2842,7 +2844,8 @@ impl BenchUpApp {
             }
             return;
         }
-        if !self.project.start_open
+        if self.main_section != MainSection::Estimate
+            && !self.project.start_open
             && self.object_creation.is_none()
             && self.object_rename.is_none()
             && self.text_editor.is_none()
@@ -8176,7 +8179,9 @@ impl BenchUpApp {
         }
         self.section_selection_dirty = false;
         // Legacy projects store only the active selection, with no section keys.
-        if !self.doc.section_selections.is_empty() && !self.restore_section_selection() {
+        if (self.main_section == MainSection::Estimate || !self.doc.section_selections.is_empty())
+            && !self.restore_section_selection()
+        {
             self.doc.selection.clear();
             self.doc.selection_context = None;
             self.doc.model.edit_context = None;
@@ -8187,6 +8192,14 @@ impl BenchUpApp {
     }
 
     fn restore_section_selection(&mut self) -> bool {
+        // Estimates cover the whole project now that it has no Parts picker.
+        if self.main_section == MainSection::Estimate {
+            self.doc.selection.clear();
+            self.doc.selection_context = None;
+            self.doc.model.edit_context = None;
+            self.selected.clear();
+            return true;
+        }
         let Some(saved) = self.doc.section_selections.get(self.main_section.selection_key()) else {
             return false;
         };

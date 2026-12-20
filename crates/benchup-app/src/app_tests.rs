@@ -6901,8 +6901,25 @@ fn inspector_hide_does_not_restore_objects_hidden_by_other_actions() {
 }
 
 #[test]
+fn estimates_ignore_a_saved_parts_selection() {
+    let mut h = Harness::new();
+    let part = crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.selected.insert(part);
+    h.app.doc.section_selections
+        .entry(MainSection::Estimate.selection_key().into())
+        .or_default()
+        .selected
+        .insert(part);
+    h.app.switch_main_section(MainSection::Estimate, &h.ctx);
+    assert_eq!(h.app.main_section, MainSection::Estimate);
+    assert!(h.app.selected.is_empty());
+    h.app.switch_main_section(MainSection::Design, &h.ctx);
+    assert!(h.app.selected.contains(&part));
+}
+
+#[test]
 fn parts_grouping_owns_pointer_input_in_each_parts_header() {
-    for stage in [MainSection::Design, MainSection::CutList, MainSection::Estimate] {
+    for stage in [MainSection::Design, MainSection::CutList] {
         let mut h = Harness::new();
         crate::test_ui::add_part(&mut h.app.doc.model);
         h.app.switch_main_section(stage, &h.ctx);
@@ -6941,8 +6958,7 @@ fn parts_grouping_owns_pointer_input_in_each_parts_header() {
         h.pointer(label, egui::PointerButton::Primary, true, false);
         let to = label + egui::vec2(0., 45.);
         h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
-        assert!(!h.app.inspector_layout.is_dragging() && !h.app.cut_list_sidebar.is_dragging()
-            && !h.app.estimate_sidebar.is_dragging());
+        assert!(!h.app.inspector_layout.is_dragging() && !h.app.cut_list_sidebar.is_dragging());
         h.pointer(to, egui::PointerButton::Primary, false, false);
         h.key(Key::Escape);
         let hovered = h.frame(vec![egui::Event::PointerMoved(title)], egui::Modifiers::NONE);

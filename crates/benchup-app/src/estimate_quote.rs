@@ -2,6 +2,8 @@
 use super::*;
 use crate::estimate_pdf::Quote;
 
+const QUOTE_PAPER: Color32 = crate::theme::PAPER;
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(in crate::app) struct QuoteOptions {
@@ -19,14 +21,34 @@ impl Default for QuoteOptions {
 
 #[derive(Default)]
 pub(in crate::app) struct QuoteRender {
-    key: Option<(u64, BTreeSet<u64>, benchup_core::DisplaySettings)>,
+    revision: Option<u64>,
     job: Option<screenshot_dialog::Capture>,
     texture: Option<egui::TextureHandle>,
     pixels: Option<([u32; 2], Vec<u8>)>,
     error: Option<String>,
 }
 
+fn quote_render_document(model: &Model) -> Document {
+    let mut model = model.clone();
+    model.edit_context = None;
+    Document {
+        model,
+        display: benchup_core::DisplaySettings {
+            background: [QUOTE_PAPER.r(), QUOTE_PAPER.g(), QUOTE_PAPER.b()],
+            sky: false,
+            dimensions: false,
+            grain_direction: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 impl BenchUpApp {
+    pub(in crate::app) fn estimate_labour_time(&mut self, ctx: &egui::Context) -> String {
+        format_minutes(Data::frame(self, ctx).time.duration.work)
+    }
+
     pub(in crate::app) fn prepare_quote_image(&mut self, ctx: &egui::Context) {
         if !self.quote_options.image {
             return;
@@ -36,32 +58,12 @@ impl BenchUpApp {
             return;
         };
         let cache = &mut self.quote_render;
-        if !cache.key.as_ref().is_some_and(|(r, s, d)| {
-            *r == revision && s == &self.selected && d == &self.doc.display
-        }) {
-            *cache = QuoteRender::default();
-            cache.key = Some((revision, self.selected.clone(), self.doc.display.clone()));
-            let mut model = if self.selected.is_empty() {
-                self.doc.model.clone()
-            } else {
-                self.doc.model.copy_entities(&self.selected)
-            };
-            model.edit_context = None;
-            let mut display = self.doc.display.clone();
-            display.face_style = benchup_core::FaceStyle::Materials;
-            display.background = [255, 254, 251];
-            display.sky = false;
-            display.dimensions = false;
-            display.hidden_objects = false;
-            display.hidden_geometry = false;
-            display.x_ray = false;
-            display.grain_direction = false;
-            display.back_edges = false;
-            let doc = Document {
-                model,
-                display,
+        if cache.revision != Some(revision) {
+            *cache = QuoteRender {
+                revision: Some(revision),
                 ..Default::default()
             };
+            let doc = quote_render_document(&self.doc.model);
             match screenshot_dialog::Capture::quote_preview(device, queue, ctx, doc) {
                 Ok(job) => cache.job = Some(job),
                 Err(e) => cache.error = Some(e),
@@ -74,8 +76,10 @@ impl BenchUpApp {
                     if let Some(im) = views.pop() {
                         let size = [im.width(), im.height()];
                         let mut rgb = Vec::with_capacity(size[0] as usize * size[1] as usize * 3);
+                        let background =
+                            [QUOTE_PAPER.r(), QUOTE_PAPER.g(), QUOTE_PAPER.b()].map(u16::from);
                         for px in im.pixels() {
-                            for (v, bg) in px.0[..3].iter().zip([255u16, 254, 251]) {
+                            for (v, bg) in px.0[..3].iter().zip(background) {
                                 rgb.push(
                                     ((u16::from(*v) * u16::from(px[3])
                                         + bg * (255 - u16::from(px[3]))
@@ -134,8 +138,11 @@ impl BenchUpApp {
                 price.hourly.map(|r| r * mins / 60.),
             ));
         }
-        let factor = 10f64.powi(currency::decimals(currency) as i32);
-        let rounded = |v: f64| (v * factor).round() / factor;
+        let rounded = |v| round_money(currency, v);
+        let multiplier = totals
+            .net
+            .zip(totals.cost.filter(|cost| *cost > 0.))
+            .map_or(1. + price.markup / 100., |(net, cost)| net / cost);
         let mut accumulated = 0.;
         let rows = if self.quote_options.single {
             vec![[
@@ -150,17 +157,14 @@ impl BenchUpApp {
                     // Round cumulative line amounts so their displayed sum equals the net price.
                     let amount = value.map(|v| {
                         let before = rounded(accumulated);
-                        accumulated += v * (1. + price.markup / 100.);
+                        accumulated += v * multiplier;
                         rounded(accumulated) - before
                     });
                     [name.into(), details, money(currency, amount)]
                 })
                 .collect()
         };
-        let tax = totals
-            .gross
-            .zip(totals.net)
-            .map(|(a, b)| rounded(a) - rounded(b));
+        let tax = tax_amount(&totals, currency);
         let contact = |name: &str, email: &str| {
             [name, email]
                 .into_iter()
@@ -230,126 +234,326 @@ impl BenchUpApp {
         self.queue_pdf_export(ctx, pdf_export::Kind::Quote(sheet));
     }
 
+    pub(in crate::app) fn estimate_breakdown_sidebar(
+        &mut self,
+        ui: &mut Ui,
+    ) -> Option<BreakdownCategory> {
+        workshop_controls::controls(ui);
+        ui.spacing_mut().item_spacing.y = 1.;
+        let d = Data::frame(self, ui.ctx());
+        let currency = &self.general_settings.stock.currency;
+        let pricing = self.estimate_pricing;
+        let colors = Palette::for_ui(ui);
+        let mut selected = None;
+        let width = ui.available_width();
+        let mut table = InspectorTable::with_column_spacing(
+            width,
+            [
+                Column::fixed(26.),
+                Column::flex(1.),
+                Column::fixed((width * 0.35).min(100.)),
+            ],
+            2.,
+        )
+        .cell_padding(8.)
+        .row_height(44.)
+        .row_radius(8);
+        let mut row = |category: BreakdownCategory, name: &str, detail: String, amount| {
+            let id = ui.make_persistent_id(("estimate_category", category as u8));
+            let active = self.estimate_category == category && !self.estimate_quote;
+            let hovered = ui
+                .ctx()
+                .read_response(id)
+                .is_some_and(|r| r.hovered() || r.has_focus());
+            let fill = if active {
+                Some(colors.selected)
+            } else {
+                hovered.then_some(colors.hovered)
+            };
+            let rect = table.row_filled(ui, id.with("row"), fill, |col, cell| match col {
+                0 => dot(cell, category.color()),
+                1 => {
+                    cell.spacing_mut().item_spacing.y = 0.;
+                    cell.label(name);
+                    cell.label(RichText::new(&detail).small().weak());
+                }
+                _ => {
+                    cell.with_layout(Layout::top_down(Align::Max), |ui| {
+                        ui.label(weighted(ui, money(currency, amount), 13., 600.));
+                    });
+                }
+            });
+            let response = ui
+                .interact(rect, id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, name)
+            });
+            crate::theme::ControlPalette::for_ui(ui).paint_focus(ui, &response, 8);
+            if response.clicked() {
+                selected = Some(category);
+            }
+            if hovered != (response.hovered() || response.has_focus()) {
+                ui.ctx().request_repaint();
+            }
+        };
+        row(
+            BreakdownCategory::Materials,
+            tr!("estimate_pdf.materials"),
+            if d.partial {
+                tr!("time_estimates.estimate_incomplete").into()
+            } else {
+                tr!("estimate_page.no_labour").into()
+            },
+            Some(d.materials),
+        );
+        for (category, (name, _, minutes)) in
+            BreakdownCategory::OPERATIONS.into_iter().zip(d.stages())
+        {
+            let configured = match category {
+                BreakdownCategory::Joinery => d.time.has_joints(),
+                BreakdownCategory::Router => d.time.has_routes(),
+                BreakdownCategory::Sanding => d
+                    .time
+                    .finishing
+                    .iter()
+                    .any(|(task, _, _)| matches!(task, Task::Sanding(_))),
+                BreakdownCategory::Finishing => d
+                    .time
+                    .finishing
+                    .iter()
+                    .any(|(task, _, _)| !matches!(task, Task::Sanding(_))),
+                BreakdownCategory::Materials => false,
+            };
+            if configured {
+                row(
+                    category,
+                    name,
+                    format_minutes(minutes),
+                    pricing.hourly.map(|rate| rate * minutes / 60.),
+                );
+            }
+        }
+        selected
+    }
+
+    pub(in crate::app) fn estimate_labour_footer(&mut self, ui: &mut Ui) {
+        let d = Data::frame(self, ui.ctx());
+        let pricing = self.estimate_pricing;
+        let totals = pricing.totals(d.materials, d.time.duration.work, d.partial);
+        estimate_totals(
+            ui,
+            &d,
+            pricing,
+            &totals,
+            &self.general_settings.stock.currency,
+            false,
+        );
+    }
+
     pub(in crate::app) fn quote_sidebar(&mut self, ui: &mut Ui, section: estimate_stage::Section) {
-        let curr = self.general_settings.stock.currency.clone();
+        workshop_controls::controls(ui);
+        ui.spacing_mut().item_spacing.y = 6.;
         match section {
             estimate_stage::Section::Pricing => {
-                pricing_fields(ui, &mut self.estimate_pricing, &curr)
-            }
-            estimate_stage::Section::Quote => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(
-                        &mut self.quote_options.single,
-                        false,
-                        tr!("quote.itemized"),
-                    );
-                    ui.selectable_value(&mut self.quote_options.single, true, tr!("quote.single"));
-                });
-                ui.control_checkbox(&mut self.quote_options.image, tr!("quote.image"));
-                let m = &mut self.doc.quote;
-                let mut changed = false;
-                for (i, (label, value)) in [
-                    (tr!("quote.reference"), &mut m.reference),
-                    (tr!("drawings.client"), &mut self.doc.drawings.client),
-                    (tr!("quote.email"), &mut m.client_email),
-                    (tr!("quote.from"), &mut self.doc.drawings.designer),
-                    (tr!("quote.email"), &mut m.issuer_email),
-                    (tr!("quote.valid"), &mut m.validity),
-                    (tr!("quote.payment"), &mut m.payment),
-                    (tr!("quote.description"), &mut m.description),
-                    (tr!("quote.notes"), &mut m.notes),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    changed |= crate::inspector_table::inspector_field(
-                        ui,
-                        ("quote_field", i),
-                        label,
-                        |ui| ui.text_edit_singleline(value),
-                    )
-                    .changed();
-                }
-                if changed {
-                    self.changed_without_geometry(ui.ctx());
-                    self.persist();
-                }
-            }
-            estimate_stage::Section::Totals | estimate_stage::Section::Breakdown => {
                 let d = Data::frame(self, ui.ctx());
-                if section == estimate_stage::Section::Totals {
-                    let totals =
-                        self.estimate_pricing
-                            .totals(d.materials, d.time.duration.work, d.partial);
-                    quote_line(
-                        ui,
-                        tr!("estimate_page.labour"),
-                        stage_cost(&curr, self.estimate_pricing, d.time.duration.work),
-                    );
-                    quote_line(
-                        ui,
-                        tr!("estimate_page.materials"),
-                        money(&curr, Some(d.materials)),
-                    );
-                    for (label, v) in totals.labels() {
-                        quote_line(ui, label, money(&curr, v));
-                    }
-                } else {
-                    use crate::inspector_table::{Column, InspectorTable};
-                    let mut table = InspectorTable::new(
-                        ui.available_width(),
-                        [Column::fixed(13.), Column::flex(1.4), Column::flex(1.0)],
-                    )
-                    .cell_padding(1.);
-                    let mut row = |index: usize, name: &str, color, detail: String, amount| {
-                        table.row(ui, ("quote_breakdown", index), |col, cell| match col {
-                            0 => dot(cell, color),
-                            1 => {
-                                cell.label(name);
-                                if !detail.is_empty() {
-                                    cell.label(RichText::new(&detail).small().weak());
-                                }
-                            }
-                            _ => {
-                                cell.with_layout(Layout::top_down(Align::Max), |ui| {
-                                    ui.label(weighted(ui, money(&curr, amount), 13., 600.));
-                                });
-                            }
-                        });
-                    };
-                    row(
-                        0,
-                        tr!("estimate_page.materials"),
-                        STOCK,
-                        String::new(),
-                        (!d.partial).then_some(d.materials),
-                    );
-                    for (index, (name, color, mins)) in
-                        d.stages().into_iter().enumerate().filter(|(_, s)| s.2 > 0.)
-                    {
-                        row(
-                            index + 1,
-                            name,
-                            color,
-                            format_minutes(mins),
-                            self.estimate_pricing.hourly.map(|r| r * mins / 60.),
-                        );
-                    }
-                    ui.separator();
-                    let totals =
-                        self.estimate_pricing
-                            .totals(d.materials, d.time.duration.work, d.partial);
-                    quote_line(
-                        ui,
-                        tr!("estimate_page.labour"),
-                        stage_cost(&curr, self.estimate_pricing, d.time.duration.work),
-                    );
-                    quote_line(ui, tr!("estimate_page.cost"), money(&curr, totals.cost));
-                    quote_line(ui, tr!("estimate_page.net"), money(&curr, totals.net));
-                }
+                pricing_fields(
+                    ui,
+                    &mut self.estimate_pricing,
+                    &mut self.general_settings.stock,
+                    d.waste,
+                );
+            }
+            estimate_stage::Section::Quote => self.quote_sidebar_options(ui),
+            estimate_stage::Section::Totals => {
+                let d = Data::frame(self, ui.ctx());
+                let pricing = self.estimate_pricing;
+                let totals = pricing.totals(d.materials, d.time.duration.work, d.partial);
+                estimate_totals(
+                    ui,
+                    &d,
+                    pricing,
+                    &totals,
+                    &self.general_settings.stock.currency,
+                    true,
+                );
             }
             _ => {}
         }
+    }
+
+    fn quote_sidebar_options(&mut self, ui: &mut Ui) {
+        let mut table = estimate_form(ui);
+        table.field(ui, "quote_line_items", tr!("quote.line_items"), |ui| {
+            estimate_segments(
+                ui,
+                &mut self.quote_options.single,
+                [(false, tr!("quote.itemized")), (true, tr!("quote.single"))],
+            )
+        });
+        ui.control_checkbox(&mut self.quote_options.image, tr!("quote.image"));
+        let meta = &mut self.doc.quote;
+        let mut changed = false;
+        for (field, label, value) in [
+            (
+                "client",
+                tr!("drawings.client"),
+                &mut self.doc.drawings.client,
+            ),
+            ("client_email", tr!("quote.email"), &mut meta.client_email),
+            ("validity", tr!("quote.valid"), &mut meta.validity),
+        ] {
+            changed |= table
+                .field(ui, ("quote_field", field), label, |ui| {
+                    ui.text_edit_singleline(value)
+                })
+                .changed();
+        }
+        sidebar::inspector_section(
+            ui,
+            tr!("quote.details"),
+            "estimate_stage/quote_details",
+            false,
+            |ui| {
+                let mut table = estimate_form(ui);
+                for (field, label, value) in [
+                    ("reference", tr!("quote.reference"), &mut meta.reference),
+                    ("issuer", tr!("quote.from"), &mut self.doc.drawings.designer),
+                    ("issuer_email", tr!("quote.email"), &mut meta.issuer_email),
+                    ("payment", tr!("quote.payment"), &mut meta.payment),
+                    (
+                        "description",
+                        tr!("quote.description"),
+                        &mut meta.description,
+                    ),
+                    ("notes", tr!("quote.notes"), &mut meta.notes),
+                ] {
+                    changed |= table
+                        .field(ui, ("quote_field", field), label, |ui| {
+                            ui.text_edit_singleline(value)
+                        })
+                        .changed();
+                }
+            },
+        );
+        if changed {
+            self.changed_without_geometry(ui.ctx());
+            self.persist();
+        }
+    }
+}
+
+fn round_money(currency: &str, value: f64) -> f64 {
+    // Use the same precision and tie handling as the displayed amount.
+    currency::format_value(currency, value)
+        .parse()
+        .unwrap_or(value)
+}
+
+fn tax_amount(totals: &Totals, currency: &str) -> Option<f64> {
+    totals
+        .gross
+        .zip(totals.net)
+        .map(|(gross, net)| round_money(currency, gross) - round_money(currency, net))
+}
+
+fn estimate_totals(
+    ui: &mut Ui,
+    d: &Data,
+    pricing: Pricing,
+    totals: &Totals,
+    curr: &str,
+    full: bool,
+) {
+    let mut table =
+        InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::flex(1.1)])
+            .row_height(if full { 22. } else { 28. });
+    ui.spacing_mut().item_spacing.y = 3.;
+    let row =
+        |table: &mut InspectorTable<2>, ui: &mut Ui, id, label: &str, value: String, emphasis| {
+            table.row(ui, id, |column, cell| {
+                if column == 0 {
+                    let text = RichText::new(label);
+                    cell.label(if emphasis {
+                        text.size(15.).strong()
+                    } else {
+                        text.weak()
+                    });
+                } else {
+                    let size = if !emphasis {
+                        13.
+                    } else if full {
+                        15.
+                    } else {
+                        17.
+                    };
+                    cell.with_layout(Layout::top_down(Align::Max), |ui| {
+                        ui.label(weighted(ui, &value, size, 650.));
+                    });
+                }
+            });
+        };
+    let materials = money(curr, Some(d.materials));
+    for (id, label, value) in [
+        (
+            "labour",
+            tr!("estimate_page.labour"),
+            stage_cost(curr, pricing, d.time.duration.work),
+        ),
+        ("materials", tr!("estimate_page.materials"), materials),
+        ("cost", tr!("estimate_page.cost"), money(curr, totals.cost)),
+    ] {
+        row(&mut table, ui, id, label, value, false);
+    }
+    if full {
+        let margin = totals.net.zip(totals.cost).map(|(net, cost)| net - cost);
+        let value = money(curr, margin);
+        let margin_label = margin.zip(totals.net.filter(|net| *net != 0.)).map_or(
+            value.clone(),
+            |(margin, price)| {
+                let share = tr!(
+                    "cutting_view.percent",
+                    value = (margin / price * 100.).round()
+                );
+                format!("{value} · {share}")
+            },
+        );
+        row(
+            &mut table,
+            ui,
+            "margin",
+            tr!("estimate_page.margin"),
+            margin_label,
+            false,
+        );
+    }
+    row(
+        &mut table,
+        ui,
+        "net",
+        tr!("estimate_page.net"),
+        money(curr, totals.net),
+        !full,
+    );
+    if full {
+        let vat = tr!("cutting_view.percent", value = pricing.vat);
+        row(
+            &mut table,
+            ui,
+            "vat",
+            &format!("{} {vat}", tr!("estimate_page.vat")),
+            money(curr, tax_amount(totals, curr)),
+            false,
+        );
+        ui.separator();
+        row(
+            &mut table,
+            ui,
+            "gross",
+            tr!("estimate_pdf.total"),
+            money(curr, totals.gross),
+            true,
+        );
     }
 }
 
@@ -357,7 +561,7 @@ fn value(text: &str) -> &str {
     if text.is_empty() { "—" } else { text }
 }
 fn caption(ui: &mut Ui, text: &str) {
-    ui.label(weighted(ui, text.to_uppercase(), 10., 600.).color(Color32::from_rgb(110, 116, 122)));
+    ui.label(weighted(ui, text.to_uppercase(), 10., 600.).color(crate::theme::MUTED));
 }
 fn labelled(ui: &mut Ui, title: &str, text: &str) {
     caption(ui, title);
@@ -375,7 +579,7 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
     };
     ui.vertical_centered(|ui| {
         Frame::new()
-            .fill(Color32::from_rgb(255, 254, 251))
+            .fill(QUOTE_PAPER)
             .corner_radius(4)
             .shadow(egui::epaint::Shadow {
                 offset: [0, 6],
@@ -388,11 +592,11 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                 ui.set_width((width - 2. * f32::from(margin)).max(80.));
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10., 6.);
-                    let ink = Color32::from_rgb(35, 39, 46);
-                    ui.visuals_mut().override_text_color = Some(ink);
-                    ui.visuals_mut().widgets.active.fg_stroke.color = ink;
+                    ui.visuals_mut().override_text_color = Some(crate::theme::INK);
+                    ui.visuals_mut().weak_text_color = Some(crate::theme::MUTED);
+                    ui.visuals_mut().widgets.active.fg_stroke.color = crate::theme::INK;
                     ui.visuals_mut().widgets.noninteractive.bg_stroke =
-                        Stroke::new(1., Color32::from_rgb(230, 226, 218));
+                        Stroke::new(1., crate::theme::BORDER);
                     let brand = |ui: &mut Ui| {
                         ui.horizontal_wrapped(|ui| {
                             let (rect, _) =
@@ -430,10 +634,19 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                         if let Some(tex) = image {
                             let w = ui.available_width().min(220.);
                             ui.image((tex.id(), egui::vec2(w, w * 150. / 220.)));
-                        } else if app.quote_options.image && app.quote_render.job.is_none() {
-                            ui.small(tr!("quote.render_error"));
-                        } else if app.quote_render.job.is_some() {
-                            ui.spinner();
+                        } else if app.quote_options.image {
+                            if let Some(error) = &app.quote_render.error {
+                                ui.small(tr!("quote.render_error")).on_hover_text(error.as_str());
+                            } else if app.screenshot_gpu.is_none() {
+                                ui.small(tr!("quote.render_error"));
+                            } else {
+                                ui.spinner();
+                                // The tab and image option can change after the stage prepares
+                                // its image. Ensure the next frame starts the capture.
+                                if app.quote_render.job.is_none() {
+                                    ui.ctx().request_repaint();
+                                }
+                            }
                         }
                     };
                     let describe = |ui: &mut Ui| {
@@ -470,10 +683,7 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                         ui.separator();
                     }
                     if !q.warning.is_empty() {
-                        ui.label(
-                            weighted(ui, &q.warning, 13., 600.)
-                                .color(Color32::from_rgb(167, 54, 42)),
-                        );
+                        ui.label(weighted(ui, &q.warning, 13., 600.).color(crate::theme::ACCENT));
                     }
                     ui.with_layout(Layout::top_down(Align::Max), |ui| {
                         ui.allocate_ui_with_layout(
@@ -535,6 +745,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quote_render_fits_visible_geometry_outside_the_edited_part() {
+        let mut model = Model::default();
+        let inside = model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+        let part = model
+            .make_object(&BTreeSet::from([inside]), false, "Edited part")
+            .unwrap();
+        let outside = DVec3::new(4., 0., 2.);
+        model.add_edge(outside, outside + DVec3::Y).unwrap();
+        let hidden = model.add_edge(DVec3::X * 100., DVec3::X * 101.).unwrap();
+        model.hidden.insert(hidden);
+        model.edit_context = Some(part);
+
+        let capture = quote_render_document(&model);
+        let mut entities = renderer::EntityCache::default();
+        entities.update(&capture.model);
+        let (_, bounds) = crate::screenshots::capture_points(&capture.model, &entities);
+
+        assert_eq!(bounds, Some((DVec3::ZERO, outside + DVec3::Y)));
+        assert_eq!(capture.model.edit_context, None);
+        assert!(capture.selection.is_empty());
+        assert!(capture.display.section_limits().iter().all(Option::is_none));
+        assert_eq!(model.edit_context, Some(part));
+    }
+
+    #[test]
     fn quote_details_follow_the_document_and_survive_checkpoint_restoration() {
         let mut old = Document::default();
         let serialized = serde_json::to_string(&old).unwrap();
@@ -566,6 +801,7 @@ mod tests {
             hourly: Some(42.),
             markup: 15.,
             vat: 10.,
+            rounding: 10,
         };
         let itemised = app.quote_sheet(&d);
         let amount = |row: &str| {

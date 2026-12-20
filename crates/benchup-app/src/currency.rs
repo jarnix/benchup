@@ -121,6 +121,15 @@ pub(super) fn selector(
     currency: &mut String,
     filter: &mut String,
 ) -> egui::Response {
+    selector_with_width(ui, currency, filter, 220.)
+}
+
+pub(super) fn selector_with_width(
+    ui: &mut egui::Ui,
+    currency: &mut String,
+    filter: &mut String,
+    width: f32,
+) -> egui::Response {
     let current = code(currency).to_owned();
     let mut choices = Vec::new();
     if !currencies().iter().any(|(code, _)| *code == current) {
@@ -135,7 +144,7 @@ pub(super) fn selector(
         id_salt: egui::IdSalt::new("settings_material_currency"),
         scroll_key: RESULTS_SCROLL_KEY,
         selected: egui::Atoms::new(label(currency)),
-        width: 220.,
+        width,
         popup_width: 220.,
         hint: tr!("currency.search_code_or_name"),
         empty_text: tr!("currency.no_currencies_match_your_search"),
