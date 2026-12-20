@@ -426,7 +426,6 @@ struct Sections<'a> {
     cut_layout: crate::cutting_layout::Settings,
     export: bool,
     gpu: bool,
-    error: Option<String>,
 }
 impl SectionContents<Section> for Sections<'_> {
     fn sidebar_list(&self, section: Section) -> Option<sidebar::SidebarList<Self>> {
@@ -488,18 +487,7 @@ impl SectionContents<Section> for Sections<'_> {
                     ui.separator();
                     let groups = self.geometry.part_groups();
                     let existing = part_sheet_representatives(set, groups);
-                    if ui.button(tr!("drawings.from_cut_list")).clicked() {
-                        match CuttingPlan::collect_assigned(model, &BTreeSet::new(), self.cut_layout) {
-                            Ok(plan) => {
-                                if let Some(first_new_sheet) = add_cut_list_sheets(set, model, groups, &plan) {
-                                    self.prefs.current = first_new_sheet;
-                                }
-                            }
-                            Err(e) => self.error = Some(e),
-                        }
-                        ui.close();
-                    }
-                    ui.separator();
+                    let marks = self.geometry.cut_list_marks(self.cut_layout);
                     sidebar::ListSearch::new(
                         "drawings/add/search", tr!("outliner.search_objects"), &mut self.prefs.filter,
                     ).show(ui);
@@ -514,19 +502,22 @@ impl SectionContents<Section> for Sections<'_> {
                     let output =
                         area.show(ui, |ui| {
                             let mut listed = BTreeSet::new();
-                            for obj in model.objects.values().filter(|o| {
-                                !model.is_hidden(o.id)
-                                    && (term.is_empty() || o.name.to_lowercase().contains(&term))
-                            }) {
+                            for obj in model.objects.values().filter(|o| !model.is_hidden(o.id)) {
                                 let representative = groups.representative(obj.id);
+                                let title = marks.get(&representative)
+                                    .map(|mark| marked_part_name(mark, &obj.name));
+                                let name = title.as_deref().unwrap_or(&obj.name);
+                                if !term.is_empty() && !name.to_lowercase().contains(&term) {
+                                    continue;
+                                }
                                 if !listed.insert(representative) {
                                     continue;
                                 }
                                 let count = groups.quantity(obj.id);
                                 let label = if count > 1 {
-                                    format!("{} · {}", obj.name, tr!("common.pieces", count = count))
+                                    format!("{name} · {}", tr!("common.pieces", count = count))
                                 } else {
-                                    obj.name.clone()
+                                    name.to_owned()
                                 };
                                 if ui
                                     .add_enabled(
@@ -536,6 +527,7 @@ impl SectionContents<Section> for Sections<'_> {
                                     .clicked()
                                 {
                                     set.sheets.push(DrawingSheet {
+                                        title: title.unwrap_or_default(),
                                         object: Some(obj.id),
                                         ..Default::default()
                                     });
@@ -909,26 +901,13 @@ fn consolidate_part_sheets(set: &mut DrawingSet, groups: &PartGroups, current: &
     });
 }
 
-fn add_cut_list_sheets(
-    set: &mut DrawingSet,
-    model: &Model,
-    groups: &PartGroups,
-    plan: &CuttingPlan,
-) -> Option<usize> {
-    let mut existing = part_sheet_representatives(set, groups);
-    let first = set.sheets.len();
-    for (index, group) in plan.ordered_groups().into_iter().enumerate() {
-        let mark = piece_mark(index);
-        for &id in group.objects.iter().flatten() {
-            if !existing.insert(groups.representative(id)) {
-                continue;
-            }
-            let name = model.objects[&id].name.trim();
-            let title = if name.is_empty() { mark.clone() } else { format!("{mark} · {name}") };
-            set.sheets.push(DrawingSheet { title, object: Some(id), ..Default::default() });
-        }
+fn marked_part_name(mark: &str, name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        mark.to_owned()
+    } else {
+        format!("{mark} · {name}")
     }
-    (set.sheets.len() > first).then_some(first)
 }
 
 #[derive(Clone)]
@@ -942,11 +921,17 @@ struct SheetGeometry {
     stock: Arc<Model>,
     evaluated: [OnceLock<benchup_core::joinery::GeometryEvaluation>; 3],
     part_groups: OnceLock<PartGroups>,
+    cut_list_marks: [OnceLock<BTreeMap<u64, String>>; 2],
 }
 
 impl SheetGeometry {
     fn new(stock: Arc<Model>) -> Self {
-        Self { stock, evaluated: Default::default(), part_groups: OnceLock::new() }
+        Self {
+            stock,
+            evaluated: Default::default(),
+            part_groups: OnceLock::new(),
+            cut_list_marks: Default::default(),
+        }
     }
 
     fn part_groups(&self) -> &PartGroups {
@@ -954,6 +939,26 @@ impl SheetGeometry {
             let evaluated = self.stock.has_machining()
                 .then(|| self.evaluated[2].get_or_init(|| self.stock.evaluate_joinery()));
             PartGroups::new(&self.stock, evaluated)
+        })
+    }
+
+    fn cut_list_marks(
+        &self,
+        settings: crate::cutting_layout::Settings,
+    ) -> &BTreeMap<u64, String> {
+        // Assigned parts use grain for measurement and omit joinery.
+        self.cut_list_marks[usize::from(settings.respect_grain)].get_or_init(|| {
+            let mut marks = BTreeMap::new();
+            if let Ok(plan) = CuttingPlan::collect_assigned(&self.stock, &BTreeSet::new(), settings) {
+                let groups = self.part_groups();
+                for (index, group) in plan.ordered_groups().into_iter().enumerate() {
+                    let mark = piece_mark(index);
+                    for &id in group.objects.iter().flatten() {
+                        marks.entry(groups.representative(id)).or_insert_with(|| mark.clone());
+                    }
+                }
+            }
+            marks
         })
     }
 
@@ -1786,15 +1791,11 @@ impl BenchUpApp {
             cut_layout: self.project.cutting_plan_layout,
             export: false,
             gpu: self.screenshot_gpu.is_some(),
-            error: None,
         };
         self.drawings_sidebar
             .show_stage_sidebars(ui, &mut widths, 340., &mut sections);
         let visible = sections.visible;
         let export = sections.export;
-        if let Some(error) = sections.error {
-            self.project.error = Some(error);
-        }
         [self.left_inspector_width, self.inspector_width] = widths;
         if self.doc.drawings != before {
             self.changed_without_geometry(&ctx);
@@ -2138,14 +2139,9 @@ mod tests {
         assert_eq!(necks.len(), 2);
         let geometry = SheetGeometry::new(Arc::new(doc.model.clone()));
         let groups = geometry.part_groups();
-        let plan =
-            CuttingPlan::collect_assigned(&doc.model, &BTreeSet::new(), Default::default()).unwrap();
-        assert_eq!(add_cut_list_sheets(&mut doc.drawings, &doc.model, groups, &plan), Some(1));
-        let neck_sheets: Vec<_> = doc.drawings.sheets.iter()
-            .filter(|sheet| sheet.object.is_some_and(|id| necks.contains(&id)))
-            .collect();
-        assert_eq!(neck_sheets.len(), 1);
-        let sheet = neck_sheets[0].clone();
+        let representative = groups.representative(necks[0]);
+        assert_eq!(groups.representative(necks[1]), representative);
+        let sheet = DrawingSheet { object: Some(necks[0]), ..Default::default() };
         assert_eq!(geometry.quantity(&sheet), Some(2));
         let caption = caption(&sheet, &doc.model, &doc.drawings, 1, 1, geometry.quantity(&sheet));
         assert!(caption.contains(&tr!("common.pieces", count = 2)));
@@ -2159,9 +2155,9 @@ mod tests {
             scale: Some(2),
             ..duplicate.clone()
         };
-        doc.drawings.sheets.extend([duplicate, detail.clone()]);
+        let mut current = doc.drawings.sheets.len() + 1;
+        doc.drawings.sheets.extend([sheet.clone(), duplicate, detail.clone()]);
         let count = doc.drawings.sheets.len();
-        let mut current = count - 2;
         consolidate_part_sheets(&mut doc.drawings, groups, &mut current);
         assert_eq!(doc.drawings.sheets.len(), count - 1);
         assert_eq!(doc.drawings.sheets[current], sheet);
@@ -2169,7 +2165,7 @@ mod tests {
     }
 
     #[test]
-    fn drawings_cut_list_draws_equal_parts_once_and_reports_the_live_quantity() {
+    fn drawings_share_cut_list_marks_and_report_live_quantities() {
         let corners = [
             DVec3::ZERO,
             DVec3::X * 0.3,
@@ -2205,24 +2201,18 @@ mod tests {
         assert_eq!(groups.quantity(walnut), 1);
         let plan = CuttingPlan::collect_assigned(&model, &BTreeSet::new(), Default::default()).unwrap();
         assert!(plan.groups.iter().any(|group| [a, b, routed].iter().all(|id| group.objects.contains(&Some(*id)))));
+        let marks = geometry.cut_list_marks(Default::default());
+        assert_eq!(marks.len(), 3);
+        assert_eq!(marks[&a], marks[&routed]);
+        assert_ne!(marks[&a], marks[&walnut]);
 
-        let mut set = DrawingSet::default();
-        assert_eq!(add_cut_list_sheets(&mut set, &model, groups, &plan), Some(1));
-        assert_eq!(set.sheets.len(), 4);
-        assert_eq!(add_cut_list_sheets(&mut set, &model, groups, &plan), None);
-        let index = set.sheets.iter().position(|sheet| sheet.object.is_some_and(|id| {
-            groups.representative(id) == a
-        })).unwrap();
-        let sheet = &set.sheets[index];
-        let quantity = geometry.quantity(sheet);
+        let sheet = DrawingSheet { object: Some(b), ..Default::default() };
+        let set = DrawingSet { sheets: vec![sheet.clone()], ..Default::default() };
+        let quantity = geometry.quantity(&sheet);
         assert_eq!(quantity, Some(2));
-        assert!(caption(sheet, &model, &set, index + 1, set.sheets.len(), quantity)
+        assert!(caption(&sheet, &model, &set, 1, 1, quantity)
             .contains(&tr!("common.pieces", count = 2)));
-
-        // A manually added drawing of either copy also represents the group.
-        let mut manual = DrawingSet { sheets: vec![DrawingSheet { object: Some(b), ..Default::default() }], ..Default::default() };
-        assert_eq!(add_cut_list_sheets(&mut manual, &model, groups, &plan), Some(1));
-        assert_eq!(manual.sheets.len(), 3);
+        assert_eq!(part_sheet_representatives(&set, groups), BTreeSet::from([a]));
 
         model.hidden.insert(b);
         let updated = SheetGeometry::new(Arc::new(model));

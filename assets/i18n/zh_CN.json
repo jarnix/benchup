@@ -69,7 +69,6 @@
   "drawings.next": "下一张图纸",
   "drawings.include_joinery": "包含木工接合",
   "drawings.include_shaping": "包含成形",
-  "drawings.from_cut_list": "从下料清单添加图纸",
   "drawings.assembly": "装配图",
   "drawings.set": "图纸集",
   "drawings.missing": "零件缺失",

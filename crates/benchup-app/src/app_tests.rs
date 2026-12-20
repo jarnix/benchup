@@ -1208,6 +1208,7 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     assert!(find_text_position(&menu, tr!("drawings.include_shaping")).is_none());
     h.click(menu_text_position(&menu, "Walnut stile"));
     assert_eq!(h.app.doc.drawings.sheets.len(),2);
+    assert!(h.app.doc.drawings.sheets[1].title.is_empty());
     assert!(h.app.doc.drawings.sheets[1].machining.joinery);
     assert!(h.app.doc.drawings.sheets[1].machining.shaping);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -1228,16 +1229,14 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
 }
 
 #[test]
-fn drawings_generate_part_sheet_titles_with_cut_list_marks() {
-    use std::collections::BTreeMap;
-
+fn drawings_add_menu_preserves_the_selected_cut_list_mark_in_the_sheet_title() {
     let mut h = Harness::new();
     let model = &mut h.app.doc.model;
     let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.5, 0.1, 0.02));
     let leg = ui_solid_box(model, DVec3::Y, DVec3::new(0.7, 1.1, 0.04));
-    for (id, name) in [(rail, "Rail"), (leg, "Leg")] {
+    for id in [rail, leg] {
         let part = model.objects.get_mut(&id).unwrap();
-        part.name = name.into();
+        part.name = "Side panel".into();
         part.stock_material = Some(benchup_core::StockMaterial {
             name: "Oak".into(),
             dimensions: [400, 12200, 24400],
@@ -1248,19 +1247,22 @@ fn drawings_generate_part_sheet_titles_with_cut_list_marks() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, tr!("drawings.add")));
     let menu = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(menu_text_position(&menu, tr!("drawings.from_cut_list")));
+    assert!(find_text_position(&menu, "P001 · Side panel").is_some());
+    assert!(find_text_position(&menu, "P002 · Side panel").is_some());
+    h.click(menu_text_position(&menu, tr!("outliner.search_objects")));
+    h.frame(vec![egui::Event::Text("p002".into())], egui::Modifiers::NONE);
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&menu, "P001 · Side panel").is_none());
+    assert!(find_text_position(&menu, "P002 · Side panel").is_some());
+    h.click(menu_text_position(&menu, "P002 · Side panel"));
 
     let sheets = &h.app.doc.drawings.sheets;
-    assert_eq!(sheets.len(), 3);
-    let sources: BTreeMap<_, _> = sheets
-        .iter()
-        .filter_map(|sheet| Some((sheet.object?, sheet.title.as_str())))
-        .collect();
-    assert_eq!(
-        sources,
-        BTreeMap::from([(leg, "P001 · Leg"), (rail, "P002 · Rail")]),
-    );
+    assert_eq!(sheets.len(), 2);
+    assert_eq!(sheets[1].object, Some(rail));
+    assert_eq!(sheets[1].title, "P002 · Side panel");
     let output = h.frame(vec![], egui::Modifiers::NONE);
+    let position = tr!("drawings.sheet_position", current = 2, total = 2, title = "P002 · Side panel");
+    assert!(find_text_position(&output, &position).is_some());
     assert!(find_text_position(&output, tr!("drawings.include_joinery")).is_some());
     assert!(find_text_position(&output, tr!("drawings.include_shaping")).is_some());
 }
