@@ -582,6 +582,7 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                                 ui.allocate_exact_size(egui::Vec2::splat(26.), Sense::hover());
                             crate::icons::logo(ui.painter(), rect);
                             ui.label(weighted(ui, "BenchUp", 17., 700.));
+                            ui.add_space(36.);
                             ui.vertical(|ui| {
                                 caption(ui, tr!("estimate_page.quote"));
                                 ui.label(weighted(ui, &q.name, 13., 600.));

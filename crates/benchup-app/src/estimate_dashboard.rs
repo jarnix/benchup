@@ -12,6 +12,9 @@ mod quote;
 use quote::quote_preview;
 pub(in crate::app) use quote::{QuoteOptions, QuoteRender};
 
+const BREAKDOWN_CELL_PADDING: f32 = 12.;
+const BREAKDOWN_FIELD_SIZE: egui::Vec2 = egui::vec2(86., 26.);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(in crate::app) struct Pricing {
@@ -144,22 +147,29 @@ impl Paper {
         }
     }
 
+    fn field_frame<R>(self, ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+        let size = egui::vec2(
+            BREAKDOWN_FIELD_SIZE.x.min(ui.available_width()),
+            BREAKDOWN_FIELD_SIZE.y,
+        );
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, 6, self.bg);
+        // Keep long values inside the field without expanding the table row.
+        let mut field_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::right_to_left(Align::Center).with_main_align(Align::Max)),
+        );
+        field_ui.set_clip_rect(ui.clip_rect().intersect(rect));
+        content(&mut field_ui)
+    }
+
     fn field(self, ui: &mut Ui, field: egui::DragValue<'_>) -> egui::Response {
-        let width = ui.available_width().min(86.);
-        Frame::new()
-            .fill(self.bg)
-            .corner_radius(6)
-            .show(ui, |ui| {
-                ui.visuals_mut().button_frame = false;
-                ui.spacing_mut().interact_size.x = 0.;
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, 26.),
-                    Layout::right_to_left(Align::Center).with_main_align(Align::Max),
-                    |ui| ui.add(field.min_size(egui::vec2(width, 26.))),
-                )
-                .inner
-            })
-            .inner
+        self.field_frame(ui, |ui| {
+            ui.visuals_mut().button_frame = false;
+            let size = ui.available_size();
+            ui.add(field.min_size(size).clip_text(true))
+        })
     }
     fn card(self, padding: Margin) -> Frame {
         Frame::new()
@@ -800,12 +810,13 @@ fn table<T>(
                 let width = width - inset;
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.;
-                let mut grid = InspectorTable::with_column_spacing(
-                    width,
-                    BREAKDOWN_COLUMN_WEIGHTS.map(|weight| Column::flex(f32::from(weight))),
-                    0.,
-                )
-                .cell_padding(12.);
+                let field_column =
+                    Column::fixed(BREAKDOWN_FIELD_SIZE.x + 2. * BREAKDOWN_CELL_PADDING);
+                let mut layout =
+                    BREAKDOWN_COLUMN_WEIGHTS.map(|weight| Column::flex(f32::from(weight)));
+                layout[1..=3].fill(field_column);
+                let mut grid = InspectorTable::with_column_spacing(width, layout, 0.)
+                    .cell_padding(BREAKDOWN_CELL_PADDING);
                 let align = |column| if column == 0 { Align::Min } else { Align::Max };
                 let corners = card.corner_radius - card.stroke.width as u8;
                 Frame::new()
@@ -1068,17 +1079,9 @@ fn operations(
                     }
                 }
                 1 => {
-                    let quantity = amount_text(row.quantity);
-                    Frame::new().fill(p.bg).corner_radius(6).show(ui, |ui| {
-                        let width = ui.available_width().min(86.);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 26.),
-                            Layout::right_to_left(Align::Center),
-                            |ui| {
-                                ui.add_space(7.);
-                                ui.label(quantity);
-                            },
-                        );
+                    p.field_frame(ui, |ui| {
+                        ui.add_space(7.);
+                        ui.add(egui::Label::new(amount_text(row.quantity)).truncate());
                     });
                     p.detail(ui, row.kind.unit());
                 }
@@ -1235,6 +1238,7 @@ fn estimate_segments<T: Copy + PartialEq, L: AsRef<str>, const N: usize>(
     ui.scope(|ui| {
         crate::theme::segment_group_sized(ui, 2, 24., egui::vec2(4., 2.), |ui| {
             let available = ui.available_width();
+            ui.set_min_width(available);
             let font = workshop_controls::label_font(12.);
             let ink = Palette::for_ui(ui).ink;
             let widths = choices.each_ref().map(|(_, label)| {
@@ -1270,12 +1274,7 @@ fn pricing_fields(
     waste: [Option<f64>; 2],
 ) {
     let curr = catalog.currency.clone();
-    let width = ui.available_width();
-    let mut table = InspectorTable::new(
-        width,
-        [Column::flex(1.), Column::fixed((width * 0.54).min(108.))],
-    )
-    .row_height(30.);
+    let mut table = estimate_form(ui).row_height(30.);
     table.row(ui, "quote_labour_rate", |i, cell| {
         if i == 0 {
             let mut enabled = pricing.hourly.is_some();
@@ -1288,7 +1287,11 @@ fn pricing_fields(
         } else {
             cell.with_layout(Layout::top_down_justified(Align::Max), |cell| {
                 if let Some(rate) = &mut pricing.hourly {
-                    cell.add(currency::price_input(&curr, rate).suffix(" / h"));
+                    cell.add(
+                        currency::price_input(&curr, rate)
+                            .suffix(" / h")
+                            .clip_text(true),
+                    );
                 } else {
                     cell.add_enabled(false, egui::Button::new("—"));
                 }
@@ -1348,7 +1351,8 @@ fn pricing_fields(
                     cell.add(
                         egui::DragValue::new(&mut *value)
                             .range(0. ..=max)
-                            .suffix(" %"),
+                            .suffix(" %")
+                            .clip_text(true),
                     );
                 });
             }
@@ -1370,7 +1374,7 @@ fn pricing_fields(
             .on_hover_text(hint);
         }
     });
-    estimate_form(ui).field(
+    table.field(
         ui,
         "estimate_rounding",
         tr!("estimate_page.round_price"),
@@ -1766,11 +1770,12 @@ mod tests {
     }
 
     #[test]
-    fn breakdown_tables_share_column_boundaries_at_narrow_and_wide_widths() {
+    fn breakdown_tables_share_column_boundaries_and_input_widths() {
         use crate::test_ui::ContextExt as _;
 
         for window_width in [420., 900.] {
             let ctx = egui::Context::default();
+            let paper = Paper::new(true);
             let mut bounds = [[egui::Rangef::NOTHING; 6]; 3];
             ctx.run_test_ui(
                 egui::RawInput {
@@ -1792,13 +1797,21 @@ mod tests {
                     {
                         table(
                             ui,
-                            Paper::new(true),
+                            paper,
                             id,
                             width,
                             columns,
                             &[()],
                             |column, _, ui| {
-                                bounds[index][column] = ui.available_rect_before_wrap().x_range();
+                                let cell = ui.available_rect_before_wrap().x_range();
+                                bounds[index][column] = cell;
+                                if (1..=3).contains(&column) {
+                                    let input = paper.field(ui, egui::DragValue::new(&mut 12.5));
+                                    assert!(
+                                        (input.rect.width() - BREAKDOWN_FIELD_SIZE.x).abs() <= 1.
+                                    );
+                                    assert!((input.rect.right() - cell.max).abs() <= 1.);
+                                }
                             },
                         );
                     }
