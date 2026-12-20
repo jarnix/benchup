@@ -973,6 +973,12 @@ impl BoardSnapshot {
 
 impl EvaluationCache {
     pub fn evaluate(&mut self, source: &Model) -> GeometryEvaluation {
+        self.evaluate_view(source, source)
+    }
+
+    /// Evaluate the view's active joints while keeping the saved joints' cache
+    /// entries and ID ranges available when leaving an editing scope.
+    pub fn evaluate_view(&mut self, source: &Model, view: &Model) -> GeometryEvaluation {
         use crate::connections::ConnectionOperation;
         self.cuts.retain(|id, _| source.connections.get(id)
             .is_some_and(|c| matches!(c.operation, ConnectionOperation::Joinery(_))));
@@ -983,8 +989,8 @@ impl EvaluationCache {
         let count = self.cuts.len().max(source.connections.len()) as u64;
         if count.checked_add(2).and_then(|n| n.checked_mul(STRIDE))
             .and_then(|n| source.next_id.checked_add(n)).is_none()
-        { return source.evaluate_joinery(); }
-        let mut model = source.clone();
+        { return view.evaluate_joinery(); }
+        let mut model = view.clone();
         model.routes.clear();
         let context = model.edit_context.take();
         let mut errors = Vec::new();
@@ -993,8 +999,9 @@ impl EvaluationCache {
             let ConnectionOperation::Joinery(settings) = &connection.operation else { continue };
             let start = source.next_id + slot * STRIDE;
             slot += 1;
+            if !view.connections.contains_key(&id) { continue; }
             model.next_id = start;
-            let stock = BoardSnapshot::new(source, connection.members);
+            let stock = BoardSnapshot::new(view, connection.members);
             let input = BoardSnapshot::new(&model, connection.members);
             if let Some(cut) = self.cuts.get(&id) {
                 if cut.members == connection.members && cut.settings == *settings
@@ -1006,11 +1013,11 @@ impl EvaluationCache {
                 }
             }
             let before = model.clone();
-            let result = model.cut_joint(connection.members, settings, source);
+            let result = model.cut_joint(connection.members, settings, view);
             let error = result.err().map(str::to_owned);
             if model.next_id >= start + STRIDE {
                 self.cuts.clear();
-                return source.evaluate_joinery();
+                return view.evaluate_joinery();
             }
             if let Some(error) = &error { errors.push((id, error.clone())); }
             #[cfg(test)] { self.evaluations += 1; }
@@ -1019,11 +1026,11 @@ impl EvaluationCache {
                 change: crate::history::ModelChange::between(&before, &model), error,
             });
         }
-        if !source.routes.is_empty() {
+        if !view.routes.is_empty() {
             // Route IDs are keyed to original stock. Allocate after all joint
             // ranges so routing cannot collide with derived joinery geometry.
             model.next_id = model.next_id.max(source.next_id + slot * STRIDE);
-            crate::router::evaluate(source, &mut model, &mut errors);
+            crate::router::evaluate(view, &mut model, &mut errors);
         }
         model.edit_context = context;
         model.connections.retain(|_, c| matches!(c.operation, ConnectionOperation::Fasteners(_)));
@@ -1357,6 +1364,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn editing_scope_keeps_suspended_cuts_and_allocation_ranges() {
+        let (mut source, first) = pair();
+        let second = [
+            board_at(&mut source, DVec3::Y, DVec3::new(0.3, 1.1, 0.04), false),
+            board_at(&mut source, DVec3::new(0.25, 1., 0.), DVec3::new(0.55, 1.1, 0.04), false),
+        ];
+        let joints = [first, second].map(|members| source.add_connection(Connection {
+            members, entry_face: None,
+            operation: ConnectionOperation::Joinery(Default::default()),
+        }).unwrap());
+        let assembly = source.make_object(&BTreeSet::from(second), false, "Assembly").unwrap();
+        let second = source.connections[&joints[1]].members;
+        let mut cache = EvaluationCache::default();
+        let assembled = cache.evaluate(&source);
+        assert!(assembled.errors.is_empty());
+        assert_eq!(cache.evaluations, 2);
+
+        assert!(source.enter_object(assembly));
+        let mut view = source.clone();
+        view.connections.remove(&joints[0]);
+        let scoped = cache.evaluate_view(&source, &view);
+        assert_eq!(cache.evaluations, 2);
+        assert!(scoped.errors.is_empty());
+        assert_eq!(scoped.model.edit_context, Some(assembly));
+        assert_eq!(scoped.model.objects[&first[0]].entities, source.objects[&first[0]].entities);
+        assert_eq!(scoped.model.objects[&second[0]].entities, assembled.model.objects[&second[0]].entities);
+
+        source.edit_context = None;
+        assert_eq!(cache.evaluate(&source).model, assembled.model);
+        assert_eq!(cache.evaluations, 2);
+
+        for id in source.selection_vertices(&BTreeSet::from([first[1]])) {
+            source.vertices.get_mut(&id).unwrap().position.x += 1.;
+        }
+        let changed = cache.evaluate(&source);
+        assert_eq!(cache.evaluations, 3);
+        assert_eq!(changed.errors, source.evaluate_joinery().errors);
+        assert_eq!(changed.errors[0].0, joints[0]);
     }
 
     #[test]

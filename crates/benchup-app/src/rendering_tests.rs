@@ -144,6 +144,42 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
 }
 
 #[test]
+fn closing_part_editing_replays_the_unhighlighted_parent_view() {
+    let ctx = egui::Context::default();
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    let part = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::splat(2.));
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    render(&mut app, &ctx, rect);
+    let projection = app.scene_cache.image_projection();
+
+    // Double-clicking the part paints a highlighted parent frame first.
+    app.selected.insert(part);
+    app.hover = Some(part);
+    render(&mut app, &ctx, rect);
+    app.enter_object(part, &ctx);
+    assert_eq!(app.doc.model.edit_context, Some(part));
+    render(&mut app, &ctx, rect);
+    let builds = app.scene_cache.mesh_builds;
+
+    app.close_edit_context(&ctx);
+    render(&mut app, &ctx, rect);
+    let key = app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(key.edit_context, None);
+    assert!(key.selected.is_empty() && key.hover.is_none());
+    assert_eq!(app.scene_cache.image_projection(), projection);
+    assert_eq!(app.scene_cache.mesh_builds, builds);
+
+    app.enter_object(part, &ctx);
+    render(&mut app, &ctx, rect);
+    app.doc.model.vertices.values_mut().next().unwrap().position.x += 0.1;
+    app.changed(&ctx);
+    let builds = app.scene_cache.mesh_builds;
+    app.close_edit_context(&ctx);
+    render(&mut app, &ctx, rect);
+    assert_eq!(app.scene_cache.mesh_builds, builds + 1);
+}
+
+#[test]
 fn transient_previews_bypass_reuse_and_return_to_the_static_path_after_cancel() {
     let ctx = egui::Context::default();
     let mut app = BenchUpApp::with_document(Document::default(), None, true);

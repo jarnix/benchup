@@ -6667,6 +6667,8 @@ impl BenchUpApp {
             .filter(|key| solid_detail || renderer::resident_capture_supported(key, model, &self.face_cache, !background));
         let resident_active = resident.is_some();
         if let Some(key) = resident {
+            // Resident painting replaces the image projection used by precision frames.
+            self.scene_cache.key = None;
             self.face_cache.update_for_revision(model, cache_revision);
             self.scene_cache
                 .prepare_resident(key, model, &self.face_cache, entities, ui);
@@ -7125,9 +7127,9 @@ impl BenchUpApp {
                 mesh.paint_cached(&p, rect, &mut self.scene_cache);
             }
             p.extend(annotations.iter().cloned());
-            self.scene_cache.remember_annotations(&p, rect, annotations);
-            self.scene_cache.key = key.filter(|_| cache_static);
+            self.scene_cache.remember_frame(key.filter(|_| cache_static), &p, rect, annotations);
         }
+        self.scene_cache.last_edit_context = model.edit_context;
         #[cfg(target_arch = "wasm32")]
         web_viewport_benchmark::record_view(camera, ui.ctx(), resident_active,selected.len(),model.edit_context);
         crate::reference_image_gpu::paint(&p, rect, model, entities,

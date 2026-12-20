@@ -335,7 +335,7 @@ pub struct SceneCache {
     image_depth: Option<[f32; 4]>,
     resident: resident::Cache,
     scope_bounds: Option<((u64, Option<u64>, u64), Option<(DVec3, DVec3)>)>,
-    annotations: Option<(Rect, [usize; 2], Vec<egui::Shape>)>,
+    annotations: Option<CachedAnnotations>,
     joint_surfaces: JointSurfaceCache,
     occlusion: Occlusion,
     selection_occlusion: Occlusion,
@@ -344,10 +344,22 @@ pub struct SceneCache {
     buffers: BufferPool,
     gpu_buffers: GpuBufferPool,
     retained: Option<Arc<SceneCallback>>,
+    scope_frames: std::collections::VecDeque<ScopeFrame>,
+    pub(crate) last_edit_context: Option<u64>,
     pub key: Option<SceneKey>,
     #[cfg(test)]
     pub mesh_builds: usize,
 }
+
+struct ScopeFrame {
+    key: SceneKey,
+    callback: Arc<SceneCallback>,
+    image_matrix: Option<glam::DMat4>,
+    image_depth: Option<[f32; 4]>,
+    annotations: Option<CachedAnnotations>,
+}
+
+type CachedAnnotations = (Rect, [usize; 2], Vec<egui::Shape>);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScaleTransform {
@@ -382,39 +394,72 @@ impl SceneCache {
     pub(crate) fn image_projection(&self) -> (glam::DMat4, [f32; 4]) {
         (self.image_matrix.unwrap_or(glam::DMat4::IDENTITY), self.image_depth.unwrap_or([0.; 4]))
     }
-    pub fn repaint(&self, key: &SceneKey, painter: &egui::Painter, rect: Rect) -> bool {
-        if self.key.as_ref() == Some(key)
-            && self
-                .annotations
-                .as_ref()
-                .is_none_or(|(saved, atlas, shapes)| {
-                    shapes.is_empty()
-                        || (*saved == rect
-                            && *atlas == painter.ctx().fonts(|f| f.font_image_size()))
-                })
-        {
-            if let Some(callback) = &self.retained {
-                painter.add(egui_wgpu::Callback::new_paint_callback(
-                    rect,
-                    SharedScene(Arc::clone(callback), agent_effects::Projected::new(&self.agent_effects, &key.camera, rect,
-                        key.reference_bounds, self.image_projection())),
-                ));
-                if let Some((_, _, annotations)) = &self.annotations {
-                    painter.extend(annotations.iter().cloned());
-                }
-                return true;
+    pub fn repaint(&mut self, key: &SceneKey, painter: &egui::Painter, rect: Rect) -> bool {
+        let annotations_match = |annotations: &Option<CachedAnnotations>| {
+            annotations.as_ref().is_none_or(|(saved, atlas, shapes)| {
+                shapes.is_empty() || (*saved == rect && *atlas == painter.ctx().fonts(|f| f.font_image_size()))
+            })
+        };
+        if self.key.as_ref() != Some(key) || !annotations_match(&self.annotations) {
+            // Transient previews can return to the same key in the same scope.
+            // The extra frames are for navigation between scopes only.
+            if self.last_edit_context == key.edit_context || !self.agent_effects.starts.is_empty() {
+                return false;
             }
+            let Some(index) = self.scope_frames.iter().position(|frame| {
+                frame.key == *key && annotations_match(&frame.annotations)
+            }) else {
+                return false;
+            };
+            let frame = self.scope_frames.remove(index).unwrap();
+            self.key = Some(key.clone());
+            self.retained = Some(Arc::clone(&frame.callback));
+            self.image_matrix = frame.image_matrix;
+            self.image_depth = frame.image_depth;
+            self.annotations.clone_from(&frame.annotations);
+            self.scope_frames.push_back(frame);
         }
-        false
+        let Some(callback) = &self.retained else { return false; };
+        painter.add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            SharedScene(Arc::clone(callback), agent_effects::Projected::new(&self.agent_effects, &key.camera, rect,
+                key.reference_bounds, self.image_projection())),
+        ));
+        if let Some((_, _, annotations)) = &self.annotations {
+            painter.extend(annotations.iter().cloned());
+        }
+        true
     }
 
-    pub fn remember_annotations(
+    pub(crate) fn remember_frame(
         &mut self,
+        key: Option<SceneKey>,
         painter: &egui::Painter,
         rect: Rect,
         shapes: Vec<egui::Shape>,
     ) {
+        self.key = key;
         self.annotations = Some((rect, painter.ctx().fonts(|f| f.font_image_size()), shapes));
+        let Some(key) = &self.key else { return; };
+        self.scope_frames.retain(|frame| frame.key.model_revision == key.model_revision);
+        // Opening a part with the mouse first hovers and selects it. Keep the
+        // unhighlighted view, since closing the part clears that selection.
+        if key.tool != benchup_core::Tool::Select || key.hover.is_some() || !key.selected.is_empty()
+            || !key.outliner_hover.is_empty() || !key.erasing.is_empty()
+            || !self.agent_effects.starts.is_empty()
+        {
+            return;
+        }
+        self.scope_frames.retain(|frame| frame.key.edit_context != key.edit_context);
+        let Some(callback) = &self.retained else { return; };
+        self.scope_frames.push_back(ScopeFrame {
+            key: key.clone(), callback: Arc::clone(callback),
+            image_matrix: self.image_matrix, image_depth: self.image_depth,
+            annotations: self.annotations.clone(),
+        });
+        if self.scope_frames.len() > 2 {
+            self.scope_frames.pop_front();
+        }
     }
 }
 

@@ -511,7 +511,7 @@ impl GeometryCache {
             let evaluation = {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = super::viewport_benchmark::scope("joinery_evaluate");
-                self.evaluation.evaluate(&viewport_source)
+                self.evaluation.evaluate_view(source, &viewport_source)
             };
             self.source_errors = (viewport_source.connections == source.connections
                 && viewport_source.routes == source.routes)
@@ -520,7 +520,7 @@ impl GeometryCache {
             let mut boards = highlight::BoardGeometryCache::default();
             #[cfg(not(target_arch = "wasm32"))]
             let _regions_profile = super::viewport_benchmark::scope("joinery_regions");
-            self.region_cache.retain(|id, _| viewport_source.connections.contains_key(id));
+            self.region_cache.retain(|id, _| source.connections.contains_key(id));
             self.regions.clear();
             for (&id, connection) in &viewport_source.connections {
                 let ConnectionOperation::Joinery(settings) = &connection.operation else { continue };
