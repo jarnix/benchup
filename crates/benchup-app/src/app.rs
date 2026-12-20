@@ -6578,12 +6578,7 @@ impl BenchUpApp {
         let joinery_color = |id: u64| joinery_parts.as_ref().and_then(|parts|
             parts.iter().position(|part| part.contains(&id)).map(|index| JOINERY_PART_COLORS[index]));
 
-        let shaping_focus = (self.main_section == MainSection::Shaping)
-            .then(|| self.shaping_feature())
-            .flatten()
-            .and_then(|(edge, _)| source_stock.route_board(edge));
-        let is_shaping_context = |id| shaping_focus.is_some_and(|part| entities.parent(id) != Some(part));
-        let emphasize_group = joinery_parts.is_some() || (shaping_focus.is_none() && self.doc.display.group_emphasis
+        let emphasize_group = joinery_parts.is_some() || (self.doc.display.group_emphasis
             && model
                 .edit_context
                 .is_some_and(|id| model.contains_entity(&id)));
@@ -6596,9 +6591,6 @@ impl BenchUpApp {
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
         themed_display.joinery_exploded &= self.main_section == MainSection::Joinery;
-        if shaping_focus.is_some() {
-            themed_display.group_emphasis = false;
-        }
         if joinery_parts.is_some() {
             if themed_display.face_style == benchup_core::FaceStyle::Wireframe {
                 themed_display.face_style = benchup_core::FaceStyle::Shaded;
@@ -6691,7 +6683,7 @@ impl BenchUpApp {
                 || matches!(self.tool, Tool::TapeMeasure | Tool::Protractor))
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
-            stage_joint, shaping_focus, joinery_members: self.joinery_edit_members(),
+            stage_joint, joinery_members: self.joinery_edit_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -6966,9 +6958,6 @@ impl BenchUpApp {
                 };
                 let transparent = display.x_ray && !solid_hover
                     && (!stage_joint || joinery_color(face.id) == Some(JOINERY_PART_COLORS[1]));
-                let color = if !solid_hover && is_shaping_context(face.id) {
-                    color.lerp_to_gamma(colors.paper, 0.80)
-                } else { color };
                 let color = if transparent || entity.entity_hidden
                     || (move_x_ray && !selected_entities.contains(&face.id))
                 {
@@ -6979,7 +6968,7 @@ impl BenchUpApp {
                 face_draws.push(renderer::FaceDraw {
                     face, cached, color,
                     smooth: model.routing_appearance.faces.contains(&face.id).then_some((model, &lighting)),
-                    surface: surface.filter(|_| !is_shaping_context(face.id)).map(|mut surface| {
+                    surface: surface.map(|mut surface| {
                         surface.params[3] = lighting.finish_highlight(
                             surface.params[3], normal, model.vertices[&face.vertices[0]].position,
                         );
@@ -7125,9 +7114,6 @@ impl BenchUpApp {
                         } else {
                             color
                         };
-                    let color = if !active && is_shaping_context(e.id) {
-                        color.lerp_to_gamma(colors.paper, 0.82)
-                    } else { color };
                     edge_draws.push(renderer::EdgeDraw {
                         id: e.id,
                         key: (e.a.min(e.b), e.a.max(e.b)),

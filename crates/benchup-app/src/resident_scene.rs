@@ -175,7 +175,7 @@ struct Pipelines {
 
 fn geometry_key(key: &SceneKey) -> SceneKey {
     let mut key = SceneKey {
-        stage_joint: key.stage_joint, shaping_focus: None, joinery_members: key.joinery_members,
+        stage_joint: key.stage_joint, joinery_members: key.joinery_members,
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
@@ -507,8 +507,6 @@ impl SceneCache {
         let previous = self.resident.key.as_ref()?;
         let mut key = previous.clone();
         key.display = display.clone();
-        // Captures and project thumbnails omit the Shaping edit focus.
-        key.shaping_focus = None;
         // Match the scene's authoritative revision and baked appearance before
         // sharing anything; unsupported styles continue through the full renderer.
         key.model_revision = revision;
@@ -777,8 +775,7 @@ impl SceneCache {
                         |weight| (1. - weight) as f32,
                     ),
                     f32::from(u8::from(key.display.face_style == benchup_core::FaceStyle::HiddenLine)),
-                    // Slots are bounded by the 512-wide interaction texture.
-                    key.shaping_focus.map_or(0., |id| self.resident.hierarchy.as_ref().unwrap().slot(id) as f32),
+                    0.,
                 ],
             },
             references: references.vertices,
@@ -1660,7 +1657,7 @@ mod tests {
     }
     fn key() -> SceneKey {
         SceneKey {
-            stage_joint: false, shaping_focus: None, joinery_members: None,
+            stage_joint: false, joinery_members: None,
             joint_preview: None,
             model_revision: 1,
             edit_context: None,

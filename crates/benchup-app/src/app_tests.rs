@@ -1619,6 +1619,36 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
 }
 
 #[test]
+fn selecting_a_shaping_route_preserves_the_edit_context_display() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let rail = ui_solid_box(model, DVec3::ZERO, DVec3::ONE);
+    ui_solid_box(model, DVec3::X * 2., DVec3::X * 2. + DVec3::ONE);
+    let edge = model.objects[&rail].entities.iter().copied()
+        .find(|id| model.edges.contains_key(id)).unwrap();
+    model.routes.insert(edge, Default::default());
+    h.app.changed(&h.ctx);
+    h.app.switch_main_section(MainSection::Shaping, &h.ctx);
+    h.app.enter_object(rail, &h.ctx);
+    h.app.doc.display.group_emphasis = true;
+    h.app.doc.display.wood_joinery = false;
+
+    h.frame(vec![], egui::Modifiers::NONE);
+    let before = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(before.edit_context, Some(rail));
+    assert!(before.selected.is_empty());
+    assert!(before.display.group_emphasis);
+    let display = before.display.clone();
+
+    h.app.inspect_router_edge(edge, &h.ctx);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let after = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(after.selected.contains(&edge));
+    assert_eq!(after.edit_context, Some(rail));
+    assert!(after.display == display);
+}
+
+#[test]
 fn shaping_route_hover_highlights_only_its_profile_without_replacing_the_active_route() {
     let mut h = Harness::new();
     h.size.y = 1000.;
@@ -1656,7 +1686,6 @@ fn shaping_route_hover_highlights_only_its_profile_without_replacing_the_active_
         .filter(|id| h.app.render_entity_cache.in_set(*id, &scene.outliner_hover))
         .collect::<BTreeSet<_>>();
     assert_eq!(hovered_faces, profile_faces);
-    assert_eq!(scene.shaping_focus, Some(rail));
     assert_eq!(h.app.selected, BTreeSet::from([rail_edge]));
     assert_eq!(h.app.doc.model.edit_context, Some(rail));
 
