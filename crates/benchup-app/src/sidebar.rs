@@ -6958,12 +6958,19 @@ pub(super) fn scope_control(
 ) {
     let height = ui.spacing().interact_size.y;
     crate::theme::segment_group_sized(ui, 2, height, ui.spacing().button_padding, |ui| {
+        let width = (ui.available_width() - ui.spacing().item_spacing.x).max(0.) / 2.;
         for (value, label, hover, enabled) in [
             (false, tr!("estimate_stage.scope_whole"), hover[0], true),
             (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
         ] {
             let response = ui
-                .add_enabled(enabled, egui::Button::selectable(*selection == value, label))
+                .add_enabled_ui(enabled, |ui| {
+                    ui.add_sized(
+                        [width, height],
+                        egui::Button::selectable(*selection == value, label).truncate(),
+                    )
+                })
+                .inner
                 .on_hover_text(hover)
                 .on_disabled_hover_text(hover);
             if response.clicked() {
