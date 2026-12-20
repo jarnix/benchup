@@ -118,6 +118,40 @@ fn outliner_drag_selects_the_dragged_object_without_moving_an_unselected_object(
 }
 
 #[test]
+fn outliner_material_heading_reassigns_selected_parts_in_one_edit() {
+    let mut h = Harness::with_outliner();
+    let a = object(&mut h, "First", false, DVec3::ZERO);
+    let b = object(&mut h, "Second", true, DVec3::Y * 2.);
+    let sample = object(&mut h, "Sample", false, DVec3::Y * 4.);
+    let [oak, pine] = ["Test Oak", "Test Pine"].map(|name| {
+        let id = benchup_core::MaterialId::new_v4();
+        h.app.doc.model.stock_materials.insert(id, benchup_core::StockMaterial {
+            name: name.into(),
+            dimensions: [190, 890, 24000],
+        });
+        id
+    });
+    for (id, material) in [(a, oak), (b, oak), (sample, pine)] {
+        h.app.doc.model.objects.get_mut(&id).unwrap().stock_material_id = Some(material);
+    }
+    h.app.parts_grouping = PartsGrouping::Materials;
+    h.app.selected = BTreeSet::from([a, b]);
+    frame(&mut h);
+    let before = h.app.doc.model.clone();
+
+    drop_on(&mut h, "First", "Test Pine");
+
+    for id in [a, b] {
+        assert_eq!(h.app.doc.model.objects[&id].stock_material_id, Some(pine));
+        assert_eq!(h.app.doc.model.parent(id), before.parent(id));
+    }
+    assert_eq!(h.app.selected, BTreeSet::from([a, b]));
+    assert_eq!(h.app.doc.history.undo_label(), Some(tr!("app.assign_stock_material")));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
 fn outliner_drag_rejects_locked_targets_and_escape_cancels_the_move() {
     let mut h = Harness::with_outliner();
     let source = object(&mut h, "Source", false, DVec3::ZERO);

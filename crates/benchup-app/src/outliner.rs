@@ -1,6 +1,6 @@
 use super::*;
 use crate::theme::PartsTextColors;
-use benchup_core::tr;
+use benchup_core::{MaterialId, StockMaterial, tr};
 #[cfg(test)]
 use benchup_core::FaceStyle;
 use egui::{AtomExt as _, collapsing_header::CollapsingState};
@@ -39,8 +39,16 @@ struct OutlinerDrag {
 
 struct OutlinerDrop {
     ids: BTreeSet<u64>,
-    parent: Option<u64>,
-    before: Option<u64>,
+    target: OutlinerDropTarget,
+}
+
+enum OutlinerDropTarget {
+    Hierarchy {
+        parent: Option<u64>,
+        before: Option<u64>,
+    },
+    Material(Option<(Option<MaterialId>, StockMaterial)>),
+    Tag(Option<u64>),
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +67,7 @@ struct Outliner<'a> {
     measurements: &'a mut BTreeMap<u64, Option<PartSize>>,
     units: benchup_core::UnitSettings,
     grouping: PartsGrouping,
+    assign_on_drop: bool,
     show_geometry: bool,
     filtered_objects: Option<&'a BTreeSet<u64>>,
     selected: &'a BTreeSet<u64>,
@@ -575,7 +584,7 @@ impl PartsGrouping {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum PartGroup {
     Shape(PartShape),
-    Material(String),
+    Material(StockMaterial, Option<MaterialId>),
     Tag(String, u64),
     Untagged,
     Mixed,
@@ -586,28 +595,19 @@ impl PartGroup {
     fn label(&self) -> &str {
         match self {
             Self::Shape(shape) => shape.label(),
-            Self::Material(name) | Self::Tag(name, _) => name,
+            Self::Material(stock, _) => &stock.name,
+            Self::Tag(name, _) => name,
             Self::Untagged => tr!("outliner.untagged"),
             Self::Mixed => tr!("design.parts_mixed_materials"),
             Self::Unassigned => tr!("app.unassigned"),
         }
     }
 
-    fn geometry_key(
-        &self,
-        parent: Option<u64>,
-        ids: &[u64],
-        materials: &BTreeMap<u64, PartMaterial>,
-    ) -> String {
-        format!("{}/geometry", self.section_key(parent, ids, materials))
+    fn geometry_key(&self, parent: Option<u64>, ids: &[u64]) -> String {
+        format!("{}/geometry", self.section_key(parent, ids))
     }
 
-    fn section_key(
-        &self,
-        parent: Option<u64>,
-        parts: &[u64],
-        materials: &BTreeMap<u64, PartMaterial>,
-    ) -> String {
+    fn section_key(&self, parent: Option<u64>, parts: &[u64]) -> String {
         let parent = parent.map_or_else(|| "root".to_owned(), |id| id.to_string());
         let category = match self {
             Self::Shape(PartShape::Assembly) => "shape/assembly",
@@ -619,14 +619,7 @@ impl PartGroup {
             Self::Untagged => "tag/untagged",
             Self::Mixed => "material/mixed",
             Self::Unassigned => "material/unassigned",
-            Self::Material(_) => {
-                let material = parts
-                    .iter()
-                    .filter_map(|id| match &materials[id] {
-                        PartMaterial::Assigned(id, _) => *id,
-                        _ => None,
-                    })
-                    .min();
+            Self::Material(_, material) => {
                 return if let Some(id) = material {
                     format!("outliner_group/{parent}/material/{id}")
                 } else {
@@ -699,7 +692,7 @@ fn part_groups(
     for id in objects {
         let group = if grouping == PartsGrouping::Materials {
             match materials.get(&id) {
-                Some(PartMaterial::Assigned(_, stock)) => PartGroup::Material(stock.name.clone()),
+                Some(PartMaterial::Assigned(id, stock)) => PartGroup::Material(stock.clone(), *id),
                 Some(PartMaterial::Mixed) => PartGroup::Mixed,
                 _ => PartGroup::Unassigned,
             }
@@ -1383,8 +1376,7 @@ impl Outliner<'_> {
         if let Some(payload) = response.dnd_release_payload::<OutlinerDrag>() {
             self.drop = Some(OutlinerDrop {
                 ids: payload.ids.clone(),
-                parent,
-                before,
+                target: OutlinerDropTarget::Hierarchy { parent, before },
             });
         }
     }
@@ -1427,8 +1419,72 @@ impl Outliner<'_> {
         }
     }
 
+    fn assignment_drop_target(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        group: &PartGroup,
+    ) {
+        if !self.assign_on_drop {
+            return;
+        }
+        let Some(payload) = response.dnd_hover_payload::<OutlinerDrag>() else {
+            return;
+        };
+        let available = !self.model.selection_protected(&payload.ids);
+        let target = match group {
+            PartGroup::Material(stock, id) => {
+                Some(OutlinerDropTarget::Material(Some((*id, stock.clone()))))
+            }
+            PartGroup::Tag(_, id) => Some(OutlinerDropTarget::Tag(Some(*id))),
+            // Clearing a direct assignment cannot override an inherited one.
+            PartGroup::Unassigned => payload
+                .ids
+                .iter()
+                .all(|&id| {
+                    std::iter::successors(self.model.parent(id), |id| self.model.parent(*id))
+                        .all(|id| self.model.object_stock_material(&self.model.objects[&id]).is_none())
+                })
+                .then_some(OutlinerDropTarget::Material(None)),
+            PartGroup::Untagged => payload
+                .ids
+                .iter()
+                .all(|&id| {
+                    self.model
+                        .parent(id)
+                        .and_then(|parent| self.model.inherited_tag(parent))
+                        .is_none()
+                })
+                .then_some(OutlinerDropTarget::Tag(None)),
+            PartGroup::Mixed => None,
+            PartGroup::Shape(_) => return,
+        }
+        .filter(|_| available);
+        let colors = Palette::for_ui(ui);
+        let valid = target.is_some();
+        ui.painter().rect_stroke(
+            response.rect.expand(2.),
+            3,
+            Stroke::new(2., if valid { colors.green } else { colors.accent }),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(if valid {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::NotAllowed
+        });
+        if let Some(payload) = response.dnd_release_payload::<OutlinerDrag>()
+            && let Some(target) = target
+        {
+            self.drop = Some(OutlinerDrop {
+                ids: payload.ids.clone(),
+                target,
+            });
+        }
+    }
+
     fn group_heading(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         group: &PartGroup,
         ids: &[u64],
@@ -1476,20 +1532,23 @@ impl Outliner<'_> {
             ui.add(egui::Label::new(heading).truncate());
             ui.label(RichText::new(count.to_string()).size(11.).color(faint));
         });
-        // A search always reveals its matching rows without changing disclosures.
-        if self.filtered_objects.is_some() {
-            heading.response.on_hover_text(label);
-            return true;
-        }
         let id = ui.make_persistent_id(&key);
-        restore_section(ui.ctx(), id, &key, true);
-        let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
         let header = heading.response.rect;
         let rect = Rect::from_min_max(
             header.min,
             egui::pos2(right_edge.max(header.right()), header.bottom()),
         );
-        let response = ui.interact(rect, id, Sense::click());
+        // A search always reveals its matching rows without changing disclosures.
+        let searching = self.filtered_objects.is_some();
+        let sense = if searching { Sense::hover() } else { Sense::click() };
+        let response = ui.interact(rect, id, sense);
+        self.assignment_drop_target(ui, &response, group);
+        if searching {
+            response.on_hover_text(label);
+            return true;
+        }
+        restore_section(ui.ctx(), id, &key, true);
+        let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
         if response.double_clicked()
             || (response.clicked() && !response.clicked_by(egui::PointerButton::Primary))
         {
@@ -1535,7 +1594,7 @@ impl Outliner<'_> {
         for (group, ids) in groups {
             if show_headings {
                 let count = ids.iter().map(|id| self.part_counts[id]).sum();
-                let key = group.section_key(parent, &ids, self.materials);
+                let key = group.section_key(parent, &ids);
                 if !self.group_heading(ui, &group, &ids, count, key, right_edge) {
                     continue;
                 }
@@ -1578,7 +1637,7 @@ impl Outliner<'_> {
     ) {
         if self.grouping == PartsGrouping::Tags {
             for (group, ids) in tag_groups(self.model, parent, geometry.iter().copied()) {
-                let key = group.geometry_key(parent, &ids, self.materials);
+                let key = group.geometry_key(parent, &ids);
                 if self.group_heading(ui, &group, &ids, ids.len(), key.clone(), right_edge) {
                     self.geometry_row_list(ui, &ids, &key, right_edge);
                 }
@@ -1739,7 +1798,7 @@ mod tests {
             let groups = tag_groups(model, Some(handle), [edge]);
             let (group, ids) = groups.first_key_value().unwrap();
             assert_eq!(group.label(), model.tags[&pull_tag].name);
-            group.section_key(Some(handle), ids, &BTreeMap::new())
+            group.section_key(Some(handle), ids)
         };
         let before = key(model);
         model.rename_tag(pull_tag, "Hardware").unwrap();
@@ -3315,6 +3374,9 @@ impl BenchUpApp {
             return;
         }
         let hover_id = ui.scope_id().with("outliner_drag_hover");
+        let assign_on_drop = matches!(self.main_section, MainSection::Design | MainSection::CutList)
+            && self.history_preview.is_none()
+            && self.shared_edit_allowed(ui.ctx());
         let mut tree = Outliner {
             model: &self.doc.model,
             stock: &self.general_settings.stock,
@@ -3323,6 +3385,7 @@ impl BenchUpApp {
             measurements: &mut self.outliner_cache.measurements,
             units: self.doc.display.units,
             grouping: self.parts_grouping,
+            assign_on_drop,
             show_geometry,
             paint: &self.outliner_cache.paint,
             filtered_objects: filtered_objects.as_ref(),
@@ -3514,21 +3577,48 @@ impl BenchUpApp {
 
     fn apply_outliner_drop(&mut self, drop: OutlinerDrop, ctx: &egui::Context) {
         let before = self.doc.model.clone();
-        match self
-            .doc
-            .model
-            .move_objects_before(&drop.ids, drop.parent, drop.before)
-        {
-            Ok(ids) => {
-                let changed = self.doc.model != before;
-                self.navigate_context(drop.parent, ctx);
-                self.outliner_hover.clear();
-                if changed {
-                    self.finish_edit(tr!("outliner.move_objects"), before, ctx);
+        let label = match drop.target {
+            OutlinerDropTarget::Tag(tag) => {
+                if let Err(message) = self.doc.model.assign_tag(&drop.ids, tag) {
+                    self.say(ctx, message);
+                    return;
                 }
-                self.selected = ids;
+                if tag.is_some() {
+                    tr!("tag_menu.assign_tag")
+                } else {
+                    tr!("tag_menu.unassign_tag")
+                }
             }
-            Err(message) => self.say(ctx, message),
+            OutlinerDropTarget::Material(material) => {
+                for id in &drop.ids {
+                    let part = self.doc.model.objects.get_mut(id).unwrap();
+                    part.stock_material_id = material.as_ref().and_then(|(id, _)| *id);
+                    part.stock_material = material
+                        .as_ref()
+                        .and_then(|(id, stock)| id.is_none().then(|| stock.clone()));
+                }
+                tr!("app.assign_stock_material")
+            }
+            OutlinerDropTarget::Hierarchy { parent, before: insertion } => {
+                match self.doc.model.move_objects_before(&drop.ids, parent, insertion) {
+                    Ok(ids) => {
+                        let changed = self.doc.model != before;
+                        self.navigate_context(parent, ctx);
+                        self.outliner_hover.clear();
+                        if changed {
+                            self.finish_edit(tr!("outliner.move_objects"), before, ctx);
+                        }
+                        self.selected = ids;
+                    }
+                    Err(message) => self.say(ctx, message),
+                }
+                return;
+            }
+        };
+        if self.doc.model != before {
+            self.finish_context_state_edit(label, before, ctx);
+            self.outliner_hover.clear();
+            ctx.request_repaint();
         }
     }
 
@@ -3592,7 +3682,7 @@ impl BenchUpApp {
             ctx.data_mut(|data| {
                 let sections = &data.get_temp_mut_or_default::<SectionMemory>(section_memory_id()).0;
                 groups.retain(|group, ids| {
-                    let key = group.section_key(model.edit_context, ids, &cache.materials);
+                    let key = group.section_key(model.edit_context, ids);
                     sections.get(&key).copied().unwrap_or(true)
                 });
             });
@@ -3607,7 +3697,7 @@ impl BenchUpApp {
             let geometry = siblings.into_iter().filter(|id| !model.objects.contains_key(id));
             if grouping == PartsGrouping::Tags {
                 for (group, ids) in tag_groups(model, model.edit_context, geometry) {
-                    let key = group.geometry_key(model.edit_context, &ids, &cache.materials);
+                    let key = group.geometry_key(model.edit_context, &ids);
                     if remembered_section_open(ctx, &key).unwrap_or(true) {
                         order.extend(ids);
                     }

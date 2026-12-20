@@ -664,6 +664,42 @@ fn cut_list_and_design_share_parts_grouping_and_filter_but_keep_separate_selecti
 }
 
 #[test]
+fn cut_list_parts_drop_onto_material_and_tag_headings() {
+    let (mut app, bench) = app_with_bench();
+    let pine = benchup_core::MaterialId::new_v4();
+    app.doc.model.stock_materials.insert(pine, benchup_core::StockMaterial {
+        name: "Test Pine".into(),
+        ..material()
+    });
+    let shelf = app.doc.model.objects.get_mut(&bench.shelf).unwrap();
+    shelf.stock_material = None;
+    shelf.stock_material_id = Some(pine);
+    let top_tag = app.doc.model.add_tag("Top stock").unwrap();
+    let shelf_tag = app.doc.model.add_tag("Shelf stock").unwrap();
+    for (part, tag) in [(bench.top, top_tag), (bench.shelf, shelf_tag)] {
+        app.doc.model.assign_tag(&BTreeSet::from([part]), Some(tag)).unwrap();
+    }
+    app.parts_grouping = PartsGrouping::Materials;
+    let mut stage = Stage::new(app);
+    let left_row = |output: &egui::FullOutput, label| {
+        texts(output, label).into_iter().min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+    };
+    let output = stage.frame(vec![]);
+    stage.drag(left_row(&output, "Top"), left_row(&output, "Test Pine"));
+    assert_eq!(stage.app.doc.model.objects[&bench.top].stock_material_id, Some(pine));
+    assert_eq!(stage.app.doc.model.entity_tags[&bench.top], top_tag);
+
+    stage.app.parts_grouping = PartsGrouping::Tags;
+    let output = stage.frame(vec![]);
+    stage.drag(left_row(&output, "Top"), left_row(&output, "Shelf stock"));
+    assert_eq!(stage.app.doc.model.entity_tags[&bench.top], shelf_tag);
+    assert_eq!(stage.app.doc.model.objects[&bench.top].stock_material_id, Some(pine));
+    assert_eq!(stage.app.doc.model.parent(bench.top), None);
+    stage.app.undo(&stage.ctx, false);
+    assert_eq!(stage.app.doc.model.entity_tags[&bench.top], top_tag);
+}
+
+#[test]
 fn duplicating_from_cut_list_parts_starts_the_move_in_design() {
     let (mut app, bench) = app_with_bench();
     app.selected.insert(bench.shelf);
