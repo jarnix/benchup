@@ -40,7 +40,7 @@ Not covered here: the grant/deny prompt and Take control (they need someone draw
 
 ## Transport from the published web app
 
-- **Origin:** `https://benchup3d.github.io/benchup/` now redirects to `https://benchup.io`, so the published app loads from that origin. The bridge only allowed `https://benchup3d.github.io` and answered the published app with HTTP 403. Fixed in this branch: the bridge allows both origins (`bridge.rs`, with a test).
+- **Origin:** `https://zerobuck3d.github.io/benchup/` now redirects to `https://benchup.io`, so the published app loads from that origin. The bridge only allowed `https://zerobuck3d.github.io` and answered the published app with HTTP 403. Fixed in this branch: the bridge allows both origins (`bridge.rs`, with a test).
 - **Chrome 157:** a WebSocket from `https://benchup.io` to `ws://127.0.0.1` waits for the local network access permission (`local-network-access` is `prompt`). Nobody answered the prompt in this run; after about 240 s the socket failed with code 1006. Still to do: allow the prompt and confirm the connection opens, then check that BenchUp says what is happening while the prompt waits.
 - **Safari:** still to do. The question from #73 is whether Safari lets an `https` page open `ws://127.0.0.1`. The local build on `http://127.0.0.1` does not answer it.
 

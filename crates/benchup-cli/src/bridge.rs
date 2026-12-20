@@ -53,7 +53,7 @@ use tungstenite::{
 
 pub const DEFAULT_PORT: u16 = pairing::DEFAULT_PORT;
 /// The published web app. Local development servers are always allowed too.
-pub const DEFAULT_ORIGIN: &str = "https://benchup3d.github.io";
+pub const DEFAULT_ORIGIN: &str = "https://zerobuck3d.github.io";
 /// Origins that serve the published web app: the GitHub Pages address
 /// redirects to the custom domain, so pages actually load from the latter.
 pub const PUBLISHED_ORIGINS: [&str; 2] = [DEFAULT_ORIGIN, "https://benchup.io"];

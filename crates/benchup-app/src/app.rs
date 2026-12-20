@@ -3858,7 +3858,7 @@ impl BenchUpApp {
                     .menu_activated()
                 {
                     ctx.open_url(egui::OpenUrl::new_tab(
-                        "https://benchup3d.github.io/benchup/",
+                        "https://zerobuck3d.github.io/benchup/",
                     ));
                     ui.close();
                 }

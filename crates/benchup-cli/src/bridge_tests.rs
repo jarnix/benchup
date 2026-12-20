@@ -119,7 +119,7 @@ fn origins_are_limited_to_the_web_app_and_local_servers() {
     assert!(!origin_allowed(Some("http://localhost.evil.example"), &[]));
     assert!(!origin_allowed(Some("http://localhost:"), &[]));
     assert!(!origin_allowed(
-        Some("https://benchup3d.github.io.evil.example"),
+        Some("https://zerobuck3d.github.io.evil.example"),
         &[]
     ));
     assert!(origin_allowed(
