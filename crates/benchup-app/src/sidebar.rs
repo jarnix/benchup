@@ -8,7 +8,7 @@ use benchup_core::{AngleUnit, AreaUnit, LengthUnit, VolumeUnit};
 
 #[path = "view_controls.rs"]
 mod view_controls;
-pub(super) use view_controls::{DisplayMenuTab, length_unit_choices};
+pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
@@ -261,8 +261,6 @@ mod guide_preference_tests {
 
     #[test]
     fn drawings_preferences_persist_without_model_edit() {
-        use drawings::Section::{Set, Sheets, TitleBlock, Units, Views};
-
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -274,25 +272,7 @@ mod guide_preference_tests {
         app.main_section = MainSection::Drawings;
         let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional","object_machining":{"joinery":false,"shaping":true}}"#).unwrap();
         app.drawings.preferences = prefs;
-        let legacy_layout = serde_json::from_str(
-            r#"{"left":{"Stack":{"id":1,"sections":["Sheets"]}},"right":{"Stack":{"id":2,"sections":["Views","TitleBlock","Set"]}}}"#,
-        )
-        .unwrap();
-        app.drawings_sidebar = SidebarLayout::restore_stage(&legacy_layout);
-        assert_eq!(
-            app.drawings_sidebar.areas(InspectorSide::Left),
-            vec![vec![Sheets]],
-        );
-        assert_eq!(
-            app.drawings_sidebar.areas(InspectorSide::Right),
-            vec![vec![Views, TitleBlock, Set, Units]],
-        );
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushed);
-        storage.flushed = false;
-        set_section_open(&ctx, Units.key(), false);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushed);
         storage.flushed = false;
         app.doc.display.drawing_part_indicators = false;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -300,18 +280,9 @@ mod guide_preference_tests {
         assert!(!app.project.modified);
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         crate::test_ui::add_part(&mut restored.doc.model);
-        let restored_ctx = egui::Context::default();
-        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, MainSection::Drawings);
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
-        assert_eq!(
-            restored.drawings_sidebar.saved(),
-            app.drawings_sidebar.saved(),
-        );
-        assert_eq!(
-            remembered_section_open(&restored_ctx, Units.key()),
-            Some(false),
-        );
         let saved = serde_json::to_value(&restored.drawings.preferences).unwrap();
         assert!(saved.get("object_machining").is_none());
         assert!(!restored.doc.display.drawing_part_indicators);

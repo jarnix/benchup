@@ -541,40 +541,6 @@ impl BenchUpApp {
     }
 }
 
-pub(in crate::app) fn length_unit_choices(
-    ui: &mut egui::Ui,
-    units: &[LengthUnit],
-    selected: Option<LengthUnit>,
-) -> Option<LengthUnit> {
-    crate::theme::segment_group_sized(ui, 3, 32., egui::vec2(8., 3.), |ui| {
-        let mut choice = None;
-        for (index, row) in units.chunks(4).enumerate() {
-            if index > 0 {
-                ui.end_row();
-            }
-            let count = row.len() as f32;
-            let gaps = (count - 1.) * ui.spacing().item_spacing.x;
-            let width = ((ui.available_width() - gaps) / count).floor().max(0.);
-            for &unit in row {
-                let active = selected == Some(unit);
-                let response = ui
-                    .add(
-                        egui::Button::selectable(active, unit.symbol())
-                            .min_size(egui::vec2(width, 32.)),
-                    )
-                    .on_hover_text(unit.label());
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, active, unit.label())
-                });
-                if response.clicked() {
-                    choice = Some(unit);
-                }
-            }
-        }
-        choice
-    })
-}
-
 fn unit_settings_table(ui: &mut egui::Ui, units: &mut UnitSettings) {
     let mut table = InspectorTable::new(
         ui.available_width(),
