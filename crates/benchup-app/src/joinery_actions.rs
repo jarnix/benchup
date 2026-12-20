@@ -100,7 +100,7 @@ impl BenchUpApp {
         let measured_footer = ui.data(|data| data.get_temp::<f32>(footer_key));
         if fixed_body {
             let footer = if has_footer {
-                measured_footer.unwrap_or(if !ready { 48. } else if compact { 112. } else { 150. })
+                measured_footer.unwrap_or(if !ready { 52. } else if compact { 120. } else { 166. })
             } else {
                 0.
             };
@@ -148,7 +148,7 @@ impl BenchUpApp {
         if show_scope || saved.is_some() {
             let start = ui.next_widget_position().y;
             ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = if compact { 3. } else { 4. };
+                ui.spacing_mut().item_spacing.y = if compact { 5. } else { 8. };
                 palette::group_separator(ui);
                 if show_scope {
                     self.joint_scope(ui, compact);
@@ -215,10 +215,7 @@ impl BenchUpApp {
             let delete = saved.is_some_and(|id| {
                 let members = self.doc.model.connections[&id].members;
                 let eligible = self.fastener_pair_eligible(&ctx, members);
-                let danger = ui.visuals().error_fg_color;
-                let button = crate::icons::labeled_button(
-                    "delete", RichText::new(tr!("common.delete")).color(danger), danger,
-                ).stroke(Stroke::new(1., danger));
+                let button = egui::Button::new(tr!("common.delete"));
                 let response = ui.add_enabled_ui(eligible, |ui| {
                     let width = if show_edit_actions { ui.available_width() * 0.4 } else { 0. };
                     ui.add_sized([width, 30.], button.wrap())
