@@ -57,7 +57,8 @@ pub struct DisplaySettings {
     pub axes: bool,
     pub guides: bool,
     pub dimensions: bool,
-    /// Show selected edge lengths in the viewport (legacy serialized key).
+    /// Show dimensions for selected parts, faces, and edges in Design.
+    /// The serialized field retains the original selection-length preference.
     pub face_side_lengths: bool,
     /// Show the dimension being typed in a floating box next to the active geometry.
     pub dimension_input_overlay: bool,
@@ -127,7 +128,7 @@ impl Default for DisplaySettings {
             axes: true,
             guides: true,
             dimensions: true,
-            face_side_lengths: false,
+            face_side_lengths: true,
             dimension_input_overlay: true,
             hidden_geometry: false,
             hidden_objects: false,

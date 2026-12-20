@@ -2108,6 +2108,35 @@ impl Mesh {
         self.visible_annotation_line(point - offset.extend(0.), point + offset.extend(0.))
     }
 
+    /// Submit selection dimensions to the viewport's GPU depth-tested stroke pass.
+    /// Projection and screen-sized ticks use only the four annotation points.
+    pub(super) fn draw_selection_dimension(
+        &mut self,
+        [a, b, c, d]: [DVec3; 4],
+        tick: DVec2,
+        color: Color32,
+    ) {
+        let clip_footprints = std::mem::replace(&mut self.clip_stroke_footprints, false);
+        for (start, end) in [(a, c), (b, d), (c, d)] {
+            if let Some((start, end)) = self.section_line(start, end)
+                && let Some((start, end)) = self.view.segment_depth(start, end)
+            {
+                self.line(start, end, 1., color);
+            }
+        }
+        for anchor in [c, d] {
+            if self.display.section_contains(anchor)
+                && let Some(point) = self.view.project_depth(anchor)
+                && (0. ..=1.).contains(&point.z)
+                && point.truncate().cmpge(DVec2::splat(-6.)).all()
+                && point.truncate().cmple(self.size + DVec2::splat(6.)).all()
+            {
+                self.line(point - tick.extend(0.), point + tick.extend(0.), 1.5, color);
+            }
+        }
+        self.clip_stroke_footprints = clip_footprints;
+    }
+
     pub fn annotation_arrow(&mut self, anchor: DVec3, offset: DVec2) -> Vec<(DVec3, DVec3)> {
         if self.section_line(anchor, anchor).is_none() {
             return vec![];

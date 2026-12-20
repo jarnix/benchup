@@ -489,13 +489,13 @@ fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
     assert!(h.app.doc.display.grain_direction);
     assert!(h.app.doc.display.tool_tooltips);
-    let edge_lengths = h.app.doc.display.face_side_lengths;
+    let selected_dimensions = h.app.doc.display.face_side_lengths;
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
     assert!(!h.app.doc.display.grain_direction);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(menu_text_position(&output, tr!("sidebar.selected_edge_lengths")));
-    assert_ne!(h.app.doc.display.face_side_lengths, edge_lengths);
+    h.click(menu_text_position(&output, tr!("sidebar.selected_dimensions")));
+    assert_ne!(h.app.doc.display.face_side_lengths, selected_dimensions);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let output = h.click(menu_text_position(&output, tr!("app.show_tool_tooltips")));
     assert!(!h.app.doc.display.tool_tooltips);
@@ -10253,7 +10253,7 @@ fn applied_routing_keeps_visible_stock_and_cut_surfaces_selectable_and_highlight
 }
 
 #[test]
-fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without_model_edits() {
+fn view_menu_localizes_display_options_and_toggles_selected_dimensions_without_model_edits() {
     struct ResetLanguage;
     impl Drop for ResetLanguage {
         fn drop(&mut self) {
@@ -10263,11 +10263,11 @@ fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without
     let _reset = ResetLanguage;
     let mut h = Harness::new();
     for (language, view, wireframe, lengths) in [
-        ("en_US", "View", "Wireframe other objects while moving", "Selected Edge Lengths"),
-        ("zh_CN", "视图", "移动时以线框形式显示其他对象", "所选边长"),
-        ("pt_BR", "Visualizar", "Exibir outros objetos em aramado ao mover", "Comprimentos das arestas selecionadas"),
-        ("es_419", "Vista", "Estructura alámbrica de otros objetos al mover", "Longitudes de aristas seleccionadas"),
-        ("en_US", "View", "Wireframe other objects while moving", "Selected Edge Lengths"),
+        ("en_US", "View", "Wireframe other objects while moving", "Selected Dimensions"),
+        ("zh_CN", "视图", "移动时以线框形式显示其他对象", "所选对象的尺寸"),
+        ("pt_BR", "Visualizar", "Exibir outros objetos em aramado ao mover", "Dimensões da seleção"),
+        ("es_419", "Vista", "Estructura alámbrica de otros objetos al mover", "Dimensiones de la selección"),
+        ("en_US", "View", "Wireframe other objects while moving", "Selected Dimensions"),
     ] {
         h.app.general_settings.language = language.into();
         benchup_core::i18n::set_language(language);
@@ -10283,31 +10283,65 @@ fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without
 }
 
 #[test]
-fn selected_edge_lengths_appear_in_the_viewport() {
+fn selected_dimensions_measure_geometry_in_design_only() {
     let mut h = Harness::new();
-    h.app.doc.display.face_side_lengths = true;
     let face = properties_outline(&mut h.app.doc.model, &[
         DVec3::ZERO, DVec3::X * 3., DVec3::new(3., 5., 0.), DVec3::Y * 5.,
     ]);
+    let edge = h.app.doc.model.edges.values()
+        .find(|edge| (h.app.doc.model.edge_length(edge) - 3.).abs() < 1e-7)
+        .unwrap()
+        .id;
     h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
-    h.app.fit(&h.ctx);
-    h.app.selected = BTreeSet::from([face]);
     h.app.doc.display.units.precision.length = Some(2);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(!output.shapes.iter().any(|shape| matches!(
-        &shape.shape, egui::Shape::Text(text) if text.galley.job.text == "3.00 m"
-            || text.galley.job.text == "5.00 m"
-    )));
-    h.app.selected = h.app.doc.model.edges.keys().copied().collect();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+    h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(rect.size()));
+    let render = |h: &mut Harness| {
+        h.ctx.run_test_ui(
+            egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+            |ui| h.app.paint_scene(ui, rect),
+        )
+    };
+    h.app.selected = BTreeSet::from([edge]);
+    let output = render(&mut h);
+    text_position(&output, "3.00 m");
+    assert!(find_text_position(&output, "5.00 m").is_none());
+
+    h.app.selected = BTreeSet::from([face]);
+    let output = render(&mut h);
     text_position(&output, "3.00 m");
     text_position(&output, "5.00 m");
+
+    h.app.main_section = MainSection::Shaping;
+    assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
+    h.app.main_section = MainSection::Design;
     h.app.doc.display.face_side_lengths = false;
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(!output.shapes.iter().any(|shape| matches!(
-        &shape.shape, egui::Shape::Text(text) if text.galley.job.text == "3.00 m"
-            || text.galley.job.text == "5.00 m"
-    )));
+    assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
+    h.app.doc.display.face_side_lengths = true;
+    h.app.selected.clear();
+    assert!(find_text_position(&render(&mut h), "3.00 m").is_none());
+    assert!(h.app.doc.model.dimensions.is_empty());
+    assert!(h.app.doc.history.is_empty());
+    assert!(!h.app.project.modified);
+}
+
+#[test]
+fn selected_part_dimensions_use_its_rotated_local_axes() {
+    let mut h = Harness::new();
+    let part = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(3., 5., 2.));
+    h.app.selected = BTreeSet::from([part]);
+    h.app.doc.model.rotate_selection(&h.app.selected, DVec3::ZERO, DVec3::Z, 19.).unwrap();
+    h.app.doc.display.units.precision.length = Some(2);
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+    h.app.doc.camera.fit(h.app.doc.model.bounds(), dv(rect.size()));
+    let output = h.ctx.run_test_ui(
+        egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+        |ui| h.app.paint_scene(ui, rect),
+    );
+    for length in ["3.00 m", "5.00 m", "2.00 m"] {
+        text_position(&output, length);
+    }
+    assert!(h.app.doc.model.dimensions.is_empty());
 }
 
 #[test]

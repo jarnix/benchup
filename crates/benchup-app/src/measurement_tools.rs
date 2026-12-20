@@ -795,32 +795,21 @@ fn dimension_shapes(
         return shapes;
     }
     let points = d.layout(model);
-    let size = dv(rect.size());
     let mut shapes = vec![];
     for (a, b) in [(0, 2), (1, 3), (2, 3)] {
         for (a, b) in mesh.annotation_line(points[a], points[b]) {
             shapes.extend(mesh.annotation_stroke(p, rect, a, b, Stroke::new(1., color)));
         }
     }
-    let Some(a) = camera.project(points[2], size) else {
+    let view = camera.view(dv(rect.size()));
+    let Some((midpoint, center, tick)) = linear_dimension_label(&view, points) else {
         return shapes;
     };
-    let Some(b) = camera.project(points[3], size) else {
-        return shapes;
-    };
-    let direction = (b - a).normalize_or_zero();
-    let normal = DVec2::new(-direction.y, direction.x);
     for point in [points[2], points[3]] {
-        for (a, b) in mesh.annotation_tick(point, normal * 4. + direction * 3.) {
+        for (a, b) in mesh.annotation_tick(point, tick) {
             shapes.extend(mesh.annotation_stroke(p, rect, a, b, Stroke::new(1.5, color)));
         }
     }
-    let midpoint = (a + b) * 0.5;
-    // Keep the label centered on the projected span, and use the corresponding
-    // point on the 3D line for its depth (also in perspective views).
-    let center = camera
-        .ray(midpoint, size)
-        .segment_point(points[2], points[3]);
     let (bounds, label) = measurement_label_shape(
         p,
         rect.min + pv(midpoint),
@@ -829,6 +818,19 @@ fn dimension_shapes(
     );
     shapes.extend(mesh.annotation_label(p, rect, center, bounds, label));
     shapes
+}
+
+pub(super) fn linear_dimension_label(
+    view: &benchup_core::CameraView,
+    [_, _, start, end]: [DVec3; 4],
+) -> Option<(DVec2, DVec3, DVec2)> {
+    let (a, b) = (view.project(start)?, view.project(end)?);
+    let direction = (b - a).normalize_or_zero();
+    let normal = DVec2::new(-direction.y, direction.x);
+    let midpoint = (a + b) * 0.5;
+    // Use the world point at the projected midpoint for the label's depth.
+    let anchor = view.ray(midpoint).segment_point(start, end);
+    Some((midpoint, anchor, normal * 4. + direction * 3.))
 }
 fn measurement_label_shape(
     p: &egui::Painter,
@@ -846,6 +848,6 @@ fn measurement_label_shape(
         ]),
     )
 }
-fn measurement_label(p: &egui::Painter, at: Pos2, text: String, color: Color32) {
+pub(super) fn measurement_label(p: &egui::Painter, at: Pos2, text: String, color: Color32) {
     p.add(measurement_label_shape(p, at, text, color).1);
 }

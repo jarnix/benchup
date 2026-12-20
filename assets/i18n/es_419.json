@@ -2552,7 +2552,7 @@
   "app.measurements_unavailable": "Mediciones no disponibles.",
   "app.calculating_measurements": "Calculando mediciones…",
   "sidebar.move_wireframe": "Estructura alámbrica de otros objetos al mover",
-  "sidebar.selected_edge_lengths": "Longitudes de aristas seleccionadas",
+  "sidebar.selected_dimensions": "Dimensiones de la selección",
   "sidebar.floating_dimension_input": "Cuadro de medidas flotante",
   "cli.agent_edit": "Edición del agente",
   "agent_tools.split_face.invalid_line": "La línea debe atravesar la cara seleccionada y estar sobre ella.",

@@ -271,7 +271,7 @@ impl PartSize {
     }
 }
 
-fn part_basis(object: &benchup_core::Object) -> glam::DMat3 {
+pub(in crate::app) fn part_basis(object: &benchup_core::Object) -> glam::DMat3 {
     let frame = object.transform.unwrap_or_default().basis;
     let basis = glam::DMat3::from_cols(
         frame.x_axis.normalize(),

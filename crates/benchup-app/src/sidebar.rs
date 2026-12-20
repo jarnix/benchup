@@ -12,7 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_shape_label};
+pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_basis, part_shape_label};
 
 #[path = "sidebar_list.rs"]
 mod list_section;
@@ -3500,9 +3500,9 @@ mod preference_tests {
     }
 
     #[test]
-    fn face_side_lengths_restore_without_model_edits_and_default_off() {
+    fn selected_dimensions_restore_without_model_edits_and_default_on() {
         let old: DisplaySettings = serde_json::from_str("{}").unwrap();
-        assert!(!old.face_side_lengths);
+        assert!(old.face_side_lengths);
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -7029,10 +7029,12 @@ impl BenchUpApp {
         ui.separator();
 
         // Model annotations and woodworking details.
+        Self::menu_checkbox(ui, &mut d.group_names, tr!("sidebar.group_names"));
+        Self::menu_checkbox(ui, &mut d.dimensions, tr!("sidebar.dimensions"));
+        if self.main_section == MainSection::Design {
+            Self::menu_checkbox(ui, &mut d.face_side_lengths, tr!("sidebar.selected_dimensions"));
+        }
         for (value, label) in [
-            (&mut d.group_names, tr!("sidebar.group_names")),
-            (&mut d.dimensions, tr!("sidebar.dimensions")),
-            (&mut d.face_side_lengths, tr!("sidebar.selected_edge_lengths")),
             (&mut d.dimension_input_overlay, tr!("sidebar.floating_dimension_input")),
             (&mut d.grain_direction, tr!("grain_direction.show")),
             (&mut d.wood_joinery, tr!("sidebar.wood_joinery")),

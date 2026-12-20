@@ -108,6 +108,8 @@ mod grain_direction;
 mod printer_volume;
 #[path = "measurement_tools.rs"]
 mod measurement_tools;
+#[path = "selection_dimensions.rs"]
+mod selection_dimensions;
 #[path = "material_tools.rs"]
 mod material_tools;
 #[path = "materials_sidebar.rs"]
@@ -527,6 +529,7 @@ pub struct BenchUpApp {
     outliner_hover: BTreeSet<u64>,
     history_preview: Option<Model>,
     selection_toolbar: selection_toolbar::SelectionToolbar,
+    selection_dimensions: selection_dimensions::Cache,
     outliner_anchor: Option<u64>,
     outliner_filter: String,
     shaping_filter: String,
@@ -779,6 +782,7 @@ impl BenchUpApp {
             outliner_hover: BTreeSet::new(),
             history_preview: None,
             selection_toolbar: Default::default(),
+            selection_dimensions: Default::default(),
             outliner_anchor: None,
             outliner_filter: String::new(),
             shaping_filter: String::new(),
@@ -6552,6 +6556,11 @@ impl BenchUpApp {
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
+        themed_display.face_side_lengths &= background
+            && self.main_section == MainSection::Design
+            && self.history_preview.is_none()
+            && self.modeling.is_none()
+            && !self.tool.is_measuring();
         if shaping_focus.is_some() {
             themed_display.group_emphasis = false;
         }
@@ -6565,6 +6574,19 @@ impl BenchUpApp {
             themed_display.section_fill = false;
         }
         let display = &themed_display;
+        let selection_dimensions = if display.face_side_lengths {
+            self.selection_dimensions.layout(
+                &self.doc.model,
+                source_revision.or(machining_revision).unwrap_or(cache_revision),
+                source_selection,
+                entities,
+                display,
+                camera,
+                &view,
+            )
+        } else {
+            Vec::new()
+        };
         let move_axis_guide = if background
             && display.guides
             && self.tool == Tool::Move
@@ -6689,6 +6711,9 @@ impl BenchUpApp {
             }
             self.add_drawing_preview(&mut references, camera, ui);
             if has_joint_preview { self.paint_joinery_extension(&mut references); }
+            for dimension in &selection_dimensions {
+                references.draw_selection_dimension(dimension.points, dimension.tick, colors.ink);
+            }
             self.scene_cache.paint_resident(key, model, &self.face_cache, entities, ui, rect, references);
             self.picking_cache.update(&self.face_cache);
             self.paint_resident_angle_labels(&p, rect, model);
@@ -7116,6 +7141,9 @@ impl BenchUpApp {
             }
             if detail.is_none() { self.paint_joint_highlights(&mut mesh,model,display,ui.visuals().dark_mode); }
             if has_joint_preview { self.paint_joinery_extension(&mut mesh); }
+            for dimension in &selection_dimensions {
+                mesh.draw_selection_dimension(dimension.points, dimension.tick, colors.ink);
+            }
             let annotations = {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = viewport_benchmark::scope("annotations");
@@ -7145,63 +7173,21 @@ impl BenchUpApp {
         let screen = |point: DVec3| view.project(point).map(|v| rect.min + pv(v));
         self.picking_cache.set_display(display);
         self.picking_cache.update(&self.face_cache);
-        if display.face_side_lengths && self.history_preview.is_none() {
-            // Keep the serialized preference key for compatibility. Only explicit
-            // edge selections produce labels; selecting a face/group does not.
-            // Match existing viewport text: cached glyphs render on the GPU,
-            // with CPU projection limited to the selected edge endpoints.
-            let vertex = |id: &u64| model.vertices.get(id)
-                .or_else(|| self.doc.model.vertices.get(id)).map(|v| v.position);
-            // Font-atlas labels do not expose a world-depth test in egui. Use
-            // the retained picking BVH for two bounded visibility queries per
-            // selected edge, without projecting/tessellating scene faces.
-            let label_owners = BTreeSet::new();
-            let edge_labels: Vec<_> = self.selected.iter().filter_map(|id| {
-                let edge = model.edges.get(id).or_else(|| self.doc.model.edges.get(id))?;
-                if !entities.get(edge.id).displayed(display) { return None; }
-                let (a, b) = (vertex(&edge.a)?, vertex(&edge.b)?);
-                let midpoint = (a + b) * 0.5;
-                if !self.picking_cache.marker_visible(
-                    &self.face_cache, entities, camera, size, midpoint, &label_owners,
-                ) { return None; }
-                Some((screen(a)?, screen(b)?, screen(midpoint)?, midpoint, a.distance(b)))
-            }).collect();
-            let center = edge_labels.iter().map(|(_, _, midpoint, _, _)| midpoint.to_vec2())
-                .fold(egui::Vec2::ZERO, |sum, point| sum + point)
-                / edge_labels.len().max(1) as f32;
-            for (start, end, midpoint, world_midpoint, length) in edge_labels {
-                let edge = end - start;
-                if edge.length_sq() < 1e-6 { continue; }
-                let mut normal = egui::vec2(edge.y, -edge.x).normalized();
-                // Offset away from the selected edges' center. For a single
-                // edge, choose the upper/right side independent of vertex order.
-                let radial = midpoint.to_vec2() - center;
-                let dot = normal.dot(radial);
-                if dot < -1e-4 || (dot.abs() <= 1e-4
-                    && (normal.y > 0. || (normal.y.abs() < 1e-4 && normal.x < 0.)))
-                {
-                    normal = -normal;
-                }
-                let position = midpoint + normal * 30.;
-                if !rect.contains(position) { continue; }
-                // The offset label is a billboard at the edge midpoint's view
-                // depth; also hide it when its displayed center is covered.
-                let ray = view.ray(dv(position - rect.min));
-                let forward = (camera.target - camera.eye()).normalize();
-                let denominator = ray.direction.dot(forward);
-                if denominator.abs() < 1e-8 { continue; }
-                let depth = (world_midpoint - ray.origin).dot(forward) / denominator;
-                let label_anchor = ray.origin + ray.direction * depth;
-                if !self.picking_cache.marker_visible(
-                    &self.face_cache, entities, camera, size, label_anchor, &label_owners,
-                ) { continue; }
-                let galley = p.layout_no_wrap(
-                    display.units.format_length(length),
-                    egui::FontId::proportional(13.), colors.ink,
+        // Glyphs use egui's GPU font atlas. Billboards have no world depth test,
+        // so limit CPU occlusion to two retained BVH queries per annotation.
+        let no_owners = BTreeSet::new();
+        for dimension in &selection_dimensions {
+            let at = rect.min + pv(dimension.midpoint);
+            if rect.contains(at)
+                && [(dimension.points[0] + dimension.points[1]) * 0.5, dimension.anchor]
+                    .into_iter()
+                    .all(|point| self.picking_cache.marker_visible(
+                        &self.face_cache, entities, camera, size, point, &no_owners,
+                    ))
+            {
+                measurement_tools::measurement_label(
+                    &p, at, display.units.format_length(dimension.length), colors.ink,
                 );
-                let label = Rect::from_center_size(position, galley.size());
-                p.rect_filled(label.expand2(egui::vec2(4., 2.)), 3., colors.paper);
-                p.galley(label.min, galley, colors.ink);
             }
         }
         if display.group_names {
