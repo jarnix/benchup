@@ -1,6 +1,6 @@
 //! Native controls using the workshop prototype's monochrome icon strip.
 use super::*;
-pub(super) use workshop_controls::{border, label_font, muted};
+pub(super) use workshop_controls::{border, group_heading, label_font, muted};
 
 pub(super) fn icon(ui: &egui::Ui, index: usize, rect: Rect, color: Color32) {
     let key = egui::Id::unique("joinery_workshop_icons");
@@ -69,24 +69,6 @@ pub(super) fn short_label(kind: JointKind, rail: bool) -> &'static str {
         JointKind::Finger if rail => tr!("joinery.tool_finger"),
         _ => kind.label(),
     }
-}
-
-pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().interact_size.y = 18.;
-        ui.label(
-            RichText::new(title.to_uppercase())
-                .font(label_font(11.))
-                .strong()
-                .color(muted(ui)),
-        );
-        if let Some(unit) = unit {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(unit.trim()).size(11.).color(muted(ui)));
-            });
-        }
-    });
-    ui.add_space(2.);
 }
 
 pub(super) fn group_separator(ui: &mut egui::Ui) {

@@ -294,7 +294,8 @@ impl BenchUpApp {
         let mut matched = false;
         let mut picked = None;
         let mut menu_action = None;
-        ui.text_weak(tr!("shaping.edge_profiles"));
+        ui.add_space(workshop_controls::LIST_HEADING_TOP_SPACING);
+        workshop_controls::group_heading(ui, tr!("shaping.edge_profiles"), None);
         for edges in &self.shaping_lists.groups {
             let id = *edges.first().unwrap();
             let Some(settings) = model.routes.get(&id) else {

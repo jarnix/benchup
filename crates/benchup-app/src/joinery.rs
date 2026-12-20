@@ -1062,7 +1062,7 @@ impl BenchUpApp {
         ui.spacing_mut().item_spacing.y = 0.;
         let mut picked = None;
         let mut deleted = None;
-        ui.add_space(10.);
+        ui.add_space(workshop_controls::LIST_HEADING_TOP_SPACING);
         for (kind, rows) in groups {
             palette::group_heading(ui,&format!("{}   {}",palette::short_label(kind,false),rows.len()),None);
             for (id, names, members) in rows {

@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) const ITEM_SPACING_Y: f32 = 6.;
+pub(super) const LIST_HEADING_TOP_SPACING: f32 = 10.;
 
 pub(super) fn controls(ui: &mut egui::Ui) {
     let family = crate::theme::sidebar_title_font(ui.style()).family;
@@ -33,6 +34,24 @@ pub(super) fn label_font(size: f32) -> FontId {
         size,
         egui::FontFamily::Name(crate::theme::SIDEBAR_TITLE_FONT.into()),
     )
+}
+
+pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 18.;
+        ui.label(
+            RichText::new(title.to_uppercase())
+                .font(label_font(11.))
+                .strong()
+                .color(muted(ui)),
+        );
+        if let Some(unit) = unit {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(unit.trim()).size(11.).color(muted(ui)));
+            });
+        }
+    });
+    ui.add_space(2.);
 }
 
 const TILE_ICON_SIZE: f32 = 24.;
