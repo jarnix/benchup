@@ -90,34 +90,38 @@ pub(super) fn profile_edges(
     entities: &renderer::EntityCache,
     d: &DisplaySettings,
 ) -> BTreeSet<u64> {
-    let eye = camera.eye();
-    let parallel =
-        (camera.projection == benchup_core::Projection::Parallel).then_some(eye - camera.target);
+    let toward_eye = camera.eye() - camera.target;
+    let perspective = camera.projection_blend.unwrap_or_else(|| {
+        if camera.projection == benchup_core::Projection::Parallel { 0. } else { 1. }
+    });
     renderer::stroke_edges(model)
         .filter(|edge| {
-            // Topology is independent of camera, visibility and materials. Keep it
-            // with the triangulation cache, and only classify visible neighbors.
-            let mut neighbors =
-                cache
-                    .adjacent_faces(edge.a, edge.b)
-                    .iter()
-                    .filter(|id| entities.get(**id).displayed(d))
-                    .map(|id| {
-                        let face = &model.faces[id];
-                        cache.get(*id).normal.dot(
-                            parallel.unwrap_or(eye - model.vertices[&face.vertices[0]].position),
-                        ) > 0.
-                    });
-            let Some(first) = neighbors.next() else {
-                return true;
-            };
-            let Some(second) = neighbors.next() else {
-                return true;
-            };
-            first != second || neighbors.any(|facing| facing != first)
+            let point = model.vertices[&edge.a].position;
+            edge_is_profile(model, edge, toward_eye + (camera.target - point) * perspective, cache, entities, d)
         })
         .map(|edge| edge.id)
         .collect()
+}
+
+pub(super) fn edge_is_profile(
+    model: &Model,
+    edge: &benchup_core::Edge,
+    toward_eye: DVec3,
+    cache: &renderer::FaceCache,
+    entities: &renderer::EntityCache,
+    display: &DisplaySettings,
+) -> bool {
+    let smooth = model.routing_appearance.smooth_edges.contains(&edge.id);
+    let mut neighbors = cache.adjacent_faces(edge.a, edge.b).iter()
+        .filter(|&&id| entities.get(id).displayed(display))
+        .map(|&id| {
+            let face = cache.get(id);
+            let normal = if smooth { face.winding_normal } else { face.normal };
+            normal.dot(toward_eye) > 0.
+        });
+    let Some(first) = neighbors.next() else { return !smooth };
+    let Some(second) = neighbors.next() else { return true };
+    first != second || neighbors.any(|facing| facing != first)
 }
 
 #[derive(PartialEq)]

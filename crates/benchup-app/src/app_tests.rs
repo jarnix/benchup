@@ -10260,8 +10260,13 @@ fn shaping_grain_marks_skip_cut_faces_for_every_profile() {
 }
 
 #[test]
-fn shaping_preview_and_applied_profiles_only_stroke_stock_edges() {
+fn shaping_preview_and_applied_profiles_keep_end_boundaries_and_silhouettes() {
     let doc = shaping_profiles_document();
+    let (&roundover, _) = doc.model.routes.iter().find(|(_, settings)| {
+        settings.profile == benchup_core::router::Profile::Roundover
+    }).unwrap();
+    let (start, end) = doc.model.points(&doc.model.edges[&roundover]);
+    let end_x = start.x.max(end.x);
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
     for preview in [true, false] {
         let mut h = Harness::new();
@@ -10283,12 +10288,32 @@ fn shaping_preview_and_applied_profiles_only_stroke_stock_edges() {
         let outlines = display_scene::profile_edges(
             &model, &doc.camera, &h.app.render_face_cache, &h.app.render_entity_cache, &h.app.doc.display,
         );
-        assert!(outlines.is_disjoint(&cut.edges));
         let strokes: BTreeSet<_> = renderer::stroke_edges(&model).map(|e| e.id).collect();
-        assert!(strokes.is_disjoint(&cut.edges));
-        assert_eq!(strokes.len() + cut.edges.len(), model.edges.len());
-        assert!(strokes.len() >= 11 * doc.model.routes.len());
-        for id in strokes {
+        assert!(outlines.is_subset(&strokes));
+        assert_eq!(strokes.intersection(&cut.edges).copied().collect::<BTreeSet<_>>(),
+            cut.sharp_edges.union(&cut.smooth_edges).copied().collect::<BTreeSet<_>>());
+        assert!(cut.sharp_edges.iter().any(|id| {
+            let (a, b) = model.points(&model.edges[id]);
+            cut.sources[id] == roundover && [a, b].iter().all(|p| (p.x - end_x).abs() < 1e-7)
+        }), "the shaped end of the roundover should keep its outline");
+
+        let seam = cut.smooth_edges.iter().find(|&&id| cut.sources[&id] == roundover).unwrap();
+        let edge = &model.edges[seam];
+        let faces = &h.app.render_face_cache;
+        let &[first, second] = faces.adjacent_faces(edge.a, edge.b) else {
+            panic!("a smooth seam should have two neighbors");
+        };
+        let first = faces.get(first).winding_normal;
+        let second = faces.get(second).winding_normal;
+        let mut display = h.app.doc.display.clone();
+        display.profiles = false;
+        let visible = |toward_eye| display_scene::edge_is_profile(
+            &model, edge, toward_eye, faces, &h.app.render_entity_cache, &display,
+        );
+        assert!(!visible(first + second), "hide a joint between two front-facing facets");
+        assert!(visible(first - second), "ink the seam when it forms the silhouette");
+
+        for &id in strokes.difference(&cut.edges) {
             let (a, b) = model.points(&model.edges[&id]);
             let (start, end) = doc.model.points(&doc.model.edges[&cut.sources[&id]]);
             let axis = (end - start).normalize();

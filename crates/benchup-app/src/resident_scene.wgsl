@@ -72,6 +72,10 @@ fn joint_role_color(owner: u32) -> vec4<f32> {
     if owner == camera.joint_second { return camera.joint_colors[1]; }
     return vec4<f32>(0.0);
 }
+fn view_toward_eye(point: vec3<f32>) -> vec3<f32> {
+    return mix(camera.eye.xyz - point,
+        camera.direction.xyz * max(camera.direction.w, 0.005), camera.flags.y);
+}
 // Keep face IDs and exact depth bits in an integer color target: the GLSL
 // backend cannot translate textureLoad from a depth texture.
 @group(1) @binding(0) var visible_faces: texture_2d<u32>;
@@ -107,8 +111,7 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     let state=interaction_state(interaction);
     let factors=preview_factors(state);
     var n = normalize(normal / factors);
-    let toward_eye = mix(camera.eye.xyz - preview_point(anchor,state,interaction.x),
-        camera.direction.xyz * max(camera.direction.w, 0.005), camera.flags.y);
+    let toward_eye = view_toward_eye(preview_point(anchor,state,interaction.x));
     if dot(n, toward_eye) < 0.0 { n = -n; }
     var material=color;
     var surface=finish;
@@ -252,6 +255,7 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     @location(6) normal2: vec3<f32>, @location(7) inward2: vec3<f32>,
     @location(8) normal3: vec3<f32>, @location(9) inward3: vec3<f32>,
     @location(10) color: vec4<f32>, @location(11) width: f32, @location(12) faces: vec4<u32>, @location(13) interaction: vec2<u32>,
+    @location(14) silhouette_only: u32,
     @builtin(vertex_index) vertex: u32) -> Output {
     let state=interaction_state(interaction);
     let wireframe = width == -3.0;
@@ -265,7 +269,7 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     else if (state&32u)!=0u {edge_color=vec4<f32>(220.0/255.0,91.0/255.0,76.0/255.0,1.0);}
     else if solid_sidebar_hover(state) {edge_color=camera.edge_hovered;}
     else if (state&16u)!=0u {edge_color=vec4<f32>(90.0/255.0,133.0/255.0,176.0/255.0,1.0);}
-    else if role.a > 0.0 {edge_color=vec4<f32>(role.rgb, color.a);}
+    else if role.a > 0.0 {edge_color=vec4<f32>(camera.edge_normal.rgb, color.a);}
     else if (state&1u)!=0u {edge_color=camera.edge_selected;}
     else if (state&2u)!=0u {edge_color=select(camera.edge_hovered,camera.edge_selected,(camera.interaction.w&1u)!=0u && (state&8u)==0u);}
     if camera.flags.w > 0.0 && f32(interaction.x) != camera.flags.w && !stroke_active {
@@ -286,6 +290,15 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     if width>=0.0 && camera.interaction.z==0u && camera.interaction.y==0u && !stroke_active {return output;}
     let factors=preview_factors(state);
     let transformed_a=preview_point(world_a,state,interaction.x);
+    if silhouette_only != 0u {
+        if faces.x == 0u { return output; }
+        if faces.y != 0u {
+            let toward_eye = view_toward_eye(transformed_a);
+            let first_front = dot(normal0 / factors, toward_eye) > 0.0;
+            let second_front = dot(normal1 / factors, toward_eye) > 0.0;
+            if first_front == second_front { return output; }
+        }
+    }
     var a = camera.matrix * vec4<f32>(transformed_a,1.0);
     var b = camera.matrix * vec4<f32>(preview_point(world_b,state,interaction.x),1.0);
     if a.z < 0.0 && b.z < 0.0 { return output; }

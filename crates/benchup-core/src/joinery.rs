@@ -6,7 +6,7 @@ use crate::{
     solids::{self, Frame},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "joinery_frame.rs"]
 mod stock_frame;
@@ -534,8 +534,8 @@ impl Model {
         Ok(detail)
     }
 
-    /// Shade cut walls and inserts in an inspection snapshot without drawing
-    /// their tessellation. Stock and the viewport's crop caps retain outlines.
+    /// Smooth cut walls and inserts in an inspection snapshot. Keep cut rims
+    /// and creases available for viewport outlines.
     pub fn finish_joint_detail(
         &mut self,
         stock: &Model,
@@ -546,6 +546,9 @@ impl Model {
         let (lo, hi) = overlap.bounds;
         let center = (lo + hi) * 0.5;
         let extent = (hi - lo).length() * 1.35;
+        let planes: BTreeMap<_, _> = self.faces.values().filter_map(|face| {
+            crate::faces::plane(self, &face.vertices).map(|plane| (face.id, plane))
+        }).collect();
         let mut faces: BTreeSet<_> = connectors.iter().copied()
             .filter(|id| self.faces.contains_key(id)).collect();
         for member in members {
@@ -555,8 +558,7 @@ impl Model {
                 .filter_map(|face| crate::faces::plane(stock, &face.vertices))
                 .collect();
             for id in self.expand_entities(&ids) {
-                let Some(face) = self.faces.get(&id) else { continue; };
-                let Some(plane) = crate::faces::plane(self, &face.vertices) else { continue; };
+                let Some(plane) = planes.get(&id) else { continue; };
                 let stock_face = source_planes.iter().any(|source| {
                     plane.normal.dot(source.normal).abs() > 1. - EPS
                         && (plane.origin - source.origin).dot(source.normal).abs() < EPS * 10.
@@ -568,19 +570,45 @@ impl Model {
                 if !stock_face && !crop_cap { faces.insert(id); }
             }
         }
-        let normals = faces.iter().filter_map(|&id| {
-            crate::faces::plane(self, &self.faces[&id].vertices).map(|plane| (id, plane.normal))
-        }).collect();
-        let smooth = crate::router::smooth_surface_normals(self, &normals, &faces, 30_f64.to_radians().cos());
-        let borders: BTreeSet<_> = faces.iter().flat_map(|id| {
-            let face = &self.faces[id];
-            std::iter::once(&face.vertices).chain(&face.holes).flat_map(|ring| {
-                ring.iter().zip(ring.iter().cycle().skip(1)).map(|(&a, &b)| (a.min(b), a.max(b)))
-            })
-        }).collect();
-        self.routing_appearance.edges.extend(self.edges.values()
-            .filter(|edge| borders.contains(&(edge.a.min(edge.b), edge.a.max(edge.b))))
-            .map(|edge| edge.id));
+        let normals = faces.iter()
+            .filter_map(|&id| planes.get(&id).map(|plane| (id, plane.normal)))
+            .collect();
+        let smooth_threshold = 30_f64.to_radians().cos();
+        let smooth = crate::router::smooth_surface_normals(self, &normals, &faces, smooth_threshold);
+        let mut borders = BTreeMap::<_, Vec<_>>::new();
+        for face in self.faces.values() {
+            for ring in std::iter::once(&face.vertices).chain(&face.holes) {
+                for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    borders.entry((a.min(b), a.max(b))).or_default().push(face.id);
+                }
+            }
+        }
+        let appearance = &mut self.routing_appearance;
+        for edge in self.edges.values() {
+            let Some(neighbors) = borders.get(&(edge.a.min(edge.b), edge.a.max(edge.b))) else { continue; };
+            if !neighbors.iter().any(|id| faces.contains(id)) { continue; }
+            appearance.edges.insert(edge.id);
+            appearance.sharp_edges.remove(&edge.id);
+            appearance.smooth_edges.remove(&edge.id);
+            if connectors.contains(&edge.id) { continue; }
+
+            // Keep the cut's rim on the stock and creases inside the cut.
+            // Shallow seams between cut facets are part of the smooth surface.
+            let sharp = match neighbors.as_slice() {
+                [first, second] => planes.get(first).zip(planes.get(second)).is_none_or(|(a, b)| {
+                    let threshold = if faces.contains(first) && faces.contains(second) {
+                        smooth_threshold
+                    } else {
+                        1. - EPS
+                    };
+                    a.normal.dot(b.normal).abs() < threshold
+                }),
+                _ => true,
+            };
+            if sharp {
+                appearance.sharp_edges.insert(edge.id);
+            }
+        }
         self.routing_appearance.faces.extend(faces);
         self.routing_appearance.normals.extend(smooth);
     }
@@ -1399,13 +1427,28 @@ mod tests {
         let mut model = stock.clone();
         model.test_cut_joint(pair,&JointSettings::default()).unwrap();
         let overlap = stock.prepare_joinery(pair).unwrap().overlap();
-        let detail = model.joint_detail(&pair.into_iter().collect(), overlap).unwrap();
+        let mut detail = model.joint_detail(&pair.into_iter().collect(), overlap).unwrap();
+        detail.finish_joint_detail(&stock, pair, overlap, &BTreeSet::new());
         detail.validate().unwrap();
         for id in pair {
             assert!(detail.solid_volume(id).unwrap() > 0.);
             assert!(detail.solid_volume(id).unwrap() < model.solid_volume(id).unwrap());
         }
         assert!(detail.objects[&pair[0]].entities.is_disjoint(&detail.objects[&pair[1]].entities));
+
+        let receiver = &detail.objects[&pair[1]];
+        let rim: BTreeSet<_> = receiver.entities.iter().filter_map(|id| detail.faces.get(id))
+            .flat_map(|face| &face.holes)
+            .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+            .map(|(&a, &b)| (a.min(b), a.max(b)))
+            .collect();
+        assert!(!rim.is_empty(), "the receiver should have a mortise opening");
+        let sharp: BTreeSet<_> = receiver.entities.intersection(&detail.routing_appearance.sharp_edges)
+            .map(|id| &detail.edges[id])
+            .map(|edge| (edge.a.min(edge.b), edge.a.max(edge.b)))
+            .collect();
+        assert!(rim.is_subset(&sharp), "the entire mortise rim must receive an edge stroke");
+        assert!(sharp.difference(&rim).next().is_some(), "the mortise must also have interior creases");
     }
 
     #[test]

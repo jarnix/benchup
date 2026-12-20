@@ -21,11 +21,15 @@ use scene_buffers::GpuBuffers;
 pub(crate) use scale_handles::{Cache as ScaleHandleCache, paint as paint_scale_handles};
 pub(crate) use resident::{CaptureScene, edited_geometry as geometry_changes, supported as resident_supported, supported_capture as resident_capture_supported};
 
-/// Machining boundaries shape and shade the solid but never receive strokes,
-/// even with hidden geometry or profiles enabled. Keep the full topology for
-/// picking and the original route controls for explicit selection and hover.
+/// Stock and cut creases can receive ordinary strokes. Smooth seams are
+/// candidates for silhouettes, which the renderer resolves against the view.
 pub(crate) fn stroke_edges(model: &Model) -> impl Iterator<Item = &benchup_core::Edge> {
-    model.edges.values().filter(|edge| !model.routing_appearance.edges.contains(&edge.id))
+    let cuts = &model.routing_appearance;
+    model.edges.values().filter(|edge| {
+        !cuts.edges.contains(&edge.id)
+            || cuts.sharp_edges.contains(&edge.id)
+            || cuts.smooth_edges.contains(&edge.id)
+    })
 }
 
 /// Shared reference geometry fade, measured along the camera's forward axis.
@@ -120,6 +124,7 @@ pub(crate) fn changed_ids<'a, T: PartialEq + 'a>(
 // the plane across the silhouette can pull a rear object's stroke forward.
 #[derive(Clone, Copy)]
 struct EdgeSurface {
+    face_id: u64,
     gradient: DVec2,
     inward: DVec2,
 }
@@ -128,6 +133,7 @@ struct EdgeSurface {
 impl EdgeSurface {
     fn unbounded(gradient: DVec2) -> Self {
         Self {
+            face_id: 0,
             gradient,
             inward: DVec2::ZERO,
         }
@@ -496,6 +502,7 @@ pub(crate) struct EdgeDraw {
     pub back: bool,
     pub visible: bool,
     pub overlay: bool,
+    pub decorate: bool,
 }
 pub(crate) struct FaceDraw<'a> {
     pub face: &'a Face,
@@ -1097,7 +1104,7 @@ impl Mesh {
                 self.edge_surfaces
                     .entry((a.min(b), a.max(b)))
                     .or_default()
-                    .push(EdgeSurface { gradient, inward });
+                    .push(EdgeSurface { face_id: face.id, gradient, inward });
             }
         }
     }
@@ -1304,8 +1311,8 @@ impl Mesh {
                         b,
                         edge.width,
                         edge.color,
-                        extensions,
-                        endpoints,
+                        extensions && edge.decorate,
+                        endpoints && edge.decorate,
                         surfaces
                             .get(&edge.key)
                             .map(Vec::as_slice)
@@ -1679,7 +1686,17 @@ impl Mesh {
                     .fold(0_f64, f64::max)
                     + 4. * f64::from(f32::EPSILON)
             });
-            let visible = self.occlusion.visible_intervals_with_guard(a, b, gpu_guard);
+            // Incident triangles and the edge are clipped and projected
+            // separately. Tiny differences in their depth slopes must not
+            // cut holes in their shared boundary. An extended stroke can
+            // leave the boundary, so it still tests every face.
+            let mut incident_faces = [0; 4];
+            if !extensions {
+                for (id, surface) in incident_faces.iter_mut().zip(surfaces) {
+                    *id = surface.face_id;
+                }
+            }
+            let visible = self.occlusion.visible_intervals_for_edge(a, b, gpu_guard, incident_faces);
             for &(start, end) in &visible {
                 self.surface_stroke(a.lerp(b, start), a.lerp(b, end), width, color, surfaces);
             }
@@ -2573,6 +2590,7 @@ pub(crate) struct Occlusion {
 
 struct CachedVisibility {
     gpu_guard: Option<f64>,
+    incident_faces: [u64; 4],
     a: DVec3,
     b: DVec3,
     revision: u64,
@@ -2927,13 +2945,14 @@ impl Occlusion {
     }
 
     fn visible_intervals(&mut self, a: DVec3, b: DVec3) -> Vec<(f64, f64)> {
-        self.visible_intervals_with_guard(a, b, None)
+        self.visible_intervals_for_edge(a, b, None, [0; 4])
     }
-    fn visible_intervals_with_guard(
+    fn visible_intervals_for_edge(
         &mut self,
         a: DVec3,
         b: DVec3,
         gpu_guard: Option<f64>,
+        incident_faces: [u64; 4],
     ) -> Vec<(f64, f64)> {
         self.finish_collection();
         let index = self.line_cursor;
@@ -2945,6 +2964,7 @@ impl Occlusion {
                 && cached.b == b
                 && cached.revision == self.revision
                 && cached.gpu_guard == gpu_guard
+                && cached.incident_faces == incident_faces
             {
                 visible.extend_from_slice(&cached.spans);
                 #[cfg(test)]
@@ -2954,10 +2974,11 @@ impl Occlusion {
                 return visible;
             }
         }
-        self.compute_intervals(a, b, &mut visible, gpu_guard);
+        self.compute_intervals(a, b, &mut visible, gpu_guard, incident_faces);
         if index == self.lines.len() {
             self.lines.push(CachedVisibility {
                 gpu_guard,
+                incident_faces,
                 a,
                 b,
                 revision: self.revision,
@@ -2966,6 +2987,7 @@ impl Occlusion {
         } else {
             let cached = &mut self.lines[index];
             cached.gpu_guard = gpu_guard;
+            cached.incident_faces = incident_faces;
             cached.a = a;
             cached.b = b;
             cached.revision = self.revision;
@@ -3189,6 +3211,7 @@ impl Occlusion {
         b: DVec3,
         visible: &mut Vec<(f64, f64)>,
         gpu_guard: Option<f64>,
+        incident_faces: [u64; 4],
     ) {
         #[cfg(test)]
         {
@@ -3237,6 +3260,7 @@ impl Occlusion {
                 let triangle = &self.triangles[index];
                 if !triangle.bounds.overlaps(&segment)
                     || gpu_guard.is_some_and(|guard| triangle.bounds.hi.z < segment.lo.z - guard)
+                    || triangle.entity.is_some_and(|id| incident_faces.contains(&id))
                 {
                     continue;
                 }
@@ -4031,6 +4055,7 @@ pub struct CachedFace {
     boundary: Face,
     positions: Vec<DVec3>,
     pub normal: DVec3,
+    pub winding_normal: DVec3,
     pub center: DVec3,
     snap_center: OnceLock<Option<DVec3>>,
     pub triangles: Vec<[DVec3; 3]>,
@@ -4169,7 +4194,7 @@ impl FaceCache {
                 (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
                 |(lo, hi), p| (lo.min(*p), hi.max(*p)),
             );
-            let rings = plane
+            let rings: Vec<Vec<DVec2>> = plane
                 .map(|plane| {
                     std::iter::once(&face.vertices)
                         .chain(face.holes.iter())
@@ -4181,6 +4206,13 @@ impl FaceCache {
                         .collect()
                 })
                 .unwrap_or_default();
+            let normal = plane.map_or(DVec3::Z, |plane| plane.normal);
+            // A concave face may start with a reflex corner. Orient its plane
+            // using the full outer ring for the silhouette facing test.
+            let reversed = rings.first().is_some_and(|ring| {
+                ring.iter().zip(ring.iter().cycle().skip(1))
+                    .map(|(&a, &b)| a.perp_dot(b)).sum::<f64>() < 0.
+            });
             self.revision = self.revision.wrapping_add(1);
             self.faces.insert(
                 face.id,
@@ -4188,7 +4220,8 @@ impl FaceCache {
                     reference_image: model.reference_images.contains_key(&face.id),
                     boundary: face.clone(),
                     positions: points,
-                    normal: plane.map_or(DVec3::Z, |plane| plane.normal),
+                    normal,
+                    winding_normal: if reversed { -normal } else { normal },
                     center,
                     snap_center: OnceLock::new(),
                     triangles,
@@ -4620,7 +4653,7 @@ mod tests {
         let world = |x, y| inverse.project_point3(DVec3::new(x / 256. - 1., 1. - y / 256., 0.4));
         let edges: Vec<_> = (0..256).map(|i| EdgeDraw {
             id: i, key: (0, 1), points: [world(10., i as f64 * 1.8), world(500., i as f64 * 1.8)],
-            color: Color32::BLACK, width: 1.8, visible: true, back: false, overlay: false,
+            color: Color32::BLACK, width: 1.8, visible: true, back: false, overlay: false, decorate: true,
         }).collect();
         let mut mesh = Mesh::new(&camera, size);
         mesh.draw_edges(&edges, true, true);
@@ -4818,7 +4851,7 @@ mod tests {
                             key: (0, 1), points: [world(10., y, 0.4), world(490., 500. - y, 0.4)],
                             color: if selected { Color32::RED } else { Color32::BLACK },
                             width: if selected { 3. } else { 1.8 },
-                            back: i % 7 == 0, visible: i % 11 != 0, overlay: i % 13 == 0 }
+                            back: i % 7 == 0, visible: i % 11 != 0, overlay: i % 13 == 0, decorate: true }
                     }).collect();
                     if parallel { mesh.draw_edges(&edges, true, true); }
                     else { for edge in &edges { mesh.draw_edges(std::slice::from_ref(edge), true, true); } }
@@ -5173,7 +5206,7 @@ mod tests {
         let (a, b) = (DVec3::new(10., 50., 0.5), DVec3::new(90., 50., 0.5));
         assert!(occlusion.visible_intervals(a, b).is_empty());
         occlusion.line_cursor = 0;
-        let visible = occlusion.visible_intervals_with_guard(a, b, Some(1e-6));
+        let visible = occlusion.visible_intervals_for_edge(a, b, Some(1e-6), [0; 4]);
         assert_eq!(
             visible,
             vec![(0., 1.)],
@@ -5187,7 +5220,7 @@ mod tests {
         occlusion.line_cursor = 0;
         assert!(
             occlusion
-                .visible_intervals_with_guard(a, b, Some(0.3))
+                .visible_intervals_for_edge(a, b, Some(0.3), [0; 4])
                 .is_empty(),
             "a steep stroke footprint still requires CPU clipping"
         );
@@ -5197,7 +5230,7 @@ mod tests {
         );
         assert!(
             occlusion
-                .visible_intervals_with_guard(a, b, Some(1e-6))
+                .visible_intervals_for_edge(a, b, Some(1e-6), [0; 4])
                 .is_empty(),
             "foreground differences lost in GPU depth must still hide the edge"
         );
@@ -7524,6 +7557,55 @@ mod tests {
                 vec![(0., 1.)]
             );
         }
+    }
+
+    #[test]
+    fn incident_face_rounding_keeps_the_whole_edge_and_foreground_still_clips_it() {
+        let size = DVec2::new(800., 600.);
+        let camera = Camera::default();
+        let mut mesh = Mesh::new(&camera, size);
+        mesh.enable_gpu_edge_occlusion();
+        let inverse = mesh.view.matrix().inverse();
+        let world = |x, y, z| inverse.project_point3(DVec3::new(
+            x / (size.x * 0.5) - 1., 1. - y / (size.y * 0.5), z,
+        ));
+        let mut model = Model::default();
+        let id = model.add_edge(world(100., 300., 0.5), world(700., 300., 0.5)).unwrap();
+        let edge = &model.edges[&id];
+        let key = (edge.a.min(edge.b), edge.a.max(edge.b));
+        let (a, b) = model.points(edge);
+        let (a, b) = mesh.view.segment_depth(a, b).unwrap();
+
+        // A sub-depth-step discrepancy across the independently projected
+        // triangles would cut the stroke in two at the depth crossing.
+        let face_id = 101;
+        mesh.set_entity(Some(face_id));
+        let [p, q, r, s] = [
+            DVec3::new(50., 200., 0.5 - 1e-9),
+            DVec3::new(750., 200., 0.5 + 1e-9),
+            DVec3::new(750., 400., 0.5 + 1e-9),
+            DVec3::new(50., 400., 0.5 - 1e-9),
+        ];
+        for points in [[p, q, r], [p, r, s]] {
+            mesh.occlusion.insert(points);
+        }
+        let guard = Some(4. * f64::from(f32::EPSILON));
+        let spans = mesh.occlusion.visible_intervals_for_edge(a, b, guard, [0; 4]);
+        assert_eq!(spans.len(), 1);
+        assert!(spans[0].0 > 0.49 && spans[0].0 < 0.51);
+
+        mesh.edge_surfaces.insert(key, vec![EdgeSurface { face_id,
+            gradient: DVec2::ZERO, inward: DVec2::Y }]);
+        mesh.occlusion.line_cursor = 0;
+        mesh.styled_edge(edge, &model, 1.8, Color32::BLACK, false, false);
+        assert_eq!(mesh.occlusion.spans, [(0., 1.)]);
+
+        mesh.set_entity(Some(102));
+        occluding_rectangle(&mut mesh.occlusion, DVec2::new(250., 250.), DVec2::new(550., 350.), 0.5 - 1e-9);
+        mesh.styled_edge(edge, &model, 1.8, Color32::BLACK, false, false);
+        let spans = &mesh.occlusion.spans;
+        assert_eq!(spans.len(), 2);
+        assert!((spans[0].1 - 0.25).abs() < 1e-9 && (spans[1].0 - 0.75).abs() < 1e-9);
     }
 
     #[test]

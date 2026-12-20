@@ -22,6 +22,9 @@ pub struct EdgeControl {
 pub struct Appearance {
     pub faces: BTreeSet<u64>,
     pub edges: BTreeSet<u64>,
+    /// Cut boundaries and creases that can receive ordinary edge strokes.
+    pub sharp_edges: BTreeSet<u64>,
+    /// Non-coplanar smooth seams that are only stroked on silhouettes.
     pub smooth_edges: BTreeSet<u64>,
     pub normals: BTreeMap<(u64, u64), DVec3>,
     /// Evaluated primitives resolve back to editable stock, in either direction.
@@ -38,6 +41,7 @@ impl Appearance {
         Self {
             faces: self.faces.intersection(ids).copied().collect(),
             edges: self.edges.intersection(ids).copied().collect(),
+            sharp_edges: self.sharp_edges.intersection(ids).copied().collect(),
             smooth_edges: self.smooth_edges.intersection(ids).copied().collect(),
             sources: self
                 .sources
@@ -146,6 +150,7 @@ impl Appearance {
     pub(crate) fn remove(&mut self, ids: &BTreeSet<u64>) {
         self.faces.retain(|id| !ids.contains(id));
         self.edges.retain(|id| !ids.contains(id));
+        self.sharp_edges.retain(|id| !ids.contains(id));
         self.smooth_edges.retain(|id| !ids.contains(id));
         self.normals.retain(|(face, _), _| !ids.contains(face));
         self.sources.retain(|id, _| !ids.contains(id));
@@ -162,6 +167,7 @@ impl Appearance {
     pub(crate) fn extend(&mut self, other: &Self) {
         self.faces.extend(&other.faces);
         self.edges.extend(&other.edges);
+        self.sharp_edges.extend(&other.sharp_edges);
         self.smooth_edges.extend(&other.smooth_edges);
         self.normals.extend(&other.normals);
         self.sources.extend(&other.sources);
@@ -266,9 +272,13 @@ fn finish_appearance(current: &Model, stock: &Model, applied: &[u64], contents: 
             }
         }
     }
-    // Hide only shallow seams around a routed surface; keep sharp shoulders,
-    // rebates, grooves and the stock's unrelated creases intact.
+    // Suppress planar subdivisions. Keep the boundaries of each cut, even
+    // where the profile meets an uncut face tangentially.
     let threshold = 20_f64.to_radians().cos();
+    let route_directions: BTreeMap<_, _> = applied.iter().map(|&id| {
+        let (a, b) = stock.points(&stock.edges[&id]);
+        (id, (b - a).normalize())
+    }).collect();
     for edge in contents.edges.values() {
         let Some(neighbors) = boundaries.get(&(edge.a.min(edge.b), edge.a.max(edge.b))) else {
             continue;
@@ -299,11 +309,30 @@ fn finish_appearance(current: &Model, stock: &Model, applied: &[u64], contents: 
             continue;
         }
         appearance.edges.insert(edge.id);
-        if let [a, b] = neighbors.as_slice()
-            && normals[a].dot(normals[b]) > threshold
-        {
-            appearance.smooth_edges.insert(edge.id);
+        if let [first, second] = neighbors.as_slice() {
+            let alignment = normals[first].dot(normals[second]).abs();
+            if alignment >= 1. - 1e-8 {
+                continue;
+            }
+            if alignment > threshold
+                && appearance.faces.contains(first)
+                && appearance.faces.contains(second)
+            {
+                // A profile's facet seams run along the cutter path. Where
+                // two cut surfaces meet across their paths, the corner must
+                // keep its crease even as the roundover approaches tangency.
+                let direction = (b - a).normalize();
+                let crosses_cut_paths = [first, second].into_iter().all(|face| {
+                    route_directions.get(&appearance.sources[face])
+                        .is_some_and(|axis| direction.dot(*axis).abs() < 1. - 1e-7)
+                });
+                if !crosses_cut_paths {
+                    appearance.smooth_edges.insert(edge.id);
+                    continue;
+                }
+            }
         }
+        appearance.sharp_edges.insert(edge.id);
     }
     appearance.normals = smooth_surface_normals(contents, &normals, &appearance.faces, threshold);
     for (&derived, &source) in &appearance.sources {

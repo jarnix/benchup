@@ -186,6 +186,86 @@ fn adjacent_edges_evaluate_together_and_routes_round_trip_with_undo() {
 }
 
 #[test]
+fn roundover_strokes_both_tangent_boundaries() {
+    let (mut stock, _, [path, _]) = board();
+    let width = 0.02;
+    stock.routes.insert(
+        path,
+        Settings { profile: Profile::Roundover, width, ..Default::default() },
+    );
+    let evaluated = stock.evaluate_joinery();
+    assert!(evaluated.errors.is_empty(), "{:?}", evaluated.errors);
+    let model = evaluated.model;
+    let cuts = &model.routing_appearance;
+    let (start, end) = stock.points(&stock.edges[&path]);
+    for boundary in [DVec3::Y * width, DVec3::Z * width] {
+        let length: f64 = cuts.edges.iter().filter_map(|id| {
+            let (a, b) = model.points(&model.edges[id]);
+            [a, b].iter().all(|&p| (p - boundary).cross(DVec3::X).length() < 1e-7)
+                .then(|| {
+                    assert!(cuts.sharp_edges.contains(id), "missing stroke at {boundary}");
+                    a.distance(b)
+                })
+        }).sum();
+        assert!((length - start.distance(end)).abs() < 1e-7, "incomplete border at {boundary}");
+    }
+    assert!(!cuts.smooth_edges.is_empty(), "internal facets must stay smooth");
+}
+
+#[test]
+fn adjacent_roundovers_keep_the_entire_corner_crease() {
+    let (mut stock, _, paths) = board();
+    let width = 0.02;
+    for edge in paths {
+        stock.routes.insert(edge, Settings {
+            profile: Profile::Roundover,
+            width,
+            ..Default::default()
+        });
+    }
+    let evaluated = stock.evaluate_joinery();
+    assert!(evaluated.errors.is_empty(), "{:?}", evaluated.errors);
+    let model = evaluated.model;
+    let cuts = &model.routing_appearance;
+    let corner = DVec3::new(0.3, 0., 0.);
+    let surface_end = corner + DVec3::new(-width, width, 0.);
+    let side_end = corner + DVec3::Z * width;
+    let mut endpoints = BTreeMap::<u64, usize>::new();
+    let mut shallow = false;
+    for id in &cuts.edges {
+        let edge = &model.edges[id];
+        let (a, b) = model.points(edge);
+        // Equal roundovers on the perpendicular edges meet on the bisector.
+        if ![a, b].iter().all(|p| (p.x + p.y - corner.x).abs() < 1e-7) {
+            continue;
+        }
+        let neighbors = edge_faces(&model, edge);
+        if !neighbors.iter().all(|face| cuts.faces.contains(&face.id)) {
+            continue;
+        }
+        let [first, second] = neighbors.as_slice() else {
+            panic!("the corner crease should join two faces");
+        };
+        let first = crate::faces::plane(&model, &first.vertices).unwrap().normal;
+        let second = crate::faces::plane(&model, &second.vertices).unwrap().normal;
+        shallow |= first.dot(second).abs() > 20_f64.to_radians().cos();
+        assert!(cuts.sharp_edges.contains(id), "gap in the crease between {a} and {b}");
+        for vertex in [edge.a, edge.b] {
+            *endpoints.entry(vertex).or_default() += 1;
+        }
+    }
+    assert!(shallow, "the corner must include the shallow part of the roundover");
+    assert!(endpoints.values().all(|&degree| degree <= 2));
+    let ends: Vec<_> = endpoints.into_iter().filter(|&(_, degree)| degree == 1)
+        .map(|(vertex, _)| model.vertices[&vertex].position).collect();
+    assert_eq!(ends.len(), 2);
+    for expected in [surface_end, side_end] {
+        assert!(ends.iter().any(|p| p.distance(expected) < 1e-7), "missing end at {expected}");
+    }
+    assert!(!cuts.smooth_edges.is_empty(), "facets along each run should stay smooth");
+}
+
+#[test]
 fn edits_recompute_and_invalid_profiles_leave_stock_intact() {
     let (mut model, board, [edge, _]) = board();
     let settings = Settings {

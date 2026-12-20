@@ -6964,14 +6964,15 @@ impl BenchUpApp {
                 let mut wireframe_draws = Vec::new();
                 for e in renderer::stroke_edges(model) {
                     let entity = entities.get(e.id);
+                    let smooth = model.routing_appearance.smooth_edges.contains(&e.id);
                     if !entity.displayed(display) {
-                        if selected_pass && !hidden_wireframes.is_empty()
+                        if !smooth && selected_pass && !hidden_wireframes.is_empty()
                             && entity.hidden_wireframe_owner().is_some_and(|owner| hidden_wireframes.contains(&owner))
                         {
                             let (a, b) = model.points(e);
                             wireframe_draws.push(renderer::EdgeDraw {
                                 id: e.id, key: (e.a.min(e.b), e.a.max(e.b)), points: [a, b],
-                                width: 3., color: ACCENT, back: false, visible: true,
+                                width: 3., color: ACCENT, back: false, visible: true, decorate: false,
                                 overlay: display.x_ray || display.face_style == benchup_core::FaceStyle::Wireframe,
                             });
                         }
@@ -6979,6 +6980,12 @@ impl BenchUpApp {
                     }
                     let selected = selected_entities.contains(&e.id);
                     if selected != selected_pass { continue; }
+                    if smooth && !profiles.contains(&e.id) && !display_scene::edge_is_profile(
+                        model, e, camera.toward_eye(model.vertices[&e.a].position),
+                        &self.face_cache, entities, display,
+                    ) {
+                        continue;
+                    }
                     let emphasized = emphasized_entities.contains(&e.id);
                     if stage_joint && !emphasized { continue; }
                     let root = entity.context;
@@ -7002,8 +7009,8 @@ impl BenchUpApp {
                         colors.green
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
-                    } else if let Some(color) = joinery_color(e.id) {
-                        color
+                    } else if joinery_color(e.id).is_some() {
+                        colors.ink
                     } else if selected {
                         ACCENT
                     } else if hover && matches!(self.tool, Tool::Erase | Tool::Router) && !outliner_hover {
@@ -7054,6 +7061,7 @@ impl BenchUpApp {
                             || display.face_style == benchup_core::FaceStyle::Wireframe),
                         overlay: (display.x_ray && !solid_hover) || (move_x_ray && !selected)
                             || display.face_style == benchup_core::FaceStyle::Wireframe,
+                        decorate: !model.routing_appearance.edges.contains(&e.id),
                     });
                 }
                 #[cfg(not(target_arch = "wasm32"))]

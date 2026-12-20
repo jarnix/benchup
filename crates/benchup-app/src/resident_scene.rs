@@ -53,6 +53,7 @@ struct EdgeInstance {
     width: f32,
     faces: [u32; 4],
     interaction: [u32; 2],
+    silhouette_only: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -352,6 +353,11 @@ pub(crate) fn edited_geometry(
         );
     }
     let mut edges = changed(&source.edges, &model.edges);
+    let before = &source.routing_appearance;
+    let after = &model.routing_appearance;
+    edges.extend(before.edges.symmetric_difference(&after.edges));
+    edges.extend(before.sharp_edges.symmetric_difference(&after.sharp_edges));
+    edges.extend(before.smooth_edges.symmetric_difference(&after.smooth_edges));
     edges.extend(changed(&source.dimensions, &model.dimensions));
     if !vertices.is_empty() {
         edges.extend(model.dimensions.values().filter(|d| {
@@ -928,7 +934,7 @@ impl Geometry {
                         .normalize_or_zero()
                         * sign;
                     surfaces.entry((a.min(b), a.max(b))).or_default().push((
-                        cached.normal,
+                        cached.winding_normal,
                         inward,
                         face_id,
                     ));
@@ -940,8 +946,9 @@ impl Geometry {
         let mut endpoints: std::collections::BTreeMap<u64, Vec<u32>> = Default::default();
         for edge in stroke_edges(model).filter(|e| dirty.is_none_or(|dirty| dirty.contains(&e.id))) {
             let state = entities.get(edge.id);
+            let silhouette_only = model.routing_appearance.smooth_edges.contains(&edge.id);
             if !state.displayed(&key.display) {
-                if let Some(owner) = state.hidden_wireframe_owner() {
+                if !silhouette_only && let Some(owner) = state.hidden_wireframe_owner() {
                     let (a, b) = model.points(edge);
                     hidden_edges.entry(owner).or_default().push(EdgeInstance {
                         a: point(a), b: point(b), width: -3.,
@@ -993,6 +1000,7 @@ impl Geometry {
                 width,
                 faces: [f0, f1, f2, f3],
                 interaction: hierarchy.pair(edge.id),
+                silhouette_only: u32::from(silhouette_only),
             });
         }
         // Original routed paths are interaction-only instances. The shader
@@ -1135,7 +1143,7 @@ pub(super) fn install(
     let material_attributes = wgpu::vertex_attr_array![6=>Float32x3,7=>Unorm8x4];
     let create = |edge: bool, depth: bool, visibility: bool, material: bool| {
         let attributes = if edge {
-            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3,7=>Float32x3,8=>Float32x3,9=>Float32x3,10=>Unorm8x4,11=>Float32,12=>Uint32x4,13=>Uint32x2].to_vec()
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3,7=>Float32x3,8=>Float32x3,9=>Float32x3,10=>Unorm8x4,11=>Float32,12=>Uint32x4,13=>Uint32x2,14=>Uint32].to_vec()
         } else {
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Unorm8x4,4=>Uint32,5=>Uint32x2]
                 .to_vec()
@@ -1972,10 +1980,21 @@ mod tests {
             let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
             let control_slot = hierarchy.slot(edge);
             assert_ne!(control_slot, 0);
-            let strokes: BTreeSet<_> = geometry.edges.iter().filter(|e| e.width > 0.)
-                .map(|e| e.interaction[1]).collect();
+            let strokes: BTreeMap<_, _> = geometry.edges.iter().filter(|e| e.width > 0.)
+                .map(|e| (e.interaction[1], e.silhouette_only)).collect();
             assert!(!strokes.is_empty());
-            assert!(model.routing_appearance.edges.iter().all(|&id| !strokes.contains(&hierarchy.slot(id))));
+            let cuts = &model.routing_appearance;
+            assert!(!cuts.sharp_edges.is_empty() && !cuts.smooth_edges.is_empty());
+            for &id in &cuts.edges {
+                let expected = if cuts.sharp_edges.contains(&id) {
+                    Some(0)
+                } else if cuts.smooth_edges.contains(&id) {
+                    Some(1)
+                } else {
+                    None
+                };
+                assert_eq!(strokes.get(&hierarchy.slot(id)).copied(), expected);
+            }
             assert!(model.routing_appearance.faces.iter().all(|&id|
                 geometry.faces.iter().any(|vertex| vertex.face_id == hierarchy.slot(id))));
             let mut appearance = appearance::Cache::default();
