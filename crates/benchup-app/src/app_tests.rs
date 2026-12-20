@@ -7032,8 +7032,8 @@ fn properties_display_part_dimensions_at_the_configured_precision() {
     let name = text_position(&output, "Solid box");
     let category = text_position(&output, "Boards");
     assert!(name.y < category.y);
-    assert!(category.y < text_position(&output, "SELECTION").y);
-    assert!(category.y < text_position(&output, "Parts").y);
+    assert!(category.y < text_position(&output, &tr!("sidebar.properties").to_uppercase()).y);
+    assert!(category.y < text_position(&output, "PARTS").y);
     assert_eq!(text_position(&output, "Hide"), hide);
 
     h.click(text_position(&output, "Duplicate"));
@@ -7047,7 +7047,7 @@ fn properties_display_part_dimensions_at_the_configured_precision() {
     );
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let identical_parts = text_position(&output, "2 identical parts");
-    assert!(identical_parts.y < text_position(&output, "SELECTION").y);
+    assert!(identical_parts.y < text_position(&output, &tr!("sidebar.properties").to_uppercase()).y);
     h.click(hide);
     assert!(h.app.doc.model.hidden.contains(&copy));
     assert_eq!(h.app.selected, BTreeSet::from([copy]));
@@ -7194,7 +7194,7 @@ fn parts_grouping_owns_pointer_input_in_each_parts_header() {
                 && (r.rect.height() - 30.).abs() <= 1. => Some(r.rect),
             _ => None,
         }).unwrap_or_else(|| panic!("Missing grouping button in {stage:?}"));
-        let title = text_position(&frame, "Parts");
+        let title = text_position(&frame, "PARTS");
         assert!((button.center().y - title.y).abs() <= 2.);
         let inside = button.shrink(1.);
         let chevron = button.right_center() - egui::vec2(15., 0.);
@@ -7207,7 +7207,7 @@ fn parts_grouping_owns_pointer_input_in_each_parts_header() {
             assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::Default, "{stage:?} at {point:?}");
             h.click(point);
             let open = h.frame(vec![], egui::Modifiers::NONE);
-            text_position(&open, tr!("sidebar.tags"));
+            text_position(&open, &tr!("sidebar.tags").to_uppercase());
             h.key(Key::Escape);
             h.frame(vec![], egui::Modifiers::NONE);
         }
@@ -7590,14 +7590,14 @@ fn joinery_editor_follows_project_geometry_without_reserving_an_empty_sidebar() 
     h.app.switch_main_section(MainSection::Joinery, &h.ctx);
     let layout = h.app.joinery_sidebar.saved();
     let widths = [h.app.left_inspector_width, h.app.inspector_width];
-    let editor = tr!("joinery.wood_joinery");
+    let editor = &tr!("joinery.wood_joinery").to_uppercase();
     let first_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
     let check = |h: &mut Harness, visible: bool| {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(find_text_position(&output, editor).is_some(), visible);
         assert_eq!(find_text_position(&output, &first_board).is_some(), visible);
-        text_position(&output, tr!("sidebar.joints"));
-        text_position(&output, tr!("joinery.contacts"));
+        text_position(&output, &tr!("sidebar.joints").to_uppercase());
+        text_position(&output, &tr!("joinery.contacts").to_uppercase());
         let right = h.size.x - h.app.viewport.right();
         assert!((right - if visible { widths[1] } else { 0. }).abs() <= 1., "right inset {right}");
         assert_eq!(h.app.joinery_sidebar.saved(), layout);
@@ -7676,7 +7676,7 @@ fn shaping_sharp_edges_footer_keeps_its_header_and_search_fixed() {
     let edge = *h.app.doc.model.edges.keys().next().unwrap();
     h.app.switch_main_section(MainSection::Shaping, &h.ctx);
 
-    let title = tr!("shaping.sharp_edges");
+    let title = &tr!("shaping.sharp_edges").to_uppercase();
     let collapsed = h.frame(vec![], egui::Modifiers::NONE);
     let button = text_position(&collapsed, title);
     assert!(button.y > h.size.y * 0.8);
@@ -7797,7 +7797,7 @@ fn joinery_contacts_footer_keeps_room_for_joints_and_opens_filtered_pair() {
         model.objects.get_mut(&leg).unwrap().name = format!("Leg {index}");
         pairs.push([rail, leg]);
     }
-    let title = tr!("joinery.contacts");
+    let title = &tr!("joinery.contacts").to_uppercase();
     let collapsed = h.frame(vec![], egui::Modifiers::NONE);
     let button = text_position(&collapsed, title);
     assert!(button.y > h.size.y * 0.8);
@@ -7806,7 +7806,7 @@ fn joinery_contacts_footer_keeps_room_for_joints_and_opens_filtered_pair() {
     let open = h.frame(vec![], egui::Modifiers::NONE);
     let header = text_position(&open, title);
     assert!(header.y > h.size.y * 0.5 && header.y < button.y);
-    assert!(text_position(&open, tr!("sidebar.joints")).y < header.y);
+    assert!(text_position(&open, &tr!("sidebar.joints").to_uppercase()).y < header.y);
     assert_eq!(h.app.cached_contact_count(), Some(pairs.len()));
     let search = egui::Id::unique("joinery_stage/contacts/search");
     let field = h.ctx.read_response(search).unwrap().rect;
@@ -7881,7 +7881,7 @@ fn joints_section_opens_the_selected_parts_saved_joint() {
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let row = text_position(&output, "Mortise and tenon\nWith Leg");
-    assert!(text_position(&output, "JOINTS").y < row.y);
+    assert!(text_position(&output, &tr!("sidebar.joints").to_uppercase()).y < row.y);
 
     h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
     let scene = h.app.scene_cache.key.as_ref().unwrap();
@@ -8777,11 +8777,11 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
     // Make all sections accessible in the viewport without scrolling.
     h.size.y = 2600.;
-    let materials = tr!("design.project_materials").to_uppercase();
+    let materials = &tr!("design.project_materials").to_uppercase();
     let hint = tr!("app.select_an_entity_to_see_its_details");
     let geometry_hint = tr!("app.select_an_entity_to_see_its_details");
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let selection_y = text_position(&output, "SELECTION").y;
+    let selection_y = text_position(&output, &tr!("sidebar.properties").to_uppercase()).y;
     let hint_y = text_position(&output, hint).y;
     assert!(selection_y < hint_y);
     assert!(find_text_position(&output, geometry_hint).is_some());
@@ -8792,31 +8792,31 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     assert!(!h.app.doc.display.axes);
     assert!(h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let materials_y = text_position(&output, &materials).y;
-    h.click(text_position(&output, "SELECTION"));
+    let materials_y = text_position(&output, materials).y;
+    h.click(text_position(&output, &tr!("sidebar.properties").to_uppercase()));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, &materials).y < materials_y);
+    assert!(text_position(&output, materials).y < materials_y);
     assert!(find_text_position(&output, hint).is_none());
     text_position(&output, &tr!("design.material_estimate").to_uppercase());
-    h.click(text_position(&output, "SELECTION"));
+    h.click(text_position(&output, &tr!("sidebar.properties").to_uppercase()));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, hint);
-    assert!(find_text_position(&output, "JOINTS").is_some());
+    assert!(find_text_position(&output, &tr!("sidebar.joints").to_uppercase()).is_some());
     h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&output, &materials).is_some());
+    assert!(find_text_position(&output, materials).is_some());
     assert!(find_text_position(&output, hint).is_some());
     text_position(&output, geometry_hint);
-    h.click(text_position(&output, "JOINTS"));
+    h.click(text_position(&output, &tr!("sidebar.joints").to_uppercase()));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(
-        text_position(&output, "JOINTS").y
+        text_position(&output, &tr!("sidebar.joints").to_uppercase()).y
             < text_position(&output, "Select a part to see its joints.").y
     );
     let saved = Document::from_json(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
@@ -8832,27 +8832,27 @@ fn materials_mode_defaults_to_independent_project_materials_and_estimate_section
     h.app.inspector_layout = Default::default();
     sidebar::set_section_open(&h.ctx, "materials", false);
 
-    let materials = tr!("design.project_materials").to_uppercase();
-    let estimate = tr!("design.material_estimate").to_uppercase();
+    let materials = &tr!("design.project_materials").to_uppercase();
+    let estimate = &tr!("design.material_estimate").to_uppercase();
     let empty_palette = tr!("design.no_project_materials");
     let total = tr!("design.estimated_cost");
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let selection_y = text_position(&output, "SELECTION").y;
-    assert!(text_position(&output, &materials).y < selection_y);
-    assert!(selection_y < text_position(&output, &estimate).y);
+    let selection_y = text_position(&output, &tr!("sidebar.properties").to_uppercase()).y;
+    assert!(text_position(&output, materials).y < selection_y);
+    assert!(selection_y < text_position(&output, estimate).y);
     assert!(find_text_position(&output, total).is_none());
 
-    h.click(text_position(&output, &estimate));
+    h.click(text_position(&output, estimate));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, total);
     assert!(find_text_position(&output, empty_palette).is_none());
 
-    h.click(text_position(&output, &materials));
+    h.click(text_position(&output, materials));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, empty_palette);
     text_position(&output, total);
 
-    h.click(text_position(&output, &estimate));
+    h.click(text_position(&output, estimate));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, empty_palette);
     assert!(find_text_position(&output, total).is_none());
@@ -8867,25 +8867,25 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 3000.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "SELECTION"));
+    h.click(text_position(&output, &tr!("sidebar.properties").to_uppercase()));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "SELECTION");
-    let to = text_position(&output, "Parts") - egui::vec2(0., 12.);
+    let from = text_position(&output, &tr!("sidebar.properties").to_uppercase());
+    let to = text_position(&output, "PARTS") - egui::vec2(0., 12.);
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     h.pointer(to, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.inspector_order[0], InspectorSection::EntityInfo);
     assert!(!h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "SELECTION").y < text_position(&output, "Parts").y);
+    assert!(text_position(&output, &tr!("sidebar.properties").to_uppercase()).y < text_position(&output, "PARTS").y);
     // A section alone in its area opens automatically and cannot collapse.
-    h.click(text_position(&output, "SELECTION"));
+    h.click(text_position(&output, &tr!("sidebar.properties").to_uppercase()));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, tr!("app.select_an_entity_to_see_its_details"));
 
-    let from = text_position(&output, "SELECTION");
-    let materials = tr!("design.project_materials").to_uppercase();
-    let mut to = text_position(&output, &materials) + egui::vec2(0., 8.);
+    let from = text_position(&output, &tr!("sidebar.properties").to_uppercase());
+    let materials = &tr!("design.project_materials").to_uppercase();
+    let mut to = text_position(&output, materials) + egui::vec2(0., 8.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -8919,7 +8919,7 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     let mut h = Harness::new();
     h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
     h.size.y = 2000.;
-    let materials = tr!("design.project_materials").to_uppercase();
+    let materials = &tr!("design.project_materials").to_uppercase();
     let hint = tr!("app.select_an_entity_to_see_its_details");
     h.ctx
         .style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.2);
@@ -8927,51 +8927,51 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, &materials));
+    h.click(text_position(&output, materials));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "SELECTION");
+    let from = text_position(&output, &tr!("sidebar.properties").to_uppercase());
     let body_offset = text_position(&output, hint) - from;
-    let neighbor_start = text_position(&output, &materials).y;
-    let mut to = text_position(&output, &materials) + egui::vec2(0., 30.);
+    let neighbor_start = text_position(&output, materials).y;
+    let mut to = text_position(&output, materials) + egui::vec2(0., 30.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     let viewport = h.app.viewport;
     let order = h.app.inspector_order;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "SELECTION").distance(to) < 1.);
+    assert!(text_position(&output, &tr!("sidebar.properties").to_uppercase()).distance(to) < 1.);
     assert!((text_position(&output, hint) - to - body_offset).length() < 1.);
-    let neighbor_first = text_position(&output, &materials).y;
+    let neighbor_first = text_position(&output, materials).y;
     for _ in 0..8 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_middle = text_position(&output, &materials).y;
+    let neighbor_middle = text_position(&output, materials).y;
     for _ in 0..25 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_end = text_position(&output, &materials).y;
+    let neighbor_end = text_position(&output, materials).y;
     assert!(neighbor_first < neighbor_start - 1.);
     assert!((neighbor_middle - neighbor_first).abs() < 0.01);
     assert!((neighbor_end - neighbor_first).abs() < 0.01);
-    assert!(text_position(&output, "SELECTION").distance(to) < 1.);
+    assert!(text_position(&output, &tr!("sidebar.properties").to_uppercase()).distance(to) < 1.);
     assert_eq!(h.app.inspector_order, order);
     assert_eq!(h.app.viewport.right_bottom(), viewport.right_bottom());
     assert_eq!(h.app.viewport.left_top(), viewport.left_top() + egui::vec2(EMPTY_INSPECTOR_WIDTH, 0.));
     h.pointer(to, egui::PointerButton::Primary, false, false);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let dropping = text_position(&output, "SELECTION");
+    let dropping = text_position(&output, &tr!("sidebar.properties").to_uppercase());
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let dropped = text_position(&output, "SELECTION");
+    let dropped = text_position(&output, &tr!("sidebar.properties").to_uppercase());
     assert!(dropping.distance(dropped) < 0.01);
-    assert!(dropped.y > text_position(&output, &materials).y);
+    assert!(dropped.y > text_position(&output, materials).y);
     assert!((dropped.x - from.x).abs() < 1.);
     assert!(!h.app.project.modified);
 }
@@ -8981,8 +8981,8 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
     let mut h = Harness::new();
     h.size.y = 2000.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "SELECTION");
-    let to = text_position(&output, "Parts") - egui::vec2(0., 50.);
+    let from = text_position(&output, &tr!("sidebar.properties").to_uppercase());
+    let to = text_position(&output, "PARTS") - egui::vec2(0., 50.);
     let order = h.app.inspector_order;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -8994,7 +8994,7 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "SELECTION");
+    let from = text_position(&output, &tr!("sidebar.properties").to_uppercase());
     let outside = h.app.viewport.center();
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(
@@ -9079,7 +9079,7 @@ fn library_placement_follows_the_pointer_in_move_and_finishes_in_one_click() {
     let before = h.app.doc.model.clone();
     let add = accessible_control_position(&mut h, tr!("outliner.place_component"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let title = text_position(&output, tr!("cutting_view.parts"));
+    let title = text_position(&output, &tr!("cutting_view.parts").to_uppercase());
     assert!(add.x > title.x && (add.y - title.y).abs() < 4.);
     h.click(add);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -9376,7 +9376,7 @@ fn selection_heading_stays_visible_in_shape_and_materials_modes() {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let title = text_position(&output, "Wood stock");
         let category = text_position(&output, "Boards");
-        let selection = text_position(&output, "SELECTION");
+        let selection = text_position(&output, &tr!("sidebar.properties").to_uppercase());
         assert!(title.y < category.y && category.y < selection.y);
         if style == benchup_core::FaceStyle::Materials {
             assert!(selection.y < text_position(&output, "Grain").y);

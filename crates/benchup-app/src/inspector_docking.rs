@@ -72,11 +72,8 @@ pub(in super::super) trait DockSection:
     fn compact(self) -> bool {
         false
     }
-    fn accented_header(self) -> bool {
-        false
-    }
-    fn header_divider(self) -> bool {
-        false
+    fn header_divider(self, count: Option<usize>) -> bool {
+        self.compact() && count.is_some()
     }
     /// Whether the body spans the full width, for lists that draw their own rows.
     fn flush_body(self) -> bool {
@@ -1251,23 +1248,17 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
     let background = floating.then(|| panel_ui.painter().add(egui::Shape::Noop));
     let list = host.sidebar_list(section);
     let note = host.section_header_note(ui.ctx(), section);
+    let count = list.as_ref().map_or_else(|| host.section_count(section), |list| list.total);
     let style = SectionStyle {
         default_open: section.default_open(),
         action: list.as_ref().map_or_else(|| section.header_action(), |list| list.controls),
-        count: list.as_ref().map_or_else(|| host.section_count(section), |list| list.total),
+        count,
         note: note.as_deref(),
         compact: section.compact(),
-        accented_header: section.accented_header(),
-        divider: section.header_divider(),
+        divider: section.header_divider(count),
         flush: list.is_some() || section.flush_body(),
     };
     let context_title = host.context_title(section);
-    if context_title.is_some() {
-        let title = egui::TextStyle::Name(crate::theme::SIDEBAR_TITLE_FONT.into());
-        let mut font = crate::theme::sidebar_title_font(panel_ui.style());
-        font.size = 18.;
-        panel_ui.style_mut().text_styles.insert(title, font);
-    }
     let panel = inspector_section_styled(
         &mut panel_ui,
         context_title.as_deref().unwrap_or_else(|| list.as_ref().map_or_else(|| section.title(), |list| list.title)),
@@ -2015,10 +2006,11 @@ mod tests {
                 _ => None,
             }
         }
+        let display_label = label.to_uppercase();
         output
             .shapes
             .iter()
-            .find_map(|s| locate(&s.shape, label))
+            .find_map(|s| locate(&s.shape, &display_label))
             .unwrap_or_else(|| panic!("Missing {label}"))
     }
 
@@ -2051,7 +2043,7 @@ mod tests {
             }
             ui_frame(&ctx, &mut app, vec![]);
             let (output, rect) = ui_frame(&ctx, &mut app, vec![]);
-            let from = header_position(&output, "SELECTION");
+            let from = header_position(&output, tr!("sidebar.properties"));
             let mut to = rect.center();
             match side {
                 Side::Top => to.y = rect.top() + 5.,
@@ -2082,7 +2074,7 @@ mod tests {
                 matches!(fresh.as_ref(), DockLayout::Stack { sections, .. } if sections.as_slice() == [InspectorSection::EntityInfo])
             );
             let (output, _) = ui_frame(&ctx, &mut app, vec![]);
-            let from = header_position(&output, "SELECTION");
+            let from = header_position(&output, tr!("sidebar.properties"));
             // Join the center of the original area, on the opposite side.
             let offset = match side {
                 Side::Top => egui::vec2(0., rect.height() * 0.25),
@@ -2112,7 +2104,7 @@ mod tests {
         ui_frame(&ctx, &mut app, vec![]);
         let (output, rect) = ui_frame(&ctx, &mut app, vec![]);
         let before = app.inspector_layout.dock.clone();
-        let from = header_position(&output, "SELECTION");
+        let from = header_position(&output, tr!("sidebar.properties"));
         let to = egui::pos2(rect.right() - 5., rect.center().y);
         ui_frame(
             &ctx,
@@ -2155,7 +2147,7 @@ mod tests {
         drag(
             &ctx,
             &mut app,
-            header_position(&output, "SELECTION"),
+            header_position(&output, tr!("sidebar.properties")),
             rect.min - egui::vec2(1., 1.),
         );
         assert_eq!(app.inspector_layout.dock, before);
@@ -2273,7 +2265,7 @@ mod tests {
         let (output, left_width) = frame(&ctx, &mut app, vec![]);
         assert!(left_width >= app.left_inspector_width);
         let outliner = header_position(&output, "Parts");
-        let properties = header_position(&output, "SELECTION");
+        let properties = header_position(&output, tr!("sidebar.properties"));
         assert!(outliner.x < app.left_inspector_width && properties.x > 980.);
         drag_between(&ctx, &mut app, outliner, egui::pos2(1100., 250.));
         assert!(app.inspector_layout.is_empty(InspectorSide::Left));
@@ -2330,7 +2322,7 @@ mod tests {
         drag_between(
             &ctx,
             &mut app,
-            header_position(&output, "SELECTION"),
+            header_position(&output, tr!("sidebar.properties")),
             egui::pos2(150., 995.),
         );
         let left = app.inspector_layout.left_dock.as_ref().unwrap();

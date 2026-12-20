@@ -79,8 +79,9 @@ impl DockSection for Section {
         self != Self::Breakdown
     }
 
-    fn header_divider(self) -> bool {
+    fn header_divider(self, count: Option<usize>) -> bool {
         matches!(self, Self::Pricing | Self::Quote | Self::Totals)
+            || (self.compact() && count.is_some())
     }
 
     fn visible(self, _: ()) -> bool {

@@ -6593,7 +6593,6 @@ fn inspector_header(
         count,
         note,
         compact,
-        accented_header,
         divider,
         ..
     } = style;
@@ -6661,29 +6660,10 @@ fn inspector_header(
         _ if openness.is_some() => trailing_edge - HEADER_CHEVRON_WIDTH,
         _ => trailing_edge,
     };
-    let mut font = if nested {
-        egui::TextStyle::Button.resolve(ui.style())
-    } else {
-        crate::theme::sidebar_title_font(ui.style())
-    };
-    if compact {
-        font.size = 11.;
-    }
-    let display_title = if compact {
-        title.to_uppercase()
-    } else {
-        title.to_owned()
-    };
-    let mut title_font = font.clone();
-    if accented_header {
-        title_font.size = 15.;
-    }
-    let title = RichText::new(display_title)
-        .font(title_font)
-        .variation(b"wght", 600.)
-        .extra_letter_spacing(if compact { 0.5 } else { 0. });
+    let font = crate::theme::sidebar_title_font(ui.style());
+    let title = RichText::new(title.to_uppercase()).font(font.clone()).variation(b"wght", 600.);
     let secondary = crate::theme::PartsTextColors::for_ui(ui);
-    if divider || (compact && count.is_some()) {
+    if divider {
         painter.hline(rect.x_range(), rect.top(), Stroke::new(1., colors.border));
     }
     let detail_color = if compact || note.is_some() {
@@ -6698,7 +6678,7 @@ fn inspector_header(
         painter.layout_no_wrap(
             detail,
             if compact {
-                font
+                egui::FontId::new(11., font.family)
             } else {
                 egui::TextStyle::Small.resolve(ui.style())
             },
@@ -6733,13 +6713,7 @@ fn inspector_header(
     painter.galley(
         egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
         galley,
-        if accented_header {
-            colors.accent
-        } else if compact {
-            secondary.muted
-        } else {
-            colors.ink
-        },
+        colors.ink,
     );
 
     if let Some(openness) = openness {
@@ -6783,7 +6757,6 @@ pub(super) fn inspector_section_with_remove(
                 count: None,
                 note: None,
                 compact: false,
-                accented_header: false,
                 divider: false,
                 flush: false,
             },
@@ -6836,6 +6809,7 @@ fn inspector_section_sized<R>(
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
+    let compact = matches!(key, "entity_info" | "joints" | "materials" | "material_estimate");
     let style = SectionStyle {
         default_open: InspectorSection::ALL
             .into_iter()
@@ -6849,9 +6823,8 @@ fn inspector_section_sized<R>(
         },
         count,
         note: None,
-        compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
-        accented_header: false,
-        divider: false,
+        compact,
+        divider: compact && count.is_some(),
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
@@ -6865,7 +6838,6 @@ struct SectionStyle<'a> {
     count: Option<usize>,
     note: Option<&'a str>,
     compact: bool,
-    accented_header: bool,
     divider: bool,
     /// Uses tighter spacing for lists that draw their own rows.
     flush: bool,

@@ -308,7 +308,7 @@ fn options_workspace() -> Harness {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "SELECTION"));
+    h.click(sidebar_position(&h, &output, &tr!("sidebar.properties").to_uppercase()));
     h
 }
 

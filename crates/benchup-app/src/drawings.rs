@@ -115,8 +115,8 @@ impl DockSection for Section {
     fn compact(self) -> bool {
         true
     }
-    fn accented_header(self) -> bool {
-        true
+    fn header_divider(self, count: Option<usize>) -> bool {
+        self != Self::Sheets && count.is_some()
     }
     fn default_side(self) -> InspectorSide {
         if self == Self::Sheets {
