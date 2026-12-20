@@ -1424,7 +1424,7 @@ mod tests {
         let ctx = egui::Context::default();
         apply(&ctx);
         let doc =
-            project_files::decode(include_bytes!("../../../assets/start/hall-bench.bup")).unwrap();
+            project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
         let units = doc.display.units;
         let scene = Scene {
             name: doc.name,

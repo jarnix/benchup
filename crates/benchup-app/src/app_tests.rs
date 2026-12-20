@@ -4501,6 +4501,10 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
 }
 
 fn accessible_control_position(h: &mut Harness, label: &str) -> Pos2 {
+    accessible_control_rect(h, label).center()
+}
+
+fn accessible_control_rect(h: &mut Harness, label: &str) -> Rect {
     h.ctx.enable_accesskit();
     let mut nodes = std::collections::BTreeMap::new();
     for _ in 0..2 {
@@ -4515,9 +4519,9 @@ fn accessible_control_position(h: &mut Harness, label: &str) -> Pos2 {
         .unwrap_or_else(|| panic!("Missing accessible control: {label}"))
         .bounds()
         .unwrap();
-    Pos2::new(
-        ((bounds.x0 + bounds.x1) * 0.5) as f32,
-        ((bounds.y0 + bounds.y1) * 0.5) as f32,
+    Rect::from_min_max(
+        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
     )
 }
 
@@ -10930,57 +10934,115 @@ fn exports_contain_only_model_geometry() {
 
 #[test]
 fn project_start_cards_and_units_work_at_two_window_widths() {
+    use benchup_core::LengthUnit;
+
     for width in [1440., 800.] {
         let mut h = Harness::new();
-        h.size.x = width;
+        h.size = egui::vec2(width, 1500.);
         h.app.request_project(projects::Action::New, &h.ctx);
         let frame = h.frame(vec![], egui::Modifiers::NONE);
-        for label in ["BenchUp", "Start a project", "Bookshelf", tr!("start.blank")] {
-            assert!(find_text_position(&frame,label).is_some(), "{width}: {label}");
-        }
-        assert!(find_text_position(&frame,"Design").is_none());
-        let unit = find_text_position(&frame,"Inches (in)").unwrap();
-        h.click(unit);
-        assert_eq!(h.app.general_settings.default_units.length, benchup_core::LengthUnit::Inches);
-        // On narrow windows the last row and recent projects are below the fold.
-        if width == 800. {
-            h.frame(
-                vec![
-                    egui::Event::PointerMoved(egui::pos2(400., 450.)),
-                    egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        phase: egui::TouchPhase::Move,
-                        source: egui::MouseWheelSource::Unknown,
-                        delta: egui::vec2(0., -10000.),
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                egui::Modifiers::NONE,
+        let actions = [
+            tr!("start.blank"),
+            tr!("shortcuts.open_project"),
+            tr!("app.import"),
+        ]
+        .map(|label| text_position(&frame, label));
+        assert!(actions.windows(2).all(|pair| pair[0].x < pair[1].x));
+        let gallery = text_position(&frame, tr!("start.browse_templates"));
+        assert!(actions.iter().all(|action| action.y < gallery.y));
+        assert!(find_text_position(&frame, "Design").is_none());
+        assert!(find_text_position(&frame, tr!("projects.recent_projects")).is_none());
+
+        let units_label = text_position(&frame, tr!("drawings.project_units"));
+        let units_help = text_position(&frame, tr!("start.project_units_help"));
+        let units = [
+            LengthUnit::Millimeters,
+            LengthUnit::Inches,
+            LengthUnit::Meters,
+        ]
+        .map(|unit| text_position(&frame, unit.symbol()));
+        assert!(units_label.y < units_help.y && units_help.y < units[0].y);
+        assert!(
+            units
+                .windows(2)
+                .all(|pair| { pair[0].x < pair[1].x && (pair[0].y - pair[1].y).abs() < 1. })
+        );
+
+        let bookshelf = text_position(&frame, tr!("start.shelf"));
+        let bookshelf_note = text_position(&frame, tr!("start.shelf_note"));
+        let bookshelf_parts = text_position(&frame, &tr!("design.part_count", count = 9));
+        assert!(bookshelf.y < bookshelf_note.y && bookshelf_note.y < bookshelf_parts.y);
+        let birdhouse = text_position(&frame, tr!("start.birdhouse"));
+        let birdhouse_note = text_position(&frame, tr!("start.birdhouse_note"));
+        let box_card = text_position(&frame, tr!("start.box"));
+        let box_note = text_position(&frame, tr!("start.box_note"));
+        assert!((birdhouse.y - box_card.y).abs() < 1.);
+        assert!((birdhouse_note.y - box_note.y).abs() < 1.);
+
+        let cards = [
+            tr!("start.birdhouse"),
+            tr!("start.box"),
+            tr!("start.table"),
+            tr!("start.shelf"),
+        ]
+        .map(|label| accessible_control_rect(&mut h, label));
+        for pair in cards.windows(2) {
+            assert!(
+                pair[0].bottom() <= pair[1].top()
+                    || ((pair[0].top() - pair[1].top()).abs() < 1.
+                        && pair[0].right() < pair[1].left()),
+                "{width}: example cards are out of order: {pair:?}",
             );
         }
+        assert!((cards[0].top() - cards[1].top()).abs() < 1.);
+        assert!((cards[0].bottom() - cards[1].bottom()).abs() < 1.);
+
+        let bench_rect = accessible_control_rect(&mut h, tr!("start.bench"));
+        assert!(
+            bench_rect.left() >= 0. && bench_rect.right() <= width + 0.5,
+            "{width}: workbench card extends outside the window: {bench_rect:?}",
+        );
+        h.click(units[1]);
+        assert_eq!(
+            h.app.general_settings.default_units.length,
+            LengthUnit::Inches
+        );
+        assert!(!h.app.project.modified);
         let frame = h.frame(vec![], egui::Modifiers::NONE);
-        for label in [
-            tr!("start.armchair"),
-            tr!("start.step_stool"),
-            tr!("start.planter"),
-            tr!("start.tool_tote"),
-            tr!("start.bed_frame"),
-            tr!("start.coat_rack"),
-            tr!("projects.recent_projects"),
-        ] {
-            assert!(find_text_position(&frame, label).is_some(), "{width}: {label}");
-        }
-        let (name, parts) = if width == 800. {
-            (tr!("start.coat_rack"), 14)
-        } else {
-            (tr!("start.hall"), 12)
-        };
+        text_position(&frame, "31.5 × 11.02 × 62.99 in");
+
+        let name = tr!("start.birdhouse");
         let card = accessible_control_position(&mut h, name);
         h.click(card);
         assert!(!h.app.project.start_open);
         assert_eq!(h.app.doc.name, name);
-        assert_eq!(h.app.doc.model.objects.len(), parts);
+        assert_eq!(h.app.doc.model.objects.len(), 6);
+        assert_eq!(h.app.doc.display.units.length, LengthUnit::Inches);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn project_start_shows_three_recent_projects_above_templates() {
+    let mut h = Harness::new();
+    h.app.request_project(projects::Action::New, &h.ctx);
+    for name in ["Entry shelf", "Record cabinet", "Garden bench", "Kitchen island"] {
+        h.app.doc.name = name.into();
+        h.app.project.path = Some(format!("{name}.bup").into());
+        h.app.remember_recent_project(None);
+    }
+
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let recent = text_position(&frame, tr!("projects.recent_projects"));
+    let gallery = text_position(&frame, tr!("start.browse_templates"));
+    let mut last_y = recent.y;
+    for name in ["Kitchen island", "Garden bench", "Record cabinet"] {
+        let current_y = text_position(&frame, name).y;
+        assert!(last_y < current_y && current_y < gallery.y);
+        last_y = current_y;
+    }
+    assert!(find_text_position(&frame, "Entry shelf").is_none());
+    assert_eq!(h.app.project.recent.len(), 4);
 }
 
 #[test]
