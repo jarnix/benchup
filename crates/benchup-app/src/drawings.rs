@@ -14,6 +14,8 @@ use sidebar::{DockSection, InspectorSide, SectionContents};
 use std::collections::BTreeMap;
 
 const VIEWS: [usize; 4] = [1, 2, 5, 7];
+const MIN_PREVIEW_ZOOM: f32 = 50.;
+const MAX_PREVIEW_ZOOM: f32 = 300.;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -48,7 +50,7 @@ impl Default for Preferences {
 impl Preferences {
     fn zoom_at(&mut self, anchor: Vec2, fit: Vec2, scroll: f32) {
         let old = self.zoom;
-        self.zoom = (old * (scroll * 0.003).exp()).clamp(50., 300.);
+        self.zoom = (old * (scroll * 0.003).exp()).clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM);
         if self.zoom != old && fit.min_elem() > 0. {
             // Keep the same point on the sheet under the cursor.
             self.pan += anchor / fit * (100. / self.zoom - 100. / old);
@@ -1353,6 +1355,172 @@ pub(super) fn paint_extents(
     }
 }
 
+fn preview_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
+    let stacked = ui.available_width() < 450.;
+    egui::Panel::bottom("drawings_preview_controls")
+        .exact_size(if stacked { 100. } else { 58. })
+        .show_separator_line(true)
+        .frame(
+            egui::Frame::new()
+                .fill(Palette::sidebar_fill(ui))
+                .inner_margin(egui::Margin::symmetric(12, 10)),
+        )
+        .show(ui, |ui| {
+            workshop_controls::controls(ui);
+            ui.spacing_mut().interact_size.y = 32.;
+            let width = ui.available_width();
+            let navigation_width = (if stacked { width } else { width - 254. }).min(270.);
+            let navigation = |ui: &mut egui::Ui, prefs: &mut Preferences| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(navigation_width, 32.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| sheet_navigation(ui, doc, &mut prefs.current),
+                );
+            };
+            let zoom = |ui: &mut egui::Ui, prefs: &mut Preferences| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    preview_zoom_controls(ui, prefs);
+                });
+            };
+            if stacked {
+                navigation(ui, prefs);
+                ui.add_space(4.);
+                ui.horizontal(|ui| zoom(ui, prefs));
+            } else {
+                ui.horizontal(|ui| {
+                    navigation(ui, prefs);
+                    zoom(ui, prefs);
+                });
+            }
+        });
+}
+
+fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
+    let sheets = &doc.drawings.sheets;
+    let index = *current;
+    let count = sheets.len();
+    let current_title = title(&sheets[index], &doc.model);
+    let label = tr!(
+        "drawings.sheet_position",
+        current = index + 1,
+        total = count,
+        title = current_title
+    );
+    let selector_width = (ui.available_width() - 74.).max(40.);
+    crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
+        if ui
+            .add_enabled(
+                index > 0,
+                egui::Button::new("‹").min_size(egui::vec2(30., 32.)),
+            )
+            .accessible_name(tr!("drawings.previous"))
+            .on_hover_text(tr!("drawings.previous"))
+            .clicked()
+        {
+            *current = index - 1;
+        }
+        ui.allocate_ui_with_layout(
+            egui::vec2(selector_width, 32.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                crate::theme::select_box("drawings_sheet_picker")
+                    .width(selector_width)
+                    .truncate()
+                    .selected_text(label)
+                    .show_ui(ui, |ui| {
+                        for (i, sheet) in sheets.iter().enumerate() {
+                            ui.selectable_value(
+                                current,
+                                i,
+                                format!("{} · {}", i + 1, title(sheet, &doc.model)),
+                            );
+                        }
+                    })
+                    .response
+                    .accessible_name(tr!("drawings.sheet"))
+                    .on_hover_text(current_title);
+            },
+        );
+        if ui
+            .add_enabled(
+                index + 1 < count,
+                egui::Button::new("›").min_size(egui::vec2(30., 32.)),
+            )
+            .accessible_name(tr!("drawings.next"))
+            .on_hover_text(tr!("drawings.next"))
+            .clicked()
+        {
+            *current = index + 1;
+        }
+    });
+}
+
+fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
+    let color = Palette::for_ui(ui).ink;
+    if ui
+        .add(
+            icons::labeled_button("fit", tr!("drawings.fit_page"), color)
+                .min_size(egui::vec2(0., 36.))
+                .selected(prefs.zoom == 100. && prefs.pan == Vec2::ZERO),
+        )
+        .clicked()
+    {
+        prefs.zoom = 100.;
+        prefs.pan = Vec2::ZERO;
+    }
+    ui.allocate_ui_with_layout(
+        egui::vec2(142., 38.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
+                let button_size = egui::vec2(30., 32.);
+                if ui
+                    .add_enabled(
+                        prefs.zoom > MIN_PREVIEW_ZOOM,
+                        egui::Button::new("−").min_size(button_size),
+                    )
+                    .accessible_name(tr!("drawings.zoom_out"))
+                    .on_hover_text(tr!("drawings.zoom_out"))
+                    .clicked()
+                {
+                    prefs.zoom = (prefs.zoom - 25.).max(MIN_PREVIEW_ZOOM);
+                }
+                crate::theme::select_box("drawings_preview_zoom")
+                    .width(70.)
+                    .selected_text(format!("{:.0}%", prefs.zoom))
+                    .show_ui(ui, |ui| {
+                        for zoom in [
+                            MIN_PREVIEW_ZOOM,
+                            75.,
+                            100.,
+                            125.,
+                            150.,
+                            200.,
+                            250.,
+                            MAX_PREVIEW_ZOOM,
+                        ] {
+                            ui.selectable_value(&mut prefs.zoom, zoom, format!("{zoom:.0}%"));
+                        }
+                    })
+                    .response
+                    .accessible_name(tr!("drawings.zoom"))
+                    .on_hover_text(tr!("drawings.zoom"));
+                if ui
+                    .add_enabled(
+                        prefs.zoom < MAX_PREVIEW_ZOOM,
+                        egui::Button::new("+").min_size(button_size),
+                    )
+                    .accessible_name(tr!("drawings.zoom_in"))
+                    .on_hover_text(tr!("drawings.zoom_in"))
+                    .clicked()
+                {
+                    prefs.zoom = (prefs.zoom + 25.).min(MAX_PREVIEW_ZOOM);
+                }
+            });
+        },
+    );
+}
+
 impl BenchUpApp {
     pub(super) fn drawings_stage(&mut self, ui: &mut egui::Ui) {
         self.viewport = Rect::NOTHING;
@@ -1403,6 +1571,7 @@ impl BenchUpApp {
                 }
             });
         }
+        preview_controls(ui, &self.doc, &mut self.drawings.preferences);
         let revision = self.document_revision(&ctx);
         if self
             .drawings
@@ -1492,71 +1661,6 @@ impl BenchUpApp {
             .frame(egui::Frame::new().fill(desk).inner_margin(0))
             .show(ui, |ui| {
                 workshop_controls::controls(ui);
-                let index = self.drawings.preferences.current;
-                let count = self.doc.drawings.sheets.len();
-                egui::Frame::new()
-                    .fill(Palette::sidebar_fill(ui))
-                    .inner_margin(egui::Margin::symmetric(14, 8))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_enabled(index > 0, egui::Button::new("‹"))
-                                .accessible_name(tr!("drawings.previous"))
-                                .on_hover_text(tr!("drawings.previous"))
-                                .clicked()
-                            {
-                                self.drawings.preferences.current = index - 1;
-                            }
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}/{}   {}",
-                                    index + 1,
-                                    count,
-                                    title(sheet, &self.doc.model)
-                                ))
-                                .size(14.)
-                                .strong(),
-                            );
-                            if ui
-                                .add_enabled(index + 1 < count, egui::Button::new("›"))
-                                .accessible_name(tr!("drawings.next"))
-                                .on_hover_text(tr!("drawings.next"))
-                                .clicked()
-                            {
-                                self.drawings.preferences.current = index + 1;
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let prefs = &mut self.drawings.preferences;
-                                    if ui
-                                        .add_enabled(prefs.zoom < 300., egui::Button::new("+"))
-                                        .clicked()
-                                    {
-                                        prefs.zoom = (prefs.zoom + 25.).min(300.);
-                                    }
-                                    ui.label(format!("{:.0} %", prefs.zoom));
-                                    if ui
-                                        .add_enabled(prefs.zoom > 50., egui::Button::new("−"))
-                                        .clicked()
-                                    {
-                                        prefs.zoom = (prefs.zoom - 25.).max(50.);
-                                    }
-                                    if ui
-                                        .selectable_label(
-                                            prefs.zoom == 100. && prefs.pan == Vec2::ZERO,
-                                            tr!("drawings.fit"),
-                                        )
-                                        .clicked()
-                                    {
-                                        prefs.zoom = 100.;
-                                        prefs.pan = Vec2::ZERO;
-                                    }
-                                },
-                            );
-                        });
-                    });
                 if let Some(error) = &self.drawings.error {
                     ui.label(error);
                 }
@@ -1568,7 +1672,10 @@ impl BenchUpApp {
                         sheet,
                         &self.doc.model,
                         &self.doc.drawings,
-                        sheets[..=index].iter().filter(|s| s.included).count(),
+                        sheets[..=self.drawings.preferences.current]
+                            .iter()
+                            .filter(|s| s.included)
+                            .count(),
                         sheets.iter().filter(|s| s.included).count(),
                     )
                 } else {

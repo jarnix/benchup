@@ -1143,6 +1143,58 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
 }
 
 #[test]
+fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    for title in ["Side panels", "Rack rails"] {
+        h.app.doc.drawings.sheets.push(benchup_core::DrawingSheet {
+            title: title.into(),
+            ..Default::default()
+        });
+    }
+    let drawings = h.app.doc.drawings.clone();
+    let next = accessible_control_position(&mut h, tr!("drawings.next"));
+    h.click(next);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let current_sheet = tr!(
+        "drawings.sheet_position",
+        current = 2,
+        total = 3,
+        title = "Side panels"
+    );
+    h.click(text_position(&frame, &current_sheet));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&menu, "3 · Rack rails"));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let last_sheet = tr!(
+        "drawings.sheet_position",
+        current = 3,
+        total = 3,
+        title = "Rack rails"
+    );
+    assert!(find_text_position(&frame, &last_sheet).is_some());
+    let previous = accessible_control_position(&mut h, tr!("drawings.previous"));
+    h.click(previous);
+    let zoom_in = accessible_control_position(&mut h, tr!("drawings.zoom_in"));
+    h.click(zoom_in);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, &current_sheet).is_some());
+    h.click(text_position(&frame, "125%"));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&menu, "200%"));
+    let zoom_out = accessible_control_position(&mut h, tr!("drawings.zoom_out"));
+    h.click(zoom_out);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "175%").is_some());
+    h.click(text_position(&frame, tr!("drawings.fit_page")));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "100%").is_some());
+    assert_eq!(h.app.doc.drawings, drawings);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
 fn drawings_add_configure_and_remove_a_part_sheet() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO,DVec3::X).unwrap();
