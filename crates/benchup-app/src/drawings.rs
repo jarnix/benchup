@@ -234,6 +234,8 @@ pub(super) struct State {
     key: Option<PreviewKey>,
     preview: Option<egui::TextureHandle>,
     capture: Option<Capture>,
+    requested_extent: u32,
+    refinement: Option<(u32, f64)>,
     error: Option<String>,
     export: Option<Export>,
 }
@@ -252,8 +254,48 @@ impl State {
         self.key = None;
         self.preview = None;
         self.capture = None;
+        self.requested_extent = 0;
+        self.refinement = None;
         self.error = None;
     }
+
+    fn request_preview(&mut self, ctx: &egui::Context, extent: u32) -> bool {
+        if extent <= self.requested_extent {
+            self.refinement = None;
+            return false;
+        }
+        if self.requested_extent != 0 {
+            // Coalesce scroll and resize events while the current sheet stays visible.
+            let now = ctx.input(|i| i.time);
+            let refinement = self.refinement.get_or_insert((extent, now + 0.15));
+            if refinement.0 != extent {
+                *refinement = (extent, now + 0.15);
+            }
+            if now < refinement.1 {
+                ctx.request_repaint_after(Duration::from_secs_f64(refinement.1 - now));
+                return false;
+            }
+        }
+        if self.capture.is_some() {
+            return false;
+        }
+        self.requested_extent = extent;
+        self.refinement = None;
+        true
+    }
+}
+
+fn preview_extent(paper: Vec2, pixels_per_point: f32, texture_limit: u32) -> u32 {
+    const MAX_EXTENT: u32 = 4096;
+    let pixels = (paper.max_elem() * pixels_per_point).ceil() as u32;
+    // Round up in steps to reuse a preview across nearby zoom levels. Bound
+    // the full-sheet texture and the readback used by the shared compositor.
+    let extent = if pixels <= 900 {
+        900
+    } else {
+        pixels.min(MAX_EXTENT).div_ceil(512) * 512
+    };
+    extent.min(texture_limit)
 }
 
 fn title<'a>(sheet: &'a DrawingSheet, model: &'a Model) -> &'a str {
@@ -1027,6 +1069,7 @@ impl BenchUpApp {
         let prefs = &self.drawings.preferences;
         let sheet = &self.doc.drawings.sheets[prefs.current];
         let settings = settings(sheet, prefs);
+        let units = drawing_units(&self.doc, prefs);
         let key = PreviewKey {
             revision,
             settings: settings.clone(),
@@ -1037,24 +1080,11 @@ impl BenchUpApp {
             display: self.doc.display.clone(),
             name: self.doc.name.clone(),
             language: benchup_core::i18n::current_language(),
-            units: drawing_units(&self.doc, prefs),
+            units,
         };
         if self.drawings.key.as_ref() != Some(&key) {
             self.drawings.clear_preview();
             self.drawings.key = Some(key);
-            if settings.views.contains(&true) {
-                let capture = self.screenshot_gpu.as_ref().ok_or_else(|| {
-                    tr!("screenshot_dialog.a_compatible_gpu_renderer_is_required_for_screenshots")
-                        .to_owned()
-                }).and_then(|(device, queue)| {
-                    let prepared = source(&scene, sheet, drawing_units(&self.doc, &self.drawings.preferences))?;
-                    Capture::drawing(device, queue, &ctx, prepared, &settings, false, sheet.scale)
-                });
-                match capture {
-                    Ok(capture) => self.drawings.capture = Some(capture),
-                    Err(e) => self.drawings.error = Some(e),
-                }
-            }
         }
         if let Some(capture) = &mut self.drawings.capture {
             match capture.poll_sheet(&ctx) {
@@ -1071,7 +1101,9 @@ impl BenchUpApp {
                 }
                 Ok(None) => ctx.request_repaint_after(Duration::from_millis(16)),
                 Err(e) => {
-                    self.drawings.error = Some(e);
+                    if self.drawings.preview.is_none() {
+                        self.drawings.error = Some(e);
+                    }
                     self.drawings.capture = None;
                 }
             }
@@ -1186,6 +1218,41 @@ impl BenchUpApp {
                     egui::CursorIcon::Grab
                 });
                 let paper = prefs.paper_rect(canvas, fit.size(), delta);
+                if settings.views.contains(&true) {
+                    let gpu = self.screenshot_gpu.as_ref();
+                    let ui_limit = ctx.input(|i| i.max_texture_side) as u32;
+                    let texture_limit = gpu.map_or(ui_limit, |(device, _)| {
+                        ui_limit.min(device.limits().max_texture_dimension_2d)
+                    });
+                    let extent = preview_extent(paper.size(), ctx.pixels_per_point(), texture_limit);
+                    if self.drawings.request_preview(&ctx, extent) {
+                        let result = (|| {
+                            let (device, queue) = gpu.ok_or(tr!(
+                                "screenshot_dialog.a_compatible_gpu_renderer_is_required_for_screenshots"
+                            ))?;
+                            Capture::drawing(
+                                device,
+                                queue,
+                                &ctx,
+                                source(&scene, sheet, units)?,
+                                &settings,
+                                Some(extent),
+                                sheet.scale,
+                            )
+                        })();
+                        match result {
+                            Ok(capture) => {
+                                self.drawings.capture = Some(capture);
+                                self.drawings.error = None;
+                            }
+                            Err(e) if self.drawings.preview.is_none() => {
+                                self.drawings.error = Some(e);
+                            }
+                            Err(_) => {}
+                        }
+                        ctx.request_repaint();
+                    }
+                }
                 screenshot_dialog::paint_paper(
                     ui,
                     canvas,
@@ -1267,7 +1334,7 @@ impl BenchUpApp {
                     ctx,
                     source(&job.scene, sheet, job.units)?,
                     &settings,
-                    true,
+                    None,
                     sheet.scale,
                 )?);
             }
@@ -1331,6 +1398,16 @@ impl BenchUpApp {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawing_preview_resolution_tracks_zoom_and_display_density() {
+        let fit = egui::vec2(800., 566.);
+        assert_eq!(preview_extent(fit, 1., 8192), 900);
+        assert_eq!(preview_extent(fit * 2., 1., 8192), 2048);
+        assert_eq!(preview_extent(fit, 2., 8192), 2048);
+        assert_eq!(preview_extent(fit * 3., 2., 8192), 4096);
+        assert_eq!(preview_extent(fit * 3., 2., 2048), 2048);
+    }
 
     #[test]
     fn drawings_canvas_anchors_zoom_and_restores_framing() {
@@ -1446,14 +1523,14 @@ mod tests {
             hi,
             DVec3::new(lo.x, hi.y, hi.z),
         ];
-        for export in [false, true] {
+        for extent in [Some(900), Some(2048), None] {
             let mut capture = Capture::drawing(
                 &device,
                 &queue,
                 &ctx,
                 drawing.clone(),
                 &settings,
-                export,
+                extent,
                 None,
             )
             .unwrap();
@@ -1464,6 +1541,9 @@ mod tests {
                 })
                 .unwrap();
             let page = capture.poll_sheet(&ctx).unwrap().unwrap();
+            if let Some(extent) = extent {
+                assert_eq!(page.width().max(page.height()), extent);
+            }
             let scale = page.width() as f32 / settings.pixels()[0] as f32 * settings.dpi as f32 / 96.;
             let column = page.width() * 55 / 100;
             let size = egui::vec2((page.width() - column) as f32, page.height() as f32) / scale;
@@ -1493,14 +1573,14 @@ mod tests {
                 let visible = (1..100).filter(|&n| {
                     has_ink(pixel(corners[i].lerp(corners[(i + 1) % 4], n as f64 / 100.)))
                 }).count();
-                assert!(visible >= 96, "export={export}, edge={i}, visible={visible}/99");
+                assert!(visible >= 96, "preview extent={extent:?}, edge={i}, visible={visible}/99");
             }
             // The underside of the 25 mm top along the back edge is concealed
             // by the top face. Giving all edges priority over faces would also
             // make this line visible.
             for n in 20..80 {
                 let p = corners[2].lerp(corners[3], n as f64 / 100.) - DVec3::Z * 0.025;
-                assert!(!has_ink(pixel(p)), "export={export}, rear edge visible at {p:?}");
+                assert!(!has_ink(pixel(p)), "preview extent={extent:?}, rear edge visible at {p:?}");
             }
         }
     }
@@ -1566,7 +1646,7 @@ mod tests {
                 &ctx,
                 prepared,
                 &settings,
-                true,
+                None,
                 sheet.scale,
             )
             .unwrap();

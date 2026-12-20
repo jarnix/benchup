@@ -585,11 +585,16 @@ impl Capture {
         Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.))
     }
 
+    /// Use the given longest side for a preview, or the paper DPI for an export.
     pub(super) fn drawing(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
-        settings: &Settings, export: bool, denominator: Option<u16>,
+        settings: &Settings, preview_extent: Option<u32>, denominator: Option<u16>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, ctx, std::borrow::Cow::Owned(doc), settings, export, None, denominator, PreviewSize::Paper(900.))
+        Self::build(
+            device, queue, ctx, std::borrow::Cow::Owned(doc), settings,
+            preview_extent.is_none(), None, denominator,
+            PreviewSize::Paper(f64::from(preview_extent.unwrap_or(900))),
+        )
     }
 
     pub(super) fn thumbnail(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document, settings: &Settings, denominator: Option<u16>) -> Result<Self,String> {
@@ -904,11 +909,6 @@ impl Capture {
         self.device
             .poll(wgpu::PollType::Poll)
             .map_err(|e| e.to_string())?;
-        if ctx.input(|i| i.time) - self.started > 60. {
-            return Err(
-                tr!("screenshot_dialog.screenshot_rendering_timed_out_try_fewer_views_or").into(),
-            );
-        }
         for view in &mut self.views {
             if view.image.is_some() {
                 continue;
@@ -932,7 +932,16 @@ impl Capture {
                     drop(mapped);
                     view.buffer.unmap();
                 }
-                Err(mpsc::TryRecvError::Empty) => return Ok(None),
+                // A view can finish while its tab is closed or the app is in the
+                // background. Only time out a readback that is still pending.
+                Err(mpsc::TryRecvError::Empty) => {
+                    if ctx.input(|i| i.time) - self.started > 60. {
+                        return Err(
+                            tr!("screenshot_dialog.screenshot_rendering_timed_out_try_fewer_views_or").into(),
+                        );
+                    }
+                    return Ok(None);
+                }
                 Err(_) => return Err(tr!("screenshot_dialog.screenshot_readback_did_not_complete").into()),
             }
         }
@@ -1197,6 +1206,9 @@ mod tests {
                         timeout: Some(Duration::from_secs(30)),
                     })
                     .unwrap();
+                // Simulate reopening the preview after its readbacks have
+                // completed and the capture deadline has passed.
+                capture.started = ctx.input(|i| i.time) - 61.;
                 let pages = capture
                     .poll(&ctx)
                     .unwrap()
