@@ -118,7 +118,7 @@ impl BenchUpApp {
         let meta = &self.doc.quote;
         let duration = &d.time.duration;
         let price = self.estimate_pricing;
-        let totals = price.totals(d.materials, duration.work, d.partial);
+        let totals = price.totals(d.materials_and_supplies(), duration.work, d.partial);
         let materials = d
             .stocks
             .iter()
@@ -131,12 +131,15 @@ impl BenchUpApp {
             materials.clone(),
             (!d.partial).then_some(d.materials),
         )];
-        for (name, _, mins) in d.stages().into_iter().filter(|r| r.2 > 0.) {
-            components.push((
-                name,
-                format_minutes(mins),
-                price.hourly.map(|r| r * mins / 60.),
-            ));
+        for ((name, _, minutes), rows) in d.stages().into_iter().zip(&d.operations) {
+            let supplies = rows.iter().map(Operation::supplies_cost).sum();
+            if minutes > 0. || supplies > 0. {
+                components.push((
+                    name,
+                    format_minutes(minutes),
+                    operation_cost(price, minutes, supplies),
+                ));
+            }
         }
         let rounded = |v| round_money(currency, v);
         let multiplier = totals
@@ -308,30 +311,21 @@ impl BenchUpApp {
             },
             Some(d.materials),
         );
-        for (category, (name, _, minutes)) in
-            BreakdownCategory::OPERATIONS.into_iter().zip(d.stages())
+        for ((category, (name, _, minutes)), rows) in BreakdownCategory::OPERATIONS
+            .into_iter()
+            .zip(d.stages())
+            .zip(&d.operations)
         {
-            let configured = match category {
-                BreakdownCategory::Joinery => d.time.has_joints(),
-                BreakdownCategory::Router => d.time.has_routes(),
-                BreakdownCategory::Sanding => d
-                    .time
-                    .finishing
-                    .iter()
-                    .any(|(task, _, _)| matches!(task, Task::Sanding(_))),
-                BreakdownCategory::Finishing => d
-                    .time
-                    .finishing
-                    .iter()
-                    .any(|(task, _, _)| !matches!(task, Task::Sanding(_))),
-                BreakdownCategory::Materials => false,
-            };
-            if configured {
+            if !rows.is_empty() {
                 row(
                     category,
                     name,
                     format_minutes(minutes),
-                    pricing.hourly.map(|rate| rate * minutes / 60.),
+                    operation_cost(
+                        pricing,
+                        minutes,
+                        rows.iter().map(Operation::supplies_cost).sum(),
+                    ),
                 );
             }
         }
@@ -341,7 +335,7 @@ impl BenchUpApp {
     pub(in crate::app) fn estimate_labour_footer(&mut self, ui: &mut Ui) {
         let d = Data::frame(self, ui.ctx());
         let pricing = self.estimate_pricing;
-        let totals = pricing.totals(d.materials, d.time.duration.work, d.partial);
+        let totals = pricing.totals(d.materials_and_supplies(), d.time.duration.work, d.partial);
         estimate_totals(
             ui,
             &d,
@@ -369,7 +363,8 @@ impl BenchUpApp {
             estimate_stage::Section::Totals => {
                 let d = Data::frame(self, ui.ctx());
                 let pricing = self.estimate_pricing;
-                let totals = pricing.totals(d.materials, d.time.duration.work, d.partial);
+                let totals =
+                    pricing.totals(d.materials_and_supplies(), d.time.duration.work, d.partial);
                 estimate_totals(
                     ui,
                     &d,
@@ -403,6 +398,16 @@ impl BenchUpApp {
             ),
             ("client_email", tr!("quote.email"), &mut meta.client_email),
             ("validity", tr!("quote.valid"), &mut meta.validity),
+            ("reference", tr!("quote.reference"), &mut meta.reference),
+            ("issuer", tr!("quote.from"), &mut self.doc.drawings.designer),
+            ("issuer_email", tr!("quote.email"), &mut meta.issuer_email),
+            ("payment", tr!("quote.payment"), &mut meta.payment),
+            (
+                "description",
+                tr!("quote.description"),
+                &mut meta.description,
+            ),
+            ("notes", tr!("quote.notes"), &mut meta.notes),
         ] {
             changed |= table
                 .field(ui, ("quote_field", field), label, |ui| {
@@ -410,33 +415,6 @@ impl BenchUpApp {
                 })
                 .changed();
         }
-        sidebar::inspector_section(
-            ui,
-            tr!("quote.details"),
-            "estimate_stage/quote_details",
-            false,
-            |ui| {
-                let mut table = estimate_form(ui);
-                for (field, label, value) in [
-                    ("reference", tr!("quote.reference"), &mut meta.reference),
-                    ("issuer", tr!("quote.from"), &mut self.doc.drawings.designer),
-                    ("issuer_email", tr!("quote.email"), &mut meta.issuer_email),
-                    ("payment", tr!("quote.payment"), &mut meta.payment),
-                    (
-                        "description",
-                        tr!("quote.description"),
-                        &mut meta.description,
-                    ),
-                    ("notes", tr!("quote.notes"), &mut meta.notes),
-                ] {
-                    changed |= table
-                        .field(ui, ("quote_field", field), label, |ui| {
-                            ui.text_edit_singleline(value)
-                        })
-                        .changed();
-                }
-            },
-        );
         if changed {
             self.changed_without_geometry(ui.ctx());
             self.persist();
@@ -494,7 +472,7 @@ fn estimate_totals(
                 }
             });
         };
-    let materials = money(curr, Some(d.materials));
+    let materials = money(curr, Some(d.materials_and_supplies()));
     for (id, label, value) in [
         (
             "labour",
@@ -792,12 +770,19 @@ mod tests {
     #[test]
     fn quote_lines_itemised_or_single_match_the_same_rounded_price() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let edge = app.doc.model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
+        app.doc
+            .model
+            .routes
+            .insert(edge, benchup_core::router::Settings::default());
+        app.estimate_operation_allowances
+            .router_supplies
+            .insert(Profile::Chamfer, 0.5);
         let mut d = Data::read(&mut app);
         d.partial = false;
         d.materials = 33.33;
-        d.time.joinery_work = 7.;
-        d.time.router_work = 17.;
-        d.time.duration.work = 24.;
+        assert_eq!(d.supplies(), 1.);
+        assert_eq!(d.time.duration.work, 7.);
         app.estimate_pricing = Pricing {
             hourly: Some(42.),
             markup: 15.,
@@ -813,6 +798,7 @@ mod tests {
                 .unwrap()
         };
         let sum: f64 = itemised.rows.iter().map(|r| amount(&r[2])).sum();
+        assert_eq!(amount(&itemised.totals[0][1]), 50.);
         assert!((sum - amount(&itemised.totals[0][1])).abs() < 1e-8);
         app.quote_options.single = true;
         let single = app.quote_sheet(&d);

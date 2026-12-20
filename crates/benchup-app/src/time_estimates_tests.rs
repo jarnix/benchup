@@ -1370,6 +1370,9 @@ fn background_pdf_snapshot_preserves_report_settings_without_editing_the_project
     app.project.cutting_plan_layout.allow_rotation = false;
     app.joinery_rates.set_minutes(JointKind::MortiseTenon, 23.);
     app.router_rates = RouterRates { setup_minutes: 7.25, minutes_per_meter: 3.5 };
+    app.estimate_operation_allowances = serde_json::from_str(
+        r#"{"router_supplies":{"Chamfer":0.4}}"#,
+    ).unwrap();
     let edge = *app.doc.model.edges.keys().next().unwrap();
     app.doc.model.routes.insert(edge, benchup_core::router::Settings::default());
     let before = app.doc.clone();

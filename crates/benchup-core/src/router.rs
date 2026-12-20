@@ -373,7 +373,7 @@ fn finish_appearance(current: &Model, stock: &Model, applied: &[u64], contents: 
     contents.routing_appearance = appearance;
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Profile {
     #[default]
     Chamfer,

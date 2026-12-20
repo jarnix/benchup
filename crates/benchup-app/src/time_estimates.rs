@@ -29,7 +29,7 @@ type WoodMaterials =
 
 #[path = "estimate_dashboard.rs"]
 mod dashboard;
-pub(super) use dashboard::{BreakdownCategory, Pricing, QuoteOptions, QuoteRender};
+pub(super) use dashboard::{BreakdownCategory, OperationAllowances, Pricing, QuoteOptions, QuoteRender};
 
 pub(super) use benchup_core::surface_treatment::{Duration, Settings, Step};
 
@@ -1065,6 +1065,8 @@ pub(super) struct PdfInput {
     router_rates: RouterRates,
     #[serde(default)]
     pricing: Pricing,
+    #[serde(default)]
+    operation_allowances: OperationAllowances,
     stock: stock_settings::Settings,
     layout: crate::cutting_layout::Settings,
 }
@@ -1088,6 +1090,7 @@ impl PdfInput {
         app.joinery_rates = self.joinery_rates;
         app.router_rates = self.router_rates;
         app.estimate_pricing = self.pricing;
+        app.estimate_operation_allowances = self.operation_allowances;
         app.general_settings.stock = self.stock;
         app.project.cutting_plan_layout = self.layout;
         app
@@ -1110,6 +1113,7 @@ impl BenchUpApp {
             settings: self.time_estimates.clone(), joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
             pricing: self.estimate_pricing,
+            operation_allowances: self.estimate_operation_allowances.clone(),
             stock: self.general_settings.stock.clone(), layout: self.project.cutting_plan_layout,
         }
     }

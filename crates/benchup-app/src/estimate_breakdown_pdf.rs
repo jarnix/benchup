@@ -22,7 +22,7 @@ pub(crate) struct BreakdownSummary {
     pub cards: [(&'static str, String, String); 4],
     pub prices: [(&'static str, String); 3],
     pub work: String,
-    pub stages: [(String, Color32, f64); 4],
+    pub stages: Vec<(String, Color32, f64)>,
     pub drivers: Vec<(f64, String)>,
 }
 
@@ -30,26 +30,26 @@ pub(crate) struct BreakdownSection {
     title: &'static str,
     color: Color32,
     subtotal: String,
-    columns: Vec<(String, f64)>,
-    pub rows: Vec<Vec<String>>,
+    columns: [String; 6],
+    rows: Vec<[String; 6]>,
     pub before: Vec<String>,
     pub after: Vec<String>,
 }
 
 impl BreakdownSection {
-    pub(crate) fn new<const N: usize>(
+    pub(crate) fn new(
         title: &'static str,
         color: Color32,
         subtotal: String,
-        columns: [(String, f64); N],
-        rows: impl IntoIterator<Item = [String; N]>,
+        columns: [String; 6],
+        rows: impl IntoIterator<Item = [String; 6]>,
     ) -> Self {
         Self {
             title,
             color,
             subtotal,
-            columns: columns.into(),
-            rows: rows.into_iter().map(Vec::from).collect(),
+            columns,
+            rows: rows.into_iter().collect(),
             before: Vec::new(),
             after: Vec::new(),
         }
@@ -71,7 +71,7 @@ pub(crate) fn render_breakdown(report: &Breakdown<'_>) -> Result<Vec<u8>, String
     }
     for section in &report.sections {
         text.extend([section.title, section.subtotal.as_str()]);
-        text.extend(section.columns.iter().map(|(label, _)| label.as_str()));
+        text.extend(section.columns.iter().map(String::as_str));
         text.extend(section.rows.iter().flatten().map(String::as_str));
         text.extend(
             section
@@ -255,16 +255,12 @@ fn draw_stages(pdf: &mut Pdf<'_>, summary: &BreakdownSummary) {
 }
 
 fn draw_section(pdf: &mut Pdf<'_>, section: &BreakdownSection, page_top: f64) {
-    let widths: Vec<_> = section
-        .columns
-        .iter()
-        .map(|(_, share)| WIDTH * share)
-        .collect();
+    let widths = BREAKDOWN_COLUMN_WEIGHTS.map(|weight| WIDTH * f64::from(weight) / 100.);
     let headers: Vec<_> = section
         .columns
         .iter()
         .zip(&widths)
-        .map(|((label, _), width)| pdf.wrap(label, width - 2. * CELL_PAD, 8.5))
+        .map(|(label, width)| pdf.wrap(label, width - 2. * CELL_PAD, 8.5))
         .collect();
     let header_lines = headers.iter().map(Vec::len).max().unwrap_or(1);
 

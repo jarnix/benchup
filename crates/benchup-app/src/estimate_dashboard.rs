@@ -1,6 +1,7 @@
 //! Estimate's central report. Quantities, allowances and drying times come from
 //! the same packing and treatment calculations as the inspector and PDF.
 use super::*;
+use crate::estimate_pdf::BREAKDOWN_COLUMN_WEIGHTS;
 use egui::{Align, Color32, Frame, Layout, Margin, Sense, Ui};
 
 #[path = "estimate_breakdown_report.rs"]
@@ -91,6 +92,33 @@ pub(super) fn money(code: &str, value: Option<f64>) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(in crate::app) struct OperationAllowances {
+    cutting_minutes: [f64; 3],
+    cutting_supplies: [f64; 3],
+    joint_supplies: BTreeMap<JointKind, f64>,
+    router_supplies: BTreeMap<Profile, f64>,
+}
+
+impl OperationAllowances {
+    pub(in crate::app) fn sanitize(&mut self) {
+        for value in self
+            .cutting_minutes
+            .iter_mut()
+            .chain(&mut self.cutting_supplies)
+            .chain(self.joint_supplies.values_mut())
+            .chain(self.router_supplies.values_mut())
+        {
+            *value = if value.is_finite() {
+                value.clamp(0., 1e9)
+            } else {
+                0.
+            };
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Paper {
     bg: Color32,
@@ -123,7 +151,13 @@ impl Paper {
             .corner_radius(6)
             .show(ui, |ui| {
                 ui.visuals_mut().button_frame = false;
-                ui.add_sized([width, 26.], field)
+                ui.spacing_mut().interact_size.x = 0.;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 26.),
+                    Layout::right_to_left(Align::Center).with_main_align(Align::Max),
+                    |ui| ui.add(field.min_size(egui::vec2(width, 26.))),
+                )
+                .inner
             })
             .inner
     }
@@ -142,9 +176,14 @@ impl Paper {
                 .color(self.muted),
         );
     }
+
+    fn detail(self, ui: &mut Ui, text: impl Into<String>) {
+        ui.label(RichText::new(text.into()).size(11.).color(self.muted));
+    }
 }
 
 const STOCK: Color32 = Color32::from_rgb(207, 167, 113);
+const CUT: Color32 = Color32::from_rgb(143, 167, 184);
 const JOINT: Color32 = Color32::from_rgb(196, 106, 74);
 const ROUTE: Color32 = Color32::from_rgb(154, 134, 194);
 const SAND: Color32 = Color32::from_rgb(214, 179, 92);
@@ -159,14 +198,22 @@ pub(in crate::app) enum BreakdownCategory {
     Router,
     Sanding,
     Finishing,
+    Cutting,
 }
 
 impl BreakdownCategory {
-    const OPERATIONS: [Self; 4] = [Self::Joinery, Self::Router, Self::Sanding, Self::Finishing];
+    const OPERATIONS: [Self; 5] = [
+        Self::Cutting,
+        Self::Joinery,
+        Self::Router,
+        Self::Sanding,
+        Self::Finishing,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Materials => tr!("estimate_page.materials"),
+            Self::Cutting => tr!("estimate_page.cutting_milling"),
             Self::Joinery => tr!("app.main_section.joinery"),
             Self::Router => tr!("router.router"),
             Self::Sanding => tr!("time_estimates.sanding"),
@@ -177,10 +224,22 @@ impl BreakdownCategory {
     fn color(self) -> Color32 {
         match self {
             Self::Materials => STOCK,
+            Self::Cutting => CUT,
             Self::Joinery => JOINT,
             Self::Router => ROUTE,
             Self::Sanding => SAND,
             Self::Finishing => FINISH,
+        }
+    }
+
+    fn table_key(self) -> &'static str {
+        match self {
+            Self::Materials => "estimate_stage/stock_table",
+            Self::Cutting => "estimate_stage/cutting_table",
+            Self::Joinery => "estimate_stage/joint_table",
+            Self::Router => "estimate_stage/router_table",
+            Self::Sanding => "estimate_stage/sanding_table",
+            Self::Finishing => "estimate_stage/finishing_table",
         }
     }
 
@@ -210,8 +269,134 @@ impl StockLine {
     }
 }
 
+#[derive(Clone, Copy)]
+enum OperationKind {
+    Cut(usize),
+    Joint(JointKind),
+    Route(Profile),
+    Treatment(Task),
+}
+
+impl OperationKind {
+    fn label(self) -> String {
+        match self {
+            Self::Cut(0) => tr!("estimate_page.rough_cut").into(),
+            Self::Cut(1) => tr!("estimate_page.cut_sheets").into(),
+            Self::Cut(_) => tr!("estimate_page.cut_parts").into(),
+            Self::Joint(kind) => kind.label().into(),
+            Self::Route(profile) => profile.label().into(),
+            Self::Treatment(task) => task.label(),
+        }
+    }
+
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Joint(_) => tr!("estimate_page.unit_joints"),
+            Self::Route(_) => "m",
+            _ => tr!("cutting_view.parts"),
+        }
+    }
+
+    fn rate_unit(self) -> &'static str {
+        match self {
+            Self::Joint(_) => tr!("time_estimates.min_joint"),
+            Self::Route(_) => tr!("estimate_page.min_meter"),
+            Self::Treatment(_) => tr!("estimate_page.avg_min_part"),
+            _ => tr!("estimate_page.min_part"),
+        }
+    }
+}
+
+struct Operation {
+    kind: OperationKind,
+    detail: String,
+    quantity: f64,
+    rate: f64,
+    supplies: Option<f64>,
+    work: f64,
+    wait: f64,
+}
+
+impl Operation {
+    fn supplies_cost(&self) -> f64 {
+        self.quantity * self.supplies.unwrap_or_default()
+    }
+}
+
+fn operation_cost(pricing: Pricing, minutes: f64, supplies: f64) -> Option<f64> {
+    if minutes == 0. {
+        Some(supplies)
+    } else {
+        pricing.hourly.map(|rate| rate * minutes / 60. + supplies)
+    }
+}
+
+fn operation_currency(code: &str) -> &str {
+    match currency::code(code) {
+        "EUR" => "€",
+        "GBP" => "£",
+        code => code,
+    }
+}
+
+fn operation_money(code: &str, value: Option<f64>) -> String {
+    value.map_or_else(
+        || "—".into(),
+        |amount| {
+            let unit = operation_currency(code);
+            let value = currency::format_value(code, amount);
+            let value = value.strip_suffix(".00").unwrap_or(&value);
+            let gap = if unit == currency::code(code) {
+                " "
+            } else {
+                ""
+            };
+            format!("{unit}{gap}{value}")
+        },
+    )
+}
+
+fn operation_time(minutes: f64) -> String {
+    if !minutes.is_finite() || minutes >= u64::MAX as f64 || (0. < minutes && minutes < 1.) {
+        return format_minutes(minutes);
+    }
+    let minutes = minutes.round() as u64;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => tr!("estimate_page.duration_minutes", minutes = minutes),
+        (hours, 0) => tr!("estimate_page.duration_hours", hours = hours),
+        (hours, minutes) => tr!(
+            "estimate_page.duration_hours_minutes",
+            hours = hours,
+            minutes = format!("{minutes:02}")
+        ),
+    }
+}
+
+fn operation_columns() -> [&'static str; 6] {
+    [
+        tr!("estimate_page.operation"),
+        tr!("cutting_view.quantity"),
+        tr!("estimate_page.min_unit"),
+        tr!("estimate_page.supplies_unit"),
+        tr!("estimate_page.time"),
+        tr!("estimate_page.cost"),
+    ]
+}
+
+fn material_columns(unit_price: &str) -> [&str; 6] {
+    [
+        tr!("time_estimates.item"),
+        tr!("cutting_view.quantity"),
+        unit_price,
+        "",
+        "",
+        tr!("estimate_page.cost"),
+    ]
+}
+
 struct Data {
     time: TimeBreakdown,
+    operations: [Vec<Operation>; BreakdownCategory::OPERATIONS.len()],
     stocks: Vec<StockLine>,
     finishes: Vec<FinishCost>,
     materials: f64,
@@ -242,7 +427,7 @@ impl Data {
         let catalog = &app.general_settings.stock;
         let area = app.estimate_cache.area(model, &app.selected, catalog);
         let areas = &app.estimate_cache.area.as_ref().unwrap().1;
-        let time = time_breakdown(
+        let mut time = time_breakdown(
             model,
             areas,
             &app.time_estimates,
@@ -256,6 +441,7 @@ impl Data {
         let mut stocks = Vec::new();
         let mut used = [0.; 2];
         let mut bought = [0.; 2];
+        let mut cut_parts = [0; 3];
         match app
             .estimate_cache
             .materials(model, &app.selected, app.project.cutting_plan_layout)
@@ -274,7 +460,7 @@ impl Data {
                         .wood
                         .iter()
                         .position(|s| Some(s.id) == row.material_id);
-                    if let Some(bucket) = stock.and_then(|i| match catalog.wood[i].wood_type {
+                    let bucket = stock.and_then(|i| match catalog.wood[i].wood_type {
                         stock_settings::WoodType::SolidWood => Some(0),
                         stock_settings::WoodType::Plywood
                         | stock_settings::WoodType::Mdf
@@ -283,7 +469,9 @@ impl Data {
                         | stock_settings::WoodType::Hardboard
                         | stock_settings::WoodType::Veneer => Some(1),
                         _ => None,
-                    }) {
+                    });
+                    cut_parts[bucket.unwrap_or(2)] += row.parts;
+                    if let Some(bucket) = bucket {
                         used[bucket] += row.used_area;
                         bought[bucket] += row.bought_area;
                     }
@@ -304,8 +492,91 @@ impl Data {
                 issue = Some(message.clone());
             }
         }
+        let allowances = &app.estimate_operation_allowances;
+        let cutting: Vec<_> = cut_parts
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, count)| count > 0)
+            .map(|(i, count)| Operation {
+                kind: OperationKind::Cut(i),
+                detail: match i {
+                    0 => tr!("stock_settings.solid_wood"),
+                    1 => tr!("estimate_page.sheet_goods"),
+                    _ => "",
+                }
+                .into(),
+                quantity: count as f64,
+                rate: allowances.cutting_minutes[i],
+                supplies: Some(allowances.cutting_supplies[i]),
+                work: count as f64 * allowances.cutting_minutes[i],
+                wait: 0.,
+            })
+            .collect();
+        time.duration.work += cutting.iter().map(|row| row.work).sum::<f64>();
+        let mut joint_members = BTreeMap::<JointKind, BTreeSet<u64>>::new();
+        for connection in model.connections.values() {
+            if let ConnectionOperation::Joinery(settings) = &connection.operation {
+                joint_members
+                    .entry(settings.kind)
+                    .or_default()
+                    .extend(connection.members);
+            }
+        }
+        let joinery = time
+            .joinery
+            .iter()
+            .filter(|r| r.count > 0)
+            .map(|r| Operation {
+                kind: OperationKind::Joint(r.kind),
+                detail: tr!("design.part_count", count = joint_members[&r.kind].len()),
+                quantity: r.count as f64,
+                rate: r.minutes_per_joint,
+                supplies: Some(
+                    allowances
+                        .joint_supplies
+                        .get(&r.kind)
+                        .copied()
+                        .unwrap_or_default(),
+                ),
+                work: r.work_minutes(),
+                wait: 0.,
+            })
+            .collect();
+        let router = time
+            .router
+            .iter()
+            .map(|r| Operation {
+                kind: OperationKind::Route(r.profile),
+                detail: tr!("shaping.edge_count", count = r.count),
+                quantity: r.meters,
+                rate: app.router_rates.minutes_per_meter,
+                supplies: Some(
+                    allowances
+                        .router_supplies
+                        .get(&r.profile)
+                        .copied()
+                        .unwrap_or_default(),
+                ),
+                work: r.work_minutes(&app.router_rates),
+                wait: 0.,
+            })
+            .collect();
+        let (sanding, finishing) = time
+            .finishing
+            .iter()
+            .map(|(task, duration, count)| Operation {
+                kind: OperationKind::Treatment(*task),
+                detail: String::new(),
+                quantity: *count as f64,
+                rate: duration.work / *count as f64,
+                supplies: None,
+                work: duration.work,
+                wait: duration.wait,
+            })
+            .partition(|row| matches!(row.kind, OperationKind::Treatment(Task::Sanding(_))));
         Self {
             time,
+            operations: [cutting, joinery, router, sanding, finishing],
             stocks,
             finishes,
             materials,
@@ -331,26 +602,27 @@ impl Data {
         (total, format!("{}{suffix}", money(curr, Some(total))))
     }
 
-    fn stages(&self) -> [(&'static str, Color32, f64); 4] {
-        let mut sanding = 0.;
-        let mut finishing = 0.;
-        for (task, d, _) in &self.time.finishing {
-            if matches!(task, Task::Sanding(_)) {
-                sanding += d.work;
-            } else {
-                finishing += d.work;
-            }
-        }
-        let work = [
-            self.time.joinery_work,
-            self.time.router_work,
-            sanding,
-            finishing,
-        ];
+    fn stages(&self) -> [(&'static str, Color32, f64); BreakdownCategory::OPERATIONS.len()] {
         std::array::from_fn(|i| {
             let category = BreakdownCategory::OPERATIONS[i];
-            (category.label(), category.color(), work[i])
+            (
+                category.label(),
+                category.color(),
+                self.operations[i].iter().map(|row| row.work).sum(),
+            )
         })
+    }
+
+    fn supplies(&self) -> f64 {
+        self.operations
+            .iter()
+            .flatten()
+            .map(Operation::supplies_cost)
+            .sum()
+    }
+
+    fn materials_and_supplies(&self) -> f64 {
+        self.materials + self.supplies()
     }
 
     fn drivers(&self, curr: &str) -> Vec<(f64, String)> {
@@ -382,7 +654,7 @@ impl Data {
             .filter(|r| r.1 > 0.)
         {
             drivers.push((
-                amount * 100. / self.materials,
+                amount * 100. / self.materials_and_supplies(),
                 tr!(
                     "estimate_page.share_material",
                     item = item,
@@ -504,56 +776,88 @@ fn stage_panel(ui: &mut Ui, p: Paper, data: &Data, curr: &str) {
     });
 }
 
-fn table<T, const N: usize>(
+fn table<T>(
     ui: &mut Ui,
     p: Paper,
     id: &str,
-    columns: [(&str, f32); N],
+    width: f32,
+    columns: [&str; 6],
     rows: &[T],
     mut cell: impl FnMut(usize, &T, &mut Ui),
 ) {
     ui.push_id(id, |ui| {
-        p.card(Margin::ZERO).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.;
-            let wide = ui.available_width() >= 455.;
-            let mut grid =
-                InspectorTable::new(ui.available_width(), columns.map(|(_, w)| Column::flex(w)))
-                    .cell_padding(10.);
-            if wide {
-                Frame::new().fill(p.bg).show(ui, |ui| {
-                    grid.row(ui, "headers", |i, ui| {
-                        let align = if i == 0 { Align::Min } else { Align::Max };
-                        ui.with_layout(Layout::top_down(align), |ui| p.caption(ui, columns[i].0));
-                    });
-                });
-            }
-            for (idx, row) in rows.iter().enumerate() {
-                if wide {
-                    let rect = grid.row(ui, idx, |i, ui| {
-                        let align = if i == 0 { Align::Min } else { Align::Max };
-                        ui.with_layout(Layout::top_down(align), |ui| {
-                            ui.add_space(10.);
-                            cell(i, row, ui);
-                            ui.add_space(10.);
+        let scroll = sidebar::restored_scroll_area(
+            ui,
+            id,
+            egui::ScrollArea::horizontal()
+                .id_salt(id)
+                .auto_shrink([false, true]),
+        )
+        .show(ui, |ui| {
+            let card = p.card(Margin::ZERO);
+            card.show(ui, |ui| {
+                let inset = card.stroke.width * 2.;
+                let width = width - inset;
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 0.;
+                let mut grid = InspectorTable::with_column_spacing(
+                    width,
+                    BREAKDOWN_COLUMN_WEIGHTS.map(|weight| Column::flex(f32::from(weight))),
+                    0.,
+                )
+                .cell_padding(12.);
+                let align = |column| if column == 0 { Align::Min } else { Align::Max };
+                let corners = card.corner_radius - card.stroke.width as u8;
+                Frame::new()
+                    .fill(p.bg)
+                    .corner_radius(if rows.is_empty() {
+                        corners
+                    } else {
+                        egui::CornerRadius {
+                            sw: 0,
+                            se: 0,
+                            ..corners
+                        }
+                    })
+                    .show(ui, |ui| {
+                        grid.row(ui, "headers", |i, ui| {
+                            ui.with_layout(Layout::top_down(align(i)), |ui| {
+                                ui.add_space(7.);
+                                p.caption(ui, columns[i]);
+                                ui.add_space(7.);
+                            });
                         });
                     });
+                for (index, row) in rows.iter().enumerate() {
+                    let background = ui.painter().add(egui::Shape::Noop);
+                    let rect = grid.row(ui, index, |i, ui| {
+                        ui.with_layout(Layout::top_down(align(i)), |ui| {
+                            ui.add_space(6.);
+                            cell(i, row, ui);
+                            ui.add_space(6.);
+                        });
+                    });
+                    if ui.rect_contains_pointer(rect) {
+                        let radius = if index + 1 == rows.len() {
+                            egui::CornerRadius {
+                                nw: 0,
+                                ne: 0,
+                                ..corners
+                            }
+                        } else {
+                            egui::CornerRadius::ZERO
+                        };
+                        ui.painter().set(
+                            background,
+                            egui::Shape::rect_filled(rect, radius, p.hovered),
+                        );
+                    }
                     ui.painter()
                         .hline(rect.x_range(), rect.top(), Stroke::new(1., p.line));
-                } else {
-                    Frame::new().inner_margin(8).show(ui, |ui| {
-                        cell(0, row, ui);
-                        for (i, (label, _)) in columns.iter().enumerate().skip(1) {
-                            ui.horizontal_wrapped(|ui| {
-                                p.caption(ui, label);
-                                cell(i, row, ui);
-                            });
-                        }
-                    });
-                    ui.separator();
                 }
-            }
-        })
+            });
+        });
+        sidebar::remember_scroll(ui.ctx(), id, scroll.state.clamped_offset());
     });
 }
 
@@ -563,6 +867,7 @@ fn material_table(
     d: &Data,
     catalog: &mut stock_settings::Settings,
     reveal: Option<BreakdownCategory>,
+    width: f32,
 ) {
     let curr = catalog.currency.clone();
     let (total, subtotal) = d.stock_subtotal(&curr);
@@ -575,31 +880,35 @@ fn material_table(
     );
     BreakdownCategory::Materials.reveal(ui, reveal, heading_rect);
     let unit_price = tr!("estimate_pdf.unit_price", currency::code(&curr));
-    let columns = [
-        (tr!("time_estimates.item"), 0.44),
-        (tr!("cutting_view.quantity"), 0.13),
-        (unit_price.as_str(), 0.22),
-        (tr!("estimate_page.cost"), 0.21),
-    ];
-    table(ui, p, "stocks", columns, &d.stocks, |i, r, ui| match i {
-        0 => {
-            ui.label(&r.name);
-            ui.label(RichText::new(r.detail()).small().color(p.muted));
-        }
-        1 => {
-            ui.label(r.count.to_string());
-        }
-        2 => {
-            if let Some(stock) = r.index.and_then(|idx| catalog.wood.get_mut(idx)) {
-                p.field(ui, currency::price_input(&curr, &mut stock.price));
-            } else {
-                ui.label(tr!("time_estimates.price_unavailable"));
+    let columns = material_columns(&unit_price);
+    table(
+        ui,
+        p,
+        BreakdownCategory::Materials.table_key(),
+        width,
+        columns,
+        &d.stocks,
+        |i, r, ui| match i {
+            0 => {
+                ui.label(&r.name);
+                ui.label(RichText::new(r.detail()).small().color(p.muted));
             }
-        }
-        _ => {
-            ui.label(money(&curr, r.price.map(|price| price * r.count as f64)));
-        }
-    });
+            1 => {
+                ui.label(r.count.to_string());
+            }
+            2 => {
+                if let Some(stock) = r.index.and_then(|idx| catalog.wood.get_mut(idx)) {
+                    p.field(ui, currency::price_input(&curr, &mut stock.price));
+                } else {
+                    ui.label(tr!("time_estimates.price_unavailable"));
+                }
+            }
+            5 => {
+                ui.label(money(&curr, r.price.map(|price| price * r.count as f64)));
+            }
+            _ => {}
+        },
+    );
     if let Some(note) = &d.issue {
         ui.label(RichText::new(note).color(p.muted));
     }
@@ -614,7 +923,8 @@ fn material_table(
         table(
             ui,
             p,
-            "products",
+            "estimate_stage/finish_products_table",
+            width,
             columns,
             &d.finishes,
             |i, r, ui| match i {
@@ -642,9 +952,10 @@ fn material_table(
                         ui.label(money(&curr, r.price));
                     }
                 }
-                _ => {
+                5 => {
                     ui.label(money(&curr, r.amount));
                 }
+                _ => {}
             },
         );
     }
@@ -666,137 +977,238 @@ fn stage_cost(curr: &str, pricing: Pricing, mins: f64) -> String {
     }
 }
 
+fn amount_text(value: f64) -> String {
+    if value > 0. && value < 0.01 {
+        format!("{value:.2e}")
+    } else {
+        format!("{value:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+
+fn operation_heading(
+    ui: &mut Ui,
+    p: Paper,
+    category: BreakdownCategory,
+    time: &str,
+    cost: &str,
+) -> Rect {
+    ui.horizontal_wrapped(|ui| {
+        dot(ui, category.color());
+        ui.label(weighted(ui, category.label(), 15., 700.));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut total = egui::text::LayoutJob::default();
+            RichText::new(format!("{time} · "))
+                .size(13.)
+                .color(p.muted)
+                .append_to(&mut total, ui.style(), Default::default(), Align::Center);
+            weighted(ui, cost, 13., 600.).color(p.ink).append_to(
+                &mut total,
+                ui.style(),
+                Default::default(),
+                Align::Center,
+            );
+            ui.label(total);
+        });
+    })
+    .response
+    .rect
+}
+
+fn note_heading(ui: &mut Ui, p: Paper, title: &str, icon_color: Color32) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 16.), Sense::hover());
+        crate::icons::sized_line_icon(ui.painter(), rect.center(), "info", icon_color, 16.);
+        ui.add(egui::Label::new(weighted(ui, title, 13., 700.).color(p.ink)).wrap());
+    });
+}
+
 fn operations(
     ui: &mut Ui,
     p: Paper,
     app: &mut BenchUpApp,
     d: &Data,
     reveal: Option<BreakdownCategory>,
+    width: f32,
 ) {
     let curr = &app.general_settings.stock.currency;
     let pricing = app.estimate_pricing;
-    let heading_rect = heading(
-        ui,
-        p,
-        tr!("time_estimates.joinery_whole_project"),
-        JOINT,
-        &stage_cost(curr, pricing, d.time.joinery_work),
-    );
-    BreakdownCategory::Joinery.reveal(ui, reveal, heading_rect);
-    table(
-        ui,
-        p,
-        "joints",
-        [
-            (tr!("time_estimates.joint"), 0.44),
-            (tr!("cutting_view.quantity"), 0.13),
-            (tr!("time_estimates.min_joint"), 0.17),
-            (tr!("time_estimates.hands_on"), 0.13),
-            (tr!("estimate_page.cost"), 0.13),
-        ],
-        &d.time.joinery,
-        |i, row, ui| match i {
-            0 => {
-                ui.label(row.kind.label());
-            }
-            1 => {
-                ui.label(row.count.to_string());
-            }
-            2 => {
-                let mut rate = row.minutes_per_joint;
-                if p.field(
-                    ui,
-                    egui::DragValue::new(&mut rate)
-                        .range(0. ..=f64::MAX)
-                        .speed(0.5),
-                )
-                .on_hover_text(tr!(
-                    "time_estimates.default_allowance_is_minutes_per_joint",
-                    JoineryRates::default_minutes(row.kind)
-                ))
-                .changed()
-                {
-                    app.joinery_rates.set_minutes(row.kind, rate);
-                }
-            }
-            3 => {
-                ui.label(format_minutes(row.work_minutes()));
-            }
-            _ => {
-                ui.label(money(
-                    curr,
-                    pricing.hourly.map(|r| r * row.work_minutes() / 60.),
-                ));
-            }
-        },
-    );
-    ui.label(RichText::new(joinery_scope()).small().color(p.muted));
-    ui.label(
-        RichText::new(joinery_allowance_note())
-            .small()
-            .color(p.muted),
-    );
-    let heading_rect = heading(
-        ui,
-        p,
-        tr!("time_estimates.router_whole_project"),
-        ROUTE,
-        &stage_cost(curr, pricing, d.time.router_work),
-    );
-    BreakdownCategory::Router.reveal(ui, reveal, heading_rect);
-    p.card(Margin::symmetric(14, 10)).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        router_estimate_contents(
-            ui,
-            &d.time.router,
-            &mut app.router_rates,
-            &app.doc.display.units,
-        );
-    });
-    for (sanding, category, work) in [
-        (true, BreakdownCategory::Sanding, d.stages()[2].2),
-        (false, BreakdownCategory::Finishing, d.stages()[3].2),
-    ] {
-        let rows: Vec<_> = d
-            .time
-            .finishing
-            .iter()
-            .filter(|(task, _, _)| matches!(task, Task::Sanding(_)) == sanding)
-            .collect();
+    for ((category, rows), (_, _, work)) in BreakdownCategory::OPERATIONS
+        .into_iter()
+        .zip(&d.operations)
+        .zip(d.stages())
+    {
         if rows.is_empty() {
             continue;
         }
-        let name = category.label();
-        let rect = heading(
+        ui.add_space(10.);
+        let supplies = rows.iter().map(Operation::supplies_cost).sum();
+        let rect = operation_heading(
             ui,
             p,
-            name,
-            category.color(),
-            &stage_cost(curr, pricing, work),
+            category,
+            &operation_time(work),
+            &operation_money(curr, operation_cost(pricing, work, supplies)),
         );
         category.reveal(ui, reveal, rect);
         table(
             ui,
             p,
-            name,
-            [
-                (tr!("time_estimates.task"), 0.44),
-                (tr!("time_estimates.count"), 0.13),
-                (tr!("time_estimates.hands_on"), 0.16),
-                (tr!("time_estimates.drying_waiting"), 0.14),
-                (tr!("estimate_page.cost"), 0.13),
-            ],
-            &rows,
-            |i, (task, dur, count), ui| {
-                ui.label(match i {
-                    0 => task.label(),
-                    1 => count.to_string(),
-                    2 => format_minutes(dur.work),
-                    3 => format_minutes(dur.wait),
-                    _ => money(curr, pricing.hourly.map(|r| r * dur.work / 60.)),
-                });
+            category.table_key(),
+            width,
+            operation_columns(),
+            rows,
+            |column, row, ui| match column {
+                0 => {
+                    ui.label(row.kind.label());
+                    if !row.detail.is_empty() {
+                        p.detail(ui, &row.detail);
+                    }
+                }
+                1 => {
+                    let quantity = amount_text(row.quantity);
+                    Frame::new().fill(p.bg).corner_radius(6).show(ui, |ui| {
+                        let width = ui.available_width().min(86.);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 26.),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                ui.add_space(7.);
+                                ui.label(quantity);
+                            },
+                        );
+                    });
+                    p.detail(ui, row.kind.unit());
+                }
+                2 => {
+                    let mut rate = match row.kind {
+                        OperationKind::Cut(i) => {
+                            app.estimate_operation_allowances.cutting_minutes[i]
+                        }
+                        OperationKind::Joint(kind) => app.joinery_rates.minutes(kind),
+                        OperationKind::Route(_) => app.router_rates.minutes_per_meter,
+                        OperationKind::Treatment(_) => row.rate,
+                    };
+                    if matches!(row.kind, OperationKind::Treatment(_)) {
+                        ui.label(amount_text(rate));
+                    } else {
+                        let max = if matches!(row.kind, OperationKind::Cut(_)) {
+                            1e9
+                        } else {
+                            f64::MAX
+                        };
+                        let input = p.field(
+                            ui,
+                            egui::DragValue::new(&mut rate).range(0. ..=max).speed(0.1),
+                        );
+                        let input = if let OperationKind::Joint(kind) = row.kind {
+                            input.on_hover_text(tr!(
+                                "time_estimates.default_allowance_is_minutes_per_joint",
+                                JoineryRates::default_minutes(kind)
+                            ))
+                        } else {
+                            input
+                        };
+                        if input.changed() {
+                            match row.kind {
+                                OperationKind::Cut(i) => {
+                                    app.estimate_operation_allowances.cutting_minutes[i] = rate
+                                }
+                                OperationKind::Joint(kind) => {
+                                    app.joinery_rates.set_minutes(kind, rate)
+                                }
+                                OperationKind::Route(_) => {
+                                    app.router_rates.minutes_per_meter = rate
+                                }
+                                OperationKind::Treatment(_) => {}
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    p.detail(ui, row.kind.rate_unit());
+                }
+                3 => {
+                    if let Some(mut supplies) = row.supplies {
+                        let decimals = currency::decimals(curr);
+                        if p.field(
+                            ui,
+                            egui::DragValue::new(&mut supplies)
+                                .range(0. ..=1e9)
+                                .speed(if decimals == 0 { 1. } else { 0.1 })
+                                .max_decimals(decimals),
+                        )
+                        .changed()
+                        {
+                            let rates = &mut app.estimate_operation_allowances;
+                            match row.kind {
+                                OperationKind::Cut(i) => rates.cutting_supplies[i] = supplies,
+                                OperationKind::Joint(kind) => {
+                                    rates.joint_supplies.insert(kind, supplies);
+                                }
+                                OperationKind::Route(profile) => {
+                                    rates.router_supplies.insert(profile, supplies);
+                                }
+                                OperationKind::Treatment(_) => {}
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                        p.detail(ui, operation_currency(curr));
+                    } else {
+                        ui.label("—");
+                    }
+                }
+                4 => {
+                    ui.label(operation_time(row.work));
+                    if row.wait > 0. {
+                        p.detail(
+                            ui,
+                            format!(
+                                "{} · {}",
+                                tr!("time_estimates.drying_waiting"),
+                                operation_time(row.wait)
+                            ),
+                        );
+                    }
+                }
+                _ => {
+                    ui.label(operation_money(
+                        curr,
+                        operation_cost(pricing, row.work, row.supplies_cost()),
+                    ));
+                }
             },
         );
+        match category {
+            BreakdownCategory::Joinery => {
+                p.detail(ui, joinery_scope());
+                p.detail(ui, joinery_allowance_note());
+            }
+            BreakdownCategory::Router => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr!("time_estimates.router_setup"));
+                    if p.field(
+                        ui,
+                        egui::DragValue::new(&mut app.router_rates.setup_minutes)
+                            .range(0. ..=f64::MAX)
+                            .speed(0.1),
+                    )
+                    .changed()
+                    {
+                        ui.ctx().request_repaint();
+                    }
+                });
+                p.card(Margin::symmetric(12, 9)).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    note_heading(ui, p, tr!("estimate_page.routing_assumptions"), p.accent);
+                    ui.label(RichText::new(tr!("time_estimates.router_allowance")).color(p.ink));
+                    ui.label(RichText::new(tr!("time_estimates.router_scope")).color(p.muted));
+                });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1088,18 +1500,17 @@ impl BenchUpApp {
                 .show(ui);
             });
             BreakdownCategory::Materials.reveal(ui, reveal, empty.response.rect);
-            operations(ui, p, self, d, reveal);
             return;
         }
         kpis(ui, p, self.breakdown_kpis(d, curr, totals));
         ui.add_space(5.);
         stage_panel(ui, p, d, curr);
         ui.add_space(3.);
-        material_table(ui, p, d, &mut self.general_settings.stock, reveal);
-        operations(ui, p, self, d, reveal);
-        for note in self.breakdown_notes(d) {
-            ui.label(note);
-        }
+        let width = ui.available_width().max(600.);
+        material_table(ui, p, d, &mut self.general_settings.stock, reveal, width);
+        operations(ui, p, self, d, reveal, width);
+        ui.add_space(10.);
+        self.breakdown_notes(ui, p, d);
     }
 
     fn breakdown_is_empty(&self) -> bool {
@@ -1115,7 +1526,7 @@ impl BenchUpApp {
         let share = totals.cost.filter(|v| *v > 0.).map(|v| {
             tr!(
                 "estimate_page.share",
-                value = (100. * d.materials / v).round() as u64
+                value = (100. * d.materials_and_supplies() / v).round() as u64
             )
         });
         let cost_detail = if d.partial {
@@ -1138,7 +1549,7 @@ impl BenchUpApp {
             ),
             (
                 tr!("estimate_page.materials"),
-                money(curr, Some(d.materials)),
+                money(curr, Some(d.materials_and_supplies())),
                 cost_detail,
             ),
             (
@@ -1162,36 +1573,67 @@ impl BenchUpApp {
         ]
     }
 
-    fn breakdown_notes(&self, d: &Data) -> [String; 6] {
+    fn breakdown_notes(&self, ui: &mut Ui, p: Paper, d: &Data) {
         let selected = !self.selected.is_empty();
-        [
-            if selected {
-                tr!("time_estimates.materials_selected_parts")
-            } else {
-                tr!("time_estimates.materials_all_visible_parts")
-            }.into(),
-            format!(
-                "{} · {}",
+        let materials = [
+            format!("{} · {}",
                 if selected {
                     tr!("time_estimates.selected_wood_surfaces")
                 } else {
                     tr!("time_estimates.visible_wood_surfaces")
                 },
-                d.area
+                d.area,
             ),
+            tr!("wood_glue.estimate_note", area = &d.glue),
+        ];
+        let finishing = [
             tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material").into(),
             tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps").into(),
-            tr!("wood_glue.estimate_note", area = &d.glue),
-            tr!(
-                "time_estimates.kerf_rotation",
-                self.doc.display.units.format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
-                if self.project.cutting_plan_layout.allow_rotation {
-                    tr!("time_estimates.rotation_on")
-                } else {
-                    tr!("time_estimates.rotation_off")
+        ];
+        let cutting = [tr!(
+            "time_estimates.kerf_rotation",
+            self.doc.display.units.format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
+            if self.project.cutting_plan_layout.allow_rotation {
+                tr!("time_estimates.rotation_on")
+            } else {
+                tr!("time_estimates.rotation_off")
+            }
+        )];
+        let groups: [(&str, &[String]); 3] = [
+            (if selected {
+                tr!("time_estimates.materials_selected_parts")
+            } else {
+                tr!("time_estimates.materials_all_visible_parts")
+            }, &materials),
+            (tr!("time_estimates.finishing"), &finishing),
+            (tr!("estimate_page.cutting_milling"), &cutting),
+        ];
+        p.card(Margin::same(14)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            note_heading(ui, p, tr!("quote.notes"), p.muted);
+            ui.separator();
+            let group = |ui: &mut Ui, (title, notes): (&str, &[String])| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui.label(weighted(ui, title, 12., 700.).color(p.ink));
+                    for note in notes {
+                        ui.label(RichText::new(note.as_str()).size(12.).color(p.muted));
+                    }
+                });
+            };
+            if ui.available_width() >= 810. {
+                ui.spacing_mut().item_spacing.x = 20.;
+                ui.columns(groups.len(), |columns| {
+                    for (ui, notes) in columns.iter_mut().zip(groups) {
+                        group(ui, notes);
+                    }
+                });
+            } else {
+                for notes in groups {
+                    group(ui, notes);
                 }
-            ),
-        ]
+            }
+        });
     }
 
     pub(in crate::app) fn estimate_dashboard(
@@ -1202,9 +1644,11 @@ impl BenchUpApp {
         let p = Paper::new(ui.visuals().dark_mode);
         let d = Data::frame(self, ui.ctx());
         let curr = self.general_settings.stock.currency.clone();
-        let totals = self
-            .estimate_pricing
-            .totals(d.materials, d.time.duration.work, d.partial);
+        let totals = self.estimate_pricing.totals(
+            d.materials_and_supplies(),
+            d.time.duration.work,
+            d.partial,
+        );
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg))
             .show(ui, |ui| {
@@ -1259,6 +1703,143 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutting_allowances_apply_to_cut_list_parts() {
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let stock = stock_settings::Stock {
+            wood_type: stock_settings::WoodType::Plywood,
+            width_mm: 600.,
+            length_mm: 1200.,
+            price: 25.,
+            ..Default::default()
+        };
+        let model = &mut app.doc.model;
+        let corners = [
+            DVec3::ZERO,
+            DVec3::X * 0.8,
+            DVec3::new(0.8, 0.4, 0.),
+            DVec3::Y * 0.4,
+        ];
+        for i in 0..4 {
+            model.add_edge(corners[i], corners[(i + 1) % 4]).unwrap();
+        }
+        let face = *model.faces.keys().next().unwrap();
+        model.push_pull(face, 0.019).unwrap();
+        let panel = model
+            .make_object(&model.root_entities(), false, "Panel")
+            .unwrap();
+        model.objects.get_mut(&panel).unwrap().stock_material_id = Some(stock.id);
+        model.stock_materials.insert(stock.id, stock.definition());
+        app.general_settings.stock.wood = vec![stock];
+        app.estimate_operation_allowances.cutting_minutes[1] = 8.;
+        app.estimate_operation_allowances.cutting_supplies[1] = 1.5;
+        let data = Data::read(&mut app);
+        let [row] = data.operations[0].as_slice() else {
+            panic!("expected one cutting row")
+        };
+        assert!(matches!(row.kind, OperationKind::Cut(1)));
+        assert_eq!(row.quantity, 1.);
+        assert_eq!(data.time.duration.work, 8.);
+        assert_eq!(data.materials_and_supplies(), 26.5);
+    }
+
+    #[test]
+    fn breakdown_tables_share_column_boundaries_at_narrow_and_wide_widths() {
+        use crate::test_ui::ContextExt as _;
+
+        for window_width in [420., 900.] {
+            let ctx = egui::Context::default();
+            let mut bounds = [[egui::Rangef::NOTHING; 6]; 3];
+            ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(window_width, 400.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let width = ui.available_width().max(600.);
+                    for (index, (id, columns)) in [
+                        ("stock", material_columns("Unit price")),
+                        ("products", material_columns("Unit price")),
+                        ("operations", operation_columns()),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        table(
+                            ui,
+                            Paper::new(true),
+                            id,
+                            width,
+                            columns,
+                            &[()],
+                            |column, _, ui| {
+                                bounds[index][column] = ui.available_rect_before_wrap().x_range();
+                            },
+                        );
+                    }
+                },
+            );
+            assert!(bounds[0].windows(2).all(|pair| pair[0].max < pair[1].min));
+            assert_eq!(bounds[0], bounds[1]);
+            assert_eq!(bounds[0], bounds[2]);
+        }
+    }
+
+    #[test]
+    fn breakdown_table_header_follows_the_rounded_border() {
+        use crate::test_ui::ContextExt as _;
+
+        let p = Paper::new(true);
+        for rows in [&["White oak"][..], &[]] {
+            let ctx = egui::Context::default();
+            let out = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640., 200.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let width = ui.available_width();
+                    table(
+                        ui,
+                        p,
+                        "materials",
+                        width,
+                        material_columns("Unit price"),
+                        rows,
+                        |column, item, ui| {
+                            if column == 0 {
+                                ui.label(*item);
+                            }
+                        },
+                    );
+                },
+            );
+            let rect_with_fill = |fill| {
+                out.shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let border = rect_with_fill(p.panel);
+            let header = rect_with_fill(p.bg);
+            let interior = border.rect.shrink(border.stroke.width);
+            assert_eq!(header.rect.left_top(), interior.left_top());
+            assert_eq!(header.rect.right_top(), interior.right_top());
+            let mut expected = border.corner_radius - border.stroke.width as u8;
+            if !rows.is_empty() {
+                expected.sw = 0;
+                expected.se = 0;
+            }
+            assert_eq!(header.corner_radius, expected);
+        }
+    }
 
     #[test]
     fn quote_tabs_keep_their_hitboxes_and_label_positions_through_clicks_at_both_widths() {

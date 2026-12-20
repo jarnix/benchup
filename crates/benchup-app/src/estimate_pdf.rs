@@ -32,6 +32,8 @@ pub(crate) struct Group {
 }
 
 const CJK_FONT_DATA: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf");
+pub(crate) const BREAKDOWN_COLUMN_WEIGHTS: [u8; 6] = [37, 11, 16, 14, 10, 12];
+
 const LEFT: f64 = 42.;
 const RIGHT: f64 = 553.;
 const BOTTOM: f64 = 55.;

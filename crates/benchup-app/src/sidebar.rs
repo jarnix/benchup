@@ -88,6 +88,7 @@ pub(super) struct InspectorPreferences {
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
     estimate_pricing: time_estimates::Pricing,
+    estimate_operation_allowances: time_estimates::OperationAllowances,
     estimate_category: time_estimates::BreakdownCategory,
     quote_options: time_estimates::QuoteOptions,
     estimate_quote: bool,
@@ -191,6 +192,7 @@ impl Default for InspectorPreferences {
             joinery_rates: Default::default(),
             router_rates: Default::default(),
             estimate_pricing: Default::default(),
+            estimate_operation_allowances: Default::default(),
             estimate_category: Default::default(),
             quote_options: Default::default(),
             estimate_quote: false,
@@ -1581,6 +1583,8 @@ impl BenchUpApp {
         self.router_rates = preferences.router_rates;
         self.estimate_pricing = preferences.estimate_pricing;
         self.estimate_pricing.sanitize();
+        self.estimate_operation_allowances = preferences.estimate_operation_allowances.clone();
+        self.estimate_operation_allowances.sanitize();
         self.estimate_category = preferences.estimate_category;
         self.quote_options = preferences.quote_options;
         self.estimate_quote = preferences.estimate_quote;
@@ -1775,6 +1779,7 @@ impl BenchUpApp {
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
             estimate_pricing: self.estimate_pricing,
+            estimate_operation_allowances: self.estimate_operation_allowances.clone(),
             estimate_category: self.estimate_category,
             quote_options: self.quote_options,
             estimate_quote: self.estimate_quote,
@@ -5370,6 +5375,9 @@ mod preference_tests {
         app.estimate_quote = true;
         app.quote_options = serde_json::from_str(r#"{"image":false,"single":true}"#).unwrap();
         app.estimate_pricing = serde_json::from_str(r#"{"hourly":42.0,"markup":20.0,"vat":5.0,"rounding":10}"#).unwrap();
+        app.estimate_operation_allowances = serde_json::from_str(
+            r#"{"cutting_minutes":[9,8,5],"cutting_supplies":[1.5,0,0],"joint_supplies":{"Dovetail":0.25},"router_supplies":{"Chamfer":0.4}}"#,
+        ).unwrap();
         app.estimate_category = time_estimates::BreakdownCategory::Router;
         app.general_settings.stock.currency = "EUR".into();
         app.router_rates = time_estimates::RouterRates { setup_minutes: 3.5, minutes_per_meter: 2.25 };
@@ -5403,7 +5411,6 @@ mod preference_tests {
             ("time_estimates_stain", true),
             ("time_estimates_varnish", false),
             ("time_estimates_material_cost", true),
-            ("estimate_stage/quote_details", true),
             (time_estimates::JOINERY_SECTION_KEY, false),
             (time_estimates::ROUTER_SECTION_KEY, true),
         ];
@@ -5424,6 +5431,7 @@ mod preference_tests {
         assert!(restored.estimate_quote);
         assert_eq!(restored.quote_options, app.quote_options);
         assert_eq!(restored.estimate_pricing, app.estimate_pricing);
+        assert_eq!(restored.estimate_operation_allowances, app.estimate_operation_allowances);
         assert_eq!(restored.estimate_category, app.estimate_category);
         assert_eq!(restored.general_settings.stock.currency, "EUR");
         assert_eq!(restored.router_rates, app.router_rates);
@@ -5459,6 +5467,7 @@ mod preference_tests {
         assert_eq!(old.time_estimates, time_estimates::Settings::default());
         assert!(!old.estimate_quote);
         assert_eq!(old.estimate_pricing, Default::default());
+        assert_eq!(old.estimate_operation_allowances, Default::default());
         assert_eq!(old.estimate_category, time_estimates::BreakdownCategory::Materials);
         assert_eq!(old.router_rates, time_estimates::RouterRates::default());
         assert_eq!(
