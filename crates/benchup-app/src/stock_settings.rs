@@ -61,6 +61,19 @@ impl WoodType {
     }
 }
 
+// Match the materials shipped with the starter projects, including older copies.
+pub(super) fn default_wood_color(name: &str, kind: WoodType) -> [u8; 3] {
+    match name {
+        "White oak" => [207, 167, 113],
+        "Black walnut" => [123, 83, 56],
+        "Birch plywood" => [230, 211, 168],
+        "Hard maple" => [229, 199, 149],
+        "Western red cedar" => [191, 128, 80],
+        "Dark-stained cedar" => [105, 66, 45],
+        _ => kind.appearance().0,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Stock {
@@ -187,7 +200,7 @@ impl Settings {
             .find(|stock| id.map_or_else(|| stock.definition() == *material, |id| stock.id == id));
         stock.map_or_else(
             || {
-                let [r, g, b] = WoodType::default().appearance().0;
+                let [r, g, b] = default_wood_color(&material.name, WoodType::default());
                 Color32::from_rgb(r, g, b)
             },
             Stock::color,
@@ -357,11 +370,14 @@ impl Settings {
                                     ui.add(currency::price_input(&self.currency, &mut stock.price))
                                         .on_hover_text(tr!("stock_settings.per_piece", self.currency));
                                 }
-                                6 => finish_settings::tint_input(
-                                    ui,
-                                    &mut stock.appearance_color,
-                                    Some(stock.wood_type.appearance().0),
-                                ),
+                                6 => {
+                                    let fallback = default_wood_color(&stock.name, stock.wood_type);
+                                    finish_settings::tint_input(
+                                        ui,
+                                        &mut stock.appearance_color,
+                                        Some(fallback),
+                                    )
+                                }
                                 _ => {
                                     if ui
                                         .button(tr!("stock_settings.format"))
@@ -392,8 +408,13 @@ impl Settings {
 }
 
 impl Stock {
+    pub(super) fn rgb(&self) -> [u8; 3] {
+        self.appearance_color
+            .unwrap_or_else(|| default_wood_color(&self.name, self.wood_type))
+    }
+
     pub(super) fn color(&self) -> Color32 {
-        let [r, g, b] = self.appearance_color.unwrap_or(self.wood_type.appearance().0);
+        let [r, g, b] = self.rgb();
         Color32::from_rgb(r, g, b)
     }
 

@@ -55,6 +55,19 @@ impl Default for Wood {
     }
 }
 
+impl Wood {
+    fn for_material(material: Option<&StockMaterial>) -> Self {
+        let mut wood = Self::default();
+        if let Some(material) = material {
+            wood.color = stock_settings::default_wood_color(
+                &material.name,
+                stock_settings::WoodType::default(),
+            );
+        }
+        wood
+    }
+}
+
 #[derive(PartialEq)]
 pub(crate) struct Catalog {
     wood: BTreeMap<MaterialId, Wood>,
@@ -71,12 +84,9 @@ impl Catalog {
     }
 
     pub(super) fn new(stock: &stock_settings::Settings, defaults: &Settings) -> Self {
-        let wood = |stock: &stock_settings::Stock| {
-            let (color, grain) = stock.wood_type.appearance();
-            Wood {
-                color: stock.appearance_color.unwrap_or(color),
-                grain,
-            }
+        let wood = |stock: &stock_settings::Stock| Wood {
+            color: stock.rgb(),
+            grain: stock.wood_type.appearance().1,
         };
         Self {
             wood: stock.wood.iter().map(|s| (s.id, wood(s))).collect(),
@@ -433,10 +443,13 @@ impl<'a> Materials<'a> {
             let mut stock_owner = object;
             let mut wood = loop {
                 if let Some(id) = stock_owner.stock_material_id {
-                    break catalog.wood.get(&id).copied().unwrap_or_default();
+                    break catalog.wood.get(&id).copied().unwrap_or_else(|| {
+                        Wood::for_material(self.model.stock_materials.get(&id))
+                    });
                 }
                 if let Some(legacy) = &stock_owner.stock_material {
-                    break catalog.legacy_wood.get(legacy).copied().unwrap_or_default();
+                    break catalog.legacy_wood.get(legacy).copied()
+                        .unwrap_or_else(|| Wood::for_material(Some(legacy)));
                 }
                 stock_owner = self
                     .model

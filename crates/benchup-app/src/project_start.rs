@@ -812,6 +812,31 @@ mod tests {
                 assert!(model.object_stock_material(object).is_some());
                 assert!(model.entity_tags.contains_key(&object.id));
             }
+            for (&id, material) in &model.stock_materials {
+                let [r, g, b] = match material.name.as_str() {
+                    "White oak" => [207, 167, 113],
+                    "Black walnut" => [123, 83, 56],
+                    "Birch plywood" => [230, 211, 168],
+                    "Hard maple" => [229, 199, 149],
+                    "Western red cedar" => [191, 128, 80],
+                    "Dark-stained cedar" => [105, 66, 45],
+                    _ => panic!("Missing swatch expectation for {}", material.name),
+                };
+                let expected = Color32::from_rgb(r, g, b);
+                let mut catalog = stock_settings::Settings::default();
+                assert_eq!(catalog.wood_color(Some(id), material), expected);
+                catalog.wood.push(stock_settings::Stock {
+                    id,
+                    name: material.name.clone(),
+                    ..Default::default()
+                });
+                assert_eq!(catalog.wood_color(Some(id), material), expected);
+                catalog.wood[0].appearance_color = Some([1, 2, 3]);
+                assert_eq!(
+                    catalog.wood_color(Some(id), material),
+                    Color32::from_rgb(1, 2, 3)
+                );
+            }
             assert!(!model.connections.is_empty());
             assert!(model.validate().is_ok());
             let review = benchup_tools::review::check(model);
