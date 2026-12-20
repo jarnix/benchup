@@ -6412,7 +6412,8 @@ impl BenchUpApp {
         {
             let (a, b) = self.doc.model.points(edge);
             if let Some((a, b)) = self.doc.display.section_segment(a, b) {
-                mesh.world_line(camera, a, b, 4., colors.accent);
+                // Keep the full hover stroke visible along rear silhouettes.
+                mesh.overlay_line(a, b, 4., colors.accent, false);
             }
         }
         if let (Some(start), Some(snap)) = (self.trace_start(), self.line_preview_snap()) {
