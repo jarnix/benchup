@@ -316,6 +316,7 @@ impl BenchUpApp {
             .movable(false)
             .enabled(ui.is_enabled())
             .show(ui.ctx(), |ui| {
+                let painted_left = ui.max_rect().left();
                 ui.set_clip_rect(rect.intersect(ui.clip_rect()));
                 ui.set_max_width(inset.width());
                 ui.spacing_mut().item_spacing = Vec2::splat(gap);
@@ -343,7 +344,13 @@ impl BenchUpApp {
                         }
                     });
                 });
+                painted_left
             });
+        // A right-pivoted Area lays out at its previous width and updates its
+        // bounds after drawing. Repaint at the measured position in this frame.
+        if (response.inner - response.response.rect.left()).abs() > 1. {
+            ui.ctx().request_discard("Realign resized viewport options");
+        }
         Some(response.response.rect)
     }
 }

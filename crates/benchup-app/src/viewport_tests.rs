@@ -664,6 +664,45 @@ fn section_orbit_controls_clear_the_view_buttons_and_profile_when_wrapping() {
 }
 
 #[test]
+fn viewport_options_align_on_the_first_frame_after_switching_tools() {
+    for (section, appearance) in [
+        (MainSection::Design, tr!("sidebar.x_ray")),
+        (MainSection::Joinery, tr!("joinery.explode")),
+    ] {
+        for width in [1000., 520.] {
+            let mut h = UiHarness::new();
+            h.size.x = width;
+            h.app.switch_main_section(section, &h.ctx);
+            h.app.set_tool(Tool::Select);
+            h.frame(vec![]);
+            h.frame(vec![]);
+
+            let appearance_position = |output: egui::FullOutput| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == appearance => {
+                            Some(text.pos)
+                        }
+                        _ => None,
+                    })
+                    .expect("viewport appearance control")
+            };
+            for tool in [Tool::Orbit, Tool::Select] {
+                h.app.set_tool(tool);
+                let first = appearance_position(h.frame(vec![]));
+                let settled = appearance_position(h.frame(vec![]));
+                assert!(
+                    first.distance(settled) <= 1.,
+                    "{section:?} at {width} with {tool:?}: {first:?} moved to {settled:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn orbit_options_are_inline_before_surface_modes() {
     let mut harness = UiHarness::new();
     harness.app.set_tool(Tool::Orbit);
