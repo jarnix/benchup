@@ -647,6 +647,8 @@ pub struct SharedProject {
 #[serde(default)]
 pub struct DrawingSheet {
     pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub assembly_sequence: String,
     pub exploded: bool,
     pub object: Option<u64>,
     pub included: bool,
@@ -661,6 +663,7 @@ impl Default for DrawingSheet {
     fn default() -> Self {
         Self {
             title: String::new(),
+            assembly_sequence: String::new(),
             exploded: false,
             object: None,
             included: true,

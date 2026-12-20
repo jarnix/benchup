@@ -582,23 +582,28 @@ impl Capture {
         export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.))
+        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.), None)
     }
 
     /// Use the given longest side for a preview, or the paper DPI for an export.
     pub(super) fn drawing(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
         settings: &Settings, preview_extent: Option<u32>, denominator: Option<u16>,
+        exploded: Option<drawings::ExplodedSheet>,
     ) -> Result<Self, String> {
         Self::build(
             device, queue, ctx, std::borrow::Cow::Owned(doc), settings,
             preview_extent.is_none(), None, denominator,
             PreviewSize::Paper(f64::from(preview_extent.unwrap_or(900))),
+            exploded,
         )
     }
 
-    pub(super) fn thumbnail(device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document, settings: &Settings, denominator: Option<u16>) -> Result<Self,String> {
-        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,PreviewSize::Paper(320.))
+    pub(super) fn thumbnail(
+        device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
+        settings: &Settings, denominator: Option<u16>, exploded: Option<drawings::ExplodedSheet>,
+    ) -> Result<Self,String> {
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,PreviewSize::Paper(320.),exploded)
     }
 
     /// Isometric material render on paper, independent of the editor theme.
@@ -607,7 +612,7 @@ impl Capture {
         settings.views=[false;8];
         settings.views[7]=true;
         Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),&settings,false,None,None,
-            PreviewSize::Viewport(egui::vec2(220.,150.)))
+            PreviewSize::Viewport(egui::vec2(220.,150.)), None)
     }
 
     pub(super) fn model_preview(
@@ -617,13 +622,14 @@ impl Capture {
         settings.views = [false; 8];
         settings.views[7] = true;
         Self::build(device, queue, ctx, std::borrow::Cow::Borrowed(doc), &settings, false,
-            None, None, PreviewSize::Viewport(size))
+            None, None, PreviewSize::Viewport(size), None)
     }
 
     fn build(
         device: &wgpu::Device, queue: &wgpu::Queue, parent: &egui::Context,
         doc: std::borrow::Cow<'_, Document>, settings: &Settings, export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview: PreviewSize,
+        exploded: Option<drawings::ExplodedSheet>,
     ) -> Result<Self, String> {
         if export {
             settings.validate()?;
@@ -677,11 +683,23 @@ impl Capture {
         ctx.set_pixels_per_point(scale);
         let current = doc.camera.clone();
         let units = doc.display.units;
+        let selected = settings.selected();
+        // Four-view landscape drawings already devote their right column to
+        // the isometric view and parts schedule.
+        let shop_sheet = drawing && exploded.is_none() && settings.landscape && selected == [1, 2, 5, 7];
+        let show_indicators = drawing
+            && viewport_scale.is_none()
+            && doc.display.drawing_part_indicators
+            && selected.contains(&7);
+        let mut parts = Vec::new();
         let (mut retained, points, bounds) = match retained {
             Some((scene, points)) => (Some(scene), points, None),
             None => {
                 let mut entities = renderer::EntityCache::default();
                 entities.update(&doc.model);
+                if exploded.is_some() || shop_sheet || show_indicators {
+                    parts = drawings::sheet_parts(&doc.model, units, &entities, exploded.is_none());
+                }
                 let (points, bounds) = screenshots::capture_points(&doc.model,&entities);
                 if drawing && points.is_empty() && doc.model.reference_images.is_empty() {
                     return Err(tr!("interchange.there_is_no_visible_geometry_to_export").into());
@@ -694,10 +712,19 @@ impl Capture {
             let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
             screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
         });
-        // Four-view drawings reserve the right-hand column for the axonometric view
-        // and the visible parts schedule. Render each camera at its final print size.
-        let shop_sheet=drawing && settings.landscape && settings.selected()==[1,2,5,7];
-        let parts=if shop_sheet { drawings::sheet_parts(&doc.model,units) } else {Vec::new()};
+        let exploded_panel = exploded.as_ref().map(|details| {
+            let [w, h] = page_size;
+            let (offset, panel_size) = if settings.landscape {
+                let split = w * 67 / 100;
+                ([split, 0], [w - split, h])
+            } else {
+                let split = h / 2;
+                ([0, split], [w, h - split])
+            };
+            let logical = egui::vec2(panel_size[0] as f32, panel_size[1] as f32) / scale;
+            (offset, panel_size, details.layout(logical, parts.len()))
+        });
+        let project_name = doc.name.clone();
         let mut sheet_offsets=Vec::new();
         let mut app = retained.is_none().then(|| {
             let source = match doc {
@@ -710,16 +737,30 @@ impl Capture {
             BenchUpApp::with_document(source, None, true)
         });
         let mut views = Vec::new();
-        for view in settings.selected() {
-            let size = if shop_sheet {
+        for (index, view) in selected.into_iter().map(Some)
+            .chain(exploded_panel.as_ref().map(|_| None))
+            .enumerate()
+        {
+            let size = if let Some((offset, panel_size, _)) = &exploded_panel {
+                let (offset, size) = if view.is_some() {
+                    let w = if settings.landscape { offset[0] } else { page_size[0] };
+                    let h = if settings.landscape { page_size[1] } else { offset[1] };
+                    let [cw, ch] = [w / cols, h / rows];
+                    ([index as u32 % cols * cw, index as u32 / cols * ch], [cw, ch])
+                } else {
+                    (*offset, *panel_size)
+                };
+                sheet_offsets.push(offset);
+                size
+            } else if shop_sheet {
                 let [w, h] = page_size;
                 let column = w * 55 / 100;
                 let split = column * 65 / 100;
                 let middle = h / 2;
                 let (offset, size) = match view {
-                    1 => ([0, 0], [split, middle]),
-                    2 => ([0, middle], [split, h - middle]),
-                    5 => ([split, middle], [column - split, h - middle]),
+                    Some(1) => ([0, 0], [split, middle]),
+                    Some(2) => ([0, middle], [split, h - middle]),
+                    Some(5) => ([split, middle], [column - split, h - middle]),
                     _ => ([column, 0], [w - column, h]),
                 };
                 sheet_offsets.push(offset);
@@ -728,14 +769,33 @@ impl Capture {
             let logical = egui::vec2(size[0] as f32, size[1] as f32) / scale;
             let rect = Rect::from_min_size(Pos2::ZERO, logical);
             // Leave a title and a margin around every view, including sheets.
-            let measured = bounds.filter(|_| view != 7);
+            let is_iso = view == Some(7);
+            let measured = bounds.filter(|_| !is_iso);
+            let numbered = is_iso && show_indicators && !parts.is_empty();
+            let iso_schedule = exploded.is_none() && is_iso && (shop_sheet || numbered);
+            let beside = numbered && !shop_sheet && logical.x >= 1.25 * logical.y;
+            let schedule = iso_schedule.then(|| {
+                let min = if beside {
+                    egui::pos2(rect.left() + rect.width() * 0.66, rect.top() + 16.)
+                } else {
+                    egui::pos2(rect.left(), rect.top() + rect.height() * 0.64)
+                };
+                Rect::from_min_max(min, rect.max)
+            });
             let scene = if viewport_scale.is_some() {
                 rect.shrink(4.)
-            } else if shop_sheet && view==7 {
+            } else if shop_sheet && is_iso {
                 Rect::from_min_max(rect.min+egui::vec2(16.,36.),egui::pos2(rect.right()-16.,rect.top()+rect.height()*0.60))
+            } else if let Some(schedule) = schedule {
+                let max = if beside {
+                    egui::pos2(schedule.left(), rect.bottom()) - Vec2::splat(16.)
+                } else {
+                    egui::pos2(rect.right(), schedule.top()) - Vec2::splat(16.)
+                };
+                Rect::from_min_max(rect.min + egui::vec2(16., 36.), max)
             } else if shop_sheet {
                 let horizontal = (logical.x * 0.12).min(85.);
-                let (top, bottom) = if view == 1 {
+                let (top, bottom) = if view == Some(1) {
                     (rect.top() + rect.height() * 0.35, rect.bottom() - 36.)
                 } else {
                     (rect.top() + 34., rect.bottom() - rect.height() * 0.30)
@@ -746,39 +806,58 @@ impl Capture {
             } else {
                 Rect::from_min_max(rect.min + egui::vec2(16.,36.), rect.max - Vec2::splat(16.))
             };
-            let mut camera = screenshots::fitted_camera(
-                &points,
-                &current,
-                view,
-                [scene.width().max(1.) as u32, scene.height().max(1.) as u32],
-            );
-            // Match the orthographic height to the physical printed image. Vary
-            // field of view to preserve the fitted eye depth on deep assemblies.
-            if let Some((denominator, mm)) = denominator.zip(paper_mm_per_pixel) {
-                let height_m = f64::from(scene.height() * scale) * mm * f64::from(denominator.max(1)) / 1000.;
-                camera.fov = 2. * (height_m / (2. * camera.distance)).atan();
-            }
+            let camera = view.map(|view| {
+                let mut camera = screenshots::fitted_camera(
+                    &points, &current, view,
+                    [scene.width().max(1.) as u32, scene.height().max(1.) as u32],
+                );
+                // Match the orthographic height to the physical printed image.
+                if let Some((denominator, mm)) = denominator.zip(paper_mm_per_pixel) {
+                    let height_m = f64::from(scene.height() * scale) * mm * f64::from(denominator.max(1)) / 1000.;
+                    camera.fov = 2. * (height_m / (2. * camera.distance)).atan();
+                }
+                camera
+            });
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
                     ..Default::default()
                 },
                 |ui| {
+                    let Some((view, camera)) = view.zip(camera.as_ref()) else {
+                        if let Some((details, (_, _, layout))) = exploded.as_ref().zip(exploded_panel.as_ref()) {
+                            details.paint(ui, layout, &parts, &project_name, units, denominator);
+                        }
+                        return;
+                    };
+                    let listed = if let Some((_, _, layout)) = &exploded_panel {
+                        layout.listed
+                    } else {
+                        schedule.map_or(0, |schedule| drawings::paint_parts(ui, schedule, &parts, numbered))
+                    };
                     if let Some(retained) = &mut retained {
-                        retained.paint(ui, scene, &camera);
+                        retained.paint(ui, scene, camera);
                     } else if let Some(app) = &mut app {
                         app.doc.camera = camera.clone();
                         app.paint_scene_with_background(ui, scene, false, false, None);
+                        if numbered && listed > 0 {
+                            drawings::paint_part_indicators(
+                                ui, scene, camera, &parts[..listed], app,
+                            );
+                        }
                     }
-                    if shop_sheet && view==7 {drawings::paint_parts(ui,rect,&parts);}
                     if let Some(bounds) = measured {
-                        drawings::paint_extents(ui,scene,&camera,bounds,units);
+                        drawings::paint_extents(ui,scene,camera,bounds,units);
                     }
                     if viewport_scale.is_none() {
                         ui.painter().text(
                             egui::pos2(16., 16.),
-                            Align2::LEFT_CENTER,
-                            view_labels()[view],
+                            if exploded.is_some() { Align2::LEFT_TOP } else { Align2::LEFT_CENTER },
+                            if exploded.is_some() && is_iso {
+                                format!("{}   ·   {}", tr!("drawings.exploded_isometric"), drawings::sheet_scale(denominator))
+                            } else {
+                                view_labels()[view].to_owned()
+                            },
                             FontId::proportional(14.),
                             INK,
                         );

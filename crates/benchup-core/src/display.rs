@@ -57,6 +57,8 @@ pub struct DisplaySettings {
     pub axes: bool,
     pub guides: bool,
     pub dimensions: bool,
+    /// Number parts in isometric shop drawings and their bill of materials.
+    pub drawing_part_indicators: bool,
     /// Show dimensions for selected parts, faces, and edges in Design.
     /// The serialized field retains the original selection-length preference.
     pub face_side_lengths: bool,
@@ -128,6 +130,7 @@ impl Default for DisplaySettings {
             axes: true,
             guides: true,
             dimensions: true,
+            drawing_part_indicators: true,
             face_side_lengths: true,
             dimension_input_overlay: true,
             hidden_geometry: false,

@@ -124,6 +124,7 @@ struct PreviewKey {
     name: String,
     language: benchup_core::i18n::Language,
     units: benchup_core::UnitSettings,
+    exploded: Option<ExplodedSheet>,
 }
 
 #[derive(Default)]
@@ -133,7 +134,7 @@ struct SheetThumbnails {
         benchup_core::DisplaySettings,
         Settings,
         benchup_core::UnitSettings,
-        Vec<DrawingSheet>,
+        DrawingSet,
         benchup_core::i18n::Language,
     )>,
     pages: BTreeMap<usize, Option<egui::TextureHandle>>,
@@ -145,7 +146,7 @@ impl SheetThumbnails {
         &mut self,
         ctx: &egui::Context,
         scene: &Scene,
-        sheets: &[DrawingSheet],
+        set: &DrawingSet,
         prefs: &Preferences,
         units: benchup_core::UnitSettings,
         revision: u64,
@@ -159,7 +160,7 @@ impl SheetThumbnails {
                 && d == &scene.display
                 && s == &base
                 && *u == units
-                && p == sheets
+                && p == set
                 && *l == language
         }) {
             self.pages.clear();
@@ -169,7 +170,7 @@ impl SheetThumbnails {
                 scene.display.clone(),
                 base,
                 units,
-                sheets.to_vec(),
+                set.clone(),
                 language,
             ));
         }
@@ -199,7 +200,7 @@ impl SheetThumbnails {
             }
         }
         if let Some(&i) = visible.iter().find(|i| !self.pages.contains_key(i)) {
-            let Some(sheet) = sheets.get(i) else { return };
+            let Some(sheet) = set.sheets.get(i) else { return };
             if !sheet.views.contains(&true) {
                 self.pages.insert(i, None);
                 ctx.request_repaint();
@@ -213,6 +214,7 @@ impl SheetThumbnails {
                     doc,
                     &settings(sheet, prefs),
                     sheet.scale,
+                    ExplodedSheet::for_sheet(set, i, &scene.model),
                 )
             });
             match job {
@@ -243,7 +245,7 @@ impl State {
     pub(super) fn export_progress(&self) -> Option<(usize, usize)> {
         self.export
             .as_ref()
-            .map(|job| (job.pages.len() + 1, job.sheets.len()))
+            .map(|job| (job.pages.len() + 1, job.set.sheets.len()))
     }
     pub(super) fn reset_document(&mut self) {
         self.thumbnails = Default::default();
@@ -355,6 +357,36 @@ fn caption(
         }
     }
     fields.join("   ·   ")
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct ExplodedSheet {
+    title: String,
+    sequence: String,
+    designer: String,
+    client: String,
+    revision: String,
+    page: String,
+}
+
+impl ExplodedSheet {
+    fn for_sheet(set: &DrawingSet, index: usize, model: &Model) -> Option<Self> {
+        let sheet = &set.sheets[index];
+        sheet.exploded.then(|| Self {
+            title: title(sheet, model).to_owned(),
+            sequence: sheet.assembly_sequence.clone(),
+            designer: set.designer.clone(),
+            client: set.client.clone(),
+            revision: set.revision.clone(),
+            page: if sheet.included {
+                let number = set.sheets[..=index].iter().filter(|s| s.included).count();
+                let total = set.sheets.iter().filter(|s| s.included).count();
+                format!("{number} / {total}")
+            } else {
+                String::new()
+            },
+        })
+    }
 }
 
 struct Sections<'a> {
@@ -648,9 +680,24 @@ impl SectionContents<Section> for Sections<'_> {
                         ui.control_checkbox(&mut sheet.dimensions, tr!("sidebar.dimensions"));
                     }
                     ui.control_checkbox(&mut sheet.back_edges, tr!("sidebar.back_edges"));
+                    if sheet.exploded {
+                        ui.separator();
+                        ui.label(tr!("drawings.assembly_sequence"));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut sheet.assembly_sequence)
+                                .hint_text(tr!("drawings.assembly_sequence_hint"))
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .accessible_name(tr!("drawings.assembly_sequence"));
+                    }
                 }
             }
             Section::Set => {
+                ui.control_checkbox(
+                    &mut self.doc.display.drawing_part_indicators,
+                    tr!("drawings.part_indicators"),
+                );
                 ui.label(
                     RichText::new(tr!("screenshot_dialog.paper_size"))
                         .small()
@@ -805,6 +852,7 @@ fn source(
     display.face_style = benchup_core::FaceStyle::HiddenLine;
     display.back_edges = sheet.back_edges;
     display.dimensions = sheet.dimensions && !sheet.exploded;
+    display.drawing_part_indicators &= sheet.object.is_none();
     display.edges = true;
     display.grain_direction = false;
     display.x_ray = false;
@@ -820,14 +868,47 @@ fn source(
     })
 }
 
-/// Group leaf parts by their printed description, dimensions and material.
+pub(super) struct SheetPart {
+    name: String,
+    dimensions: String,
+    material: String,
+    quantity: usize,
+    faces: Vec<u64>,
+}
+
+const PARTS_HEADING: f32 = 23.;
+const PARTS_ROW: f32 = 16.;
+
+fn listed_parts(rect: Rect, count: usize) -> usize {
+    let rows = ((rect.height() - PARTS_HEADING) / PARTS_ROW).floor() as usize;
+    let capacity = rows.saturating_sub(1);
+    if count <= capacity { count } else { capacity.saturating_sub(1) }
+}
+
+/// Group visible parts by their printed description, dimensions and material.
+/// A row and its balloon share an item number, even for repeated instances.
 pub(super) fn sheet_parts(
     model: &Model,
     units: benchup_core::UnitSettings,
-) -> Vec<(String, String, String, usize)> {
-    let mut rows = BTreeMap::new();
+    entities: &renderer::EntityCache,
+    inline_units: bool,
+) -> Vec<SheetPart> {
+    let mut rows = BTreeMap::<_, (usize, Vec<u64>)>::new();
+    // Exploded drawings state the units in their title block. Mixed
+    // feet-and-inches still need both symbols within each measurement.
+    let show_symbols = inline_units
+        || (units.length == benchup_core::LengthUnit::Feet
+            && units.length_format == benchup_core::LengthFormat::Fractional);
+    let suffix = format!(" {}", units.length.symbol());
     for (&id, object) in &model.objects {
-        if model.is_hidden(id) || !object.entities.iter().any(|e| model.faces.contains_key(e)) {
+        if entities.get(id).hidden {
+            continue;
+        }
+        let faces = object.entities.iter().copied().filter(|face| {
+            model.faces.contains_key(face) && !entities.get(*face).hidden
+        });
+        let mut faces = faces.peekable();
+        if faces.peek().is_none() {
             continue;
         }
         let dimensions = model
@@ -837,28 +918,49 @@ pub(super) fn sheet_parts(
             .map(|(lo, hi)| {
                 let mut dims = (hi - lo).to_array();
                 dims.sort_by(|a, b| b.total_cmp(a));
-                dims.map(|v| units.format_length(v)).join(" × ")
+                dims.map(|v| {
+                    let value = units.format_length(v);
+                    if show_symbols {
+                        value
+                    } else {
+                        value.strip_suffix(suffix.as_str()).unwrap_or(&value).to_owned()
+                    }
+                })
+                .join(" × ")
             })
             .unwrap_or_default();
         let material = model
             .object_stock_material(object)
             .map_or_else(String::new, |m| m.name.clone());
-        *rows
+        let (quantity, members) = rows
             .entry((object.name.clone(), dimensions, material))
-            .or_insert(0) += 1;
+            .or_default();
+        *quantity += 1;
+        members.extend(faces);
     }
     rows.into_iter()
-        .map(|((part, dim, material), qty)| (part, dim, material, qty))
+        .map(|((name, dimensions, material), (quantity, faces))| SheetPart {
+            name,
+            dimensions,
+            material,
+            quantity,
+            faces,
+        })
         .collect()
 }
 
-pub(super) fn paint_parts(ui: &egui::Ui, rect: Rect, parts: &[(String, String, String, usize)]) {
+pub(super) fn paint_parts(
+    ui: &egui::Ui,
+    rect: Rect,
+    parts: &[SheetPart],
+    numbered: bool,
+) -> usize {
     let ink = Color32::from_rgb(41, 46, 48);
     let left = rect.left() + 16.;
     let right = rect.right() - 16.;
     let width = right - left;
-    let mut y = rect.top() + rect.height() * 0.64;
-    let p = ui.painter();
+    let mut y = rect.top();
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     p.text(
         egui::pos2(left, y),
         Align2::LEFT_TOP,
@@ -866,19 +968,19 @@ pub(super) fn paint_parts(ui: &egui::Ui, rect: Rect, parts: &[(String, String, S
         FontId::proportional(13.),
         ink,
     );
-    y += 23.;
-    let xs = [
-        left,
-        left + width * 0.31,
-        left + width * 0.41,
-        left + width * 0.77,
-        right,
-    ];
-    let row = |y: f32, values: [&str; 4]| {
+    y += PARTS_HEADING;
+    let columns: &[f32] = if numbered {
+        &[0., 0.10, 0.34, 0.44, 0.78, 1.]
+    } else {
+        &[0., 0.31, 0.41, 0.77, 1.]
+    };
+    let row = |y: f32, values: [&str; 5]| {
         p.hline(left..=right, y, Stroke::new(0.7, Color32::GRAY));
-        for (i, value) in values.iter().enumerate() {
-            let cell =
-                Rect::from_min_max(egui::pos2(xs[i], y), egui::pos2(xs[i + 1] - 3., y + 19.));
+        for (column, value) in columns.windows(2).zip(&values[usize::from(!numbered)..]) {
+            let cell = Rect::from_min_max(
+                egui::pos2(left + width * column[0], y),
+                egui::pos2(left + width * column[1] - 3., y + PARTS_ROW),
+            );
             p.with_clip_rect(cell.intersect(p.clip_rect())).text(
                 cell.left_center(),
                 Align2::LEFT_CENTER,
@@ -891,24 +993,294 @@ pub(super) fn paint_parts(ui: &egui::Ui, rect: Rect, parts: &[(String, String, S
     row(
         y,
         [
+            tr!("estimate_pdf.item"),
             tr!("cutting_view.parts"),
             tr!("cutting_plan.qty"),
             tr!("sidebar.dimensions"),
             tr!("sidebar.materials"),
         ],
     );
-    y += 19.;
-    let limit = (((rect.bottom() - y - 24.) / 19.).floor() as usize).min(parts.len());
-    for (name, dimensions, material, count) in &parts[..limit] {
-        row(y, [name, &count.to_string(), dimensions, material]);
-        y += 19.;
+    y += PARTS_ROW;
+    let limit = listed_parts(rect, parts.len());
+    for (index, part) in parts[..limit].iter().enumerate() {
+        row(
+            y,
+            [
+                &(index + 1).to_string(),
+                &part.name,
+                &part.quantity.to_string(),
+                &part.dimensions,
+                &part.material,
+            ],
+        );
+        y += PARTS_ROW;
     }
+    p.hline(left..=right, y, Stroke::new(0.7, Color32::GRAY));
     if limit < parts.len() {
         p.text(
             egui::pos2(left, y + 3.),
             Align2::LEFT_TOP,
             format!("+{}", parts.len() - limit),
             FontId::proportional(11.),
+            ink,
+        );
+    }
+    limit
+}
+
+pub(super) fn sheet_scale(denominator: Option<u16>) -> String {
+    denominator.map_or_else(
+        || tr!("drawings.not_to_scale").to_owned(),
+        |n| format!("1:{}", n.max(1)),
+    )
+}
+
+pub(super) struct ExplodedDetailsLayout {
+    bom: Rect,
+    sequence: Rect,
+    title: Rect,
+    pub(super) listed: usize,
+}
+
+impl ExplodedSheet {
+    fn steps(&self) -> impl Iterator<Item = &str> {
+        self.sequence.lines().map(str::trim).filter(|line| !line.is_empty())
+    }
+
+    pub(super) fn layout(&self, size: Vec2, part_count: usize) -> ExplodedDetailsLayout {
+        let title = Rect::from_min_max(
+            egui::pos2(16., size.y - 112.),
+            egui::pos2(size.x - 16., size.y - 16.),
+        );
+        let steps = self.steps().count();
+        let reserve = if steps == 0 {
+            0.
+        } else {
+            (32. + 16. * steps as f32).min(title.top() * 0.40)
+        };
+        let bom = Rect::from_min_max(
+            egui::pos2(0., 16.),
+            egui::pos2(size.x, title.top() - 12. - reserve),
+        );
+        let listed = listed_parts(bom, part_count);
+        let rows = 1 + listed + usize::from(listed < part_count);
+        let sequence = Rect::from_min_max(
+            egui::pos2(title.left(), bom.top() + PARTS_HEADING + PARTS_ROW * rows as f32 + 16.),
+            egui::pos2(title.right(), title.top() - 12.),
+        );
+        ExplodedDetailsLayout { bom, sequence, title, listed }
+    }
+
+    pub(super) fn paint(
+        &self,
+        ui: &egui::Ui,
+        layout: &ExplodedDetailsLayout,
+        parts: &[SheetPart],
+        project: &str,
+        units: benchup_core::UnitSettings,
+        denominator: Option<u16>,
+    ) {
+        paint_parts(ui, layout.bom, parts, true);
+        self.paint_sequence(ui, layout.sequence);
+        self.paint_title_block(ui, layout.title, project, units, denominator);
+    }
+
+    fn paint_sequence(&self, ui: &egui::Ui, rect: Rect) {
+        if self.steps().next().is_none() {
+            return;
+        }
+        let ink = Color32::from_rgb(41, 46, 48);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        painter.text(
+            rect.min,
+            Align2::LEFT_TOP,
+            tr!("drawings.assembly_sequence").to_uppercase(),
+            FontId::proportional(13.),
+            ink,
+        );
+        let mut y = rect.top() + 23.;
+        let mut steps = self.steps().enumerate().peekable();
+        while let Some((index, step)) = steps.next() {
+            let margin = 26.;
+            let text = painter.layout(
+                step.to_owned(),
+                FontId::proportional(11.),
+                ink,
+                rect.width() - margin,
+            );
+            let overflow_marker = if steps.peek().is_some() { 16. } else { 0. };
+            if y + text.size().y + overflow_marker > rect.bottom() {
+                painter.text(
+                    egui::pos2(rect.left(), y),
+                    Align2::LEFT_TOP,
+                    "…",
+                    FontId::proportional(11.),
+                    ink,
+                );
+                break;
+            }
+            painter.text(
+                egui::pos2(rect.left(), y),
+                Align2::LEFT_TOP,
+                format!("{}.", index + 1),
+                FontId::proportional(11.),
+                ink,
+            );
+            let height = text.size().y;
+            painter.galley(egui::pos2(rect.left() + margin, y), text, ink);
+            y += height + 3.;
+        }
+    }
+
+    fn paint_title_block(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        project: &str,
+        units: benchup_core::UnitSettings,
+        denominator: Option<u16>,
+    ) {
+        let ink = Color32::from_rgb(41, 46, 48);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let rule = Stroke::new(0.75, ink);
+        painter.rect_stroke(rect, 0., rule, egui::StrokeKind::Inside);
+        painter.vline(rect.center().x, rect.y_range(), rule);
+        let cell = rect.size() / egui::vec2(2., 4.);
+        let scale = sheet_scale(denominator);
+        let fields = [
+            (tr!("drawings.project"), project),
+            (tr!("drawings.drawing"), self.title.as_str()),
+            (tr!("tools.scale"), scale.as_str()),
+            (tr!("sidebar.units"), units.length.symbol()),
+            (tr!("drawings.designer"), self.designer.as_str()),
+            (tr!("drawings.client"), self.client.as_str()),
+            (tr!("drawings.revision"), self.revision.as_str()),
+            (tr!("drawings.sheet"), self.page.as_str()),
+        ];
+        let muted = Color32::from_rgb(88, 96, 105);
+        for (index, (label, value)) in fields.into_iter().enumerate() {
+            let origin = rect.min + egui::vec2((index % 2) as f32, (index / 2) as f32) * cell;
+            if index > 0 && index % 2 == 0 {
+                painter.hline(rect.x_range(), origin.y, rule);
+            }
+            for (text, top, size, color) in [
+                (label.to_uppercase(), 2., 8., muted),
+                (if value.trim().is_empty() { "—" } else { value }.to_owned(), 11., 11., ink),
+            ] {
+                let mut job = egui::text::LayoutJob::simple(
+                    text, FontId::proportional(size), color, cell.x - 10.,
+                );
+                job.wrap.max_rows = 1;
+                painter.galley(origin + egui::vec2(5., top), painter.layout_job(job), color);
+            }
+        }
+    }
+}
+
+const INDICATOR_RADIUS: f32 = 10.;
+
+fn indicator_position(scene: Rect, anchor: Pos2, occupied: &[Pos2]) -> Option<Pos2> {
+    let inset = scene.shrink(INDICATOR_RADIUS + 1.);
+    let outward = anchor - scene.center();
+    let angle = outward.y.atan2(outward.x);
+    [45., 59., 73., 34.].into_iter().find_map(|distance| {
+        [0., 1., -1., 2., -2., 3., -3., 4.]
+            .into_iter()
+            .find_map(|step| {
+                let direction = Vec2::angled(angle + step * std::f32::consts::FRAC_PI_4);
+                let center = anchor + direction * distance;
+                (inset.contains(center)
+                    && occupied
+                        .iter()
+                        .all(|pos| pos.distance(center) >= 2. * INDICATOR_RADIUS + 5.))
+                .then_some(center)
+            })
+    })
+}
+
+/// Lay out a sparse set of paper-space annotations once per capture. The
+/// retained scene and annotation meshes are drawn by the same GPU pass.
+pub(super) fn paint_part_indicators(
+    ui: &egui::Ui,
+    scene: Rect,
+    camera: &Camera,
+    parts: &[SheetPart],
+    app: &mut BenchUpApp,
+) {
+    let view = camera.view(dv(scene.size()));
+    let forward = (camera.target - camera.eye()).normalize();
+    let model = &app.doc.model;
+    // Capture paints the already evaluated drawing. Assemblies can retain
+    // hardware connections, which use the evaluated scene's render caches.
+    let (faces, entities, picking) = if model.connections.is_empty() {
+        (&app.face_cache, &app.entity_cache, &mut app.picking_cache)
+    } else {
+        (&app.render_face_cache, &app.render_entity_cache, &mut app.render_picking_cache)
+    };
+    picking.set_display(&app.doc.display);
+    picking.update(faces);
+    let anchors: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            // Prefer broad faces, and try other instances when the view hides
+            // the first one. The dot must land on a visible face of this row.
+            let mut candidates: Vec<_> = part
+                .faces
+                .iter()
+                .map(|&id| {
+                    let face = faces.get(id);
+                    (face.area * face.normal.dot(forward).abs(), id)
+                })
+                .collect();
+            candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let anchor = candidates.into_iter().find_map(|(_, id)| {
+                let visible = |point| {
+                    let pixel = view.project(point)?;
+                    let anchor = scene.min + pv(pixel);
+                    if !scene.contains(anchor) {
+                        return None;
+                    }
+                    let (hit, _, _) = picking.nearest_unscoped(faces, entities, view.ray(pixel))?;
+                    (hit == id).then_some(anchor)
+                };
+                faces.snap_center(model, id).and_then(visible).or_else(|| {
+                    // Concave faces and faces with cutouts may have no centroid
+                    // inside the outline. Try the largest triangle's interior.
+                    let (_, center) = faces
+                        .get(id)
+                        .triangles
+                        .iter()
+                        .map(|&[a, b, c]| {
+                            ((b - a).cross(c - a).length_squared(), (a + b + c) / 3.)
+                        })
+                        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+                    visible(center)
+                })
+            })?;
+            Some((index + 1, anchor))
+        })
+        .collect();
+
+    let ink = Color32::from_rgb(211, 49, 42);
+    let painter = ui.painter().with_clip_rect(scene.intersect(ui.clip_rect()));
+    let mut occupied: Vec<_> = anchors.iter().map(|&(_, anchor)| anchor).collect();
+    let mut indicators = Vec::new();
+    for (number, anchor) in anchors {
+        if let Some(center) = indicator_position(scene, anchor, &occupied) {
+            occupied.push(center);
+            indicators.push((number, center));
+            painter.line_segment([anchor, center], Stroke::new(2., ink.gamma_multiply(0.7)));
+            painter.circle_filled(anchor, 2.6, ink);
+        }
+    }
+    for (number, center) in indicators {
+        painter.circle(center, INDICATOR_RADIUS, Color32::WHITE, Stroke::new(2., ink));
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            number.to_string(),
+            FontId::proportional(12.),
             ink,
         );
     }
@@ -1056,7 +1428,7 @@ impl BenchUpApp {
         self.drawings.thumbnails.update(
             &ctx,
             &scene,
-            &self.doc.drawings.sheets,
+            &self.doc.drawings,
             &self.drawings.preferences,
             drawing_units(&self.doc, &self.drawings.preferences),
             revision,
@@ -1070,6 +1442,7 @@ impl BenchUpApp {
         let sheet = &self.doc.drawings.sheets[prefs.current];
         let settings = settings(sheet, prefs);
         let units = drawing_units(&self.doc, prefs);
+        let exploded = ExplodedSheet::for_sheet(&self.doc.drawings, prefs.current, &scene.model);
         let key = PreviewKey {
             revision,
             settings: settings.clone(),
@@ -1081,6 +1454,7 @@ impl BenchUpApp {
             name: self.doc.name.clone(),
             language: benchup_core::i18n::current_language(),
             units,
+            exploded: exploded.clone(),
         };
         if self.drawings.key.as_ref() != Some(&key) {
             self.drawings.clear_preview();
@@ -1187,7 +1561,9 @@ impl BenchUpApp {
                     ui.label(error);
                 }
                 let sheets = &self.doc.drawings.sheets;
-                let footer = if sheet.included {
+                let footer = if sheet.included && sheet.exploded {
+                    String::new()
+                } else if sheet.included {
                     caption(
                         sheet,
                         &self.doc.model,
@@ -1238,6 +1614,7 @@ impl BenchUpApp {
                                 &settings,
                                 Some(extent),
                                 sheet.scale,
+                                exploded,
                             )
                         })();
                         match result {
@@ -1272,7 +1649,7 @@ impl BenchUpApp {
 struct Export {
     scene: Scene,
     units: benchup_core::UnitSettings,
-    sheets: Vec<DrawingSheet>,
+    set: DrawingSet,
     pages: Vec<screenshots::PdfImage>,
     captions: Vec<String>,
     capture: Option<Capture>,
@@ -1285,22 +1662,22 @@ impl BenchUpApp {
         if self.project.blocked() {
             return;
         }
-        let sheets: Vec<_> = self
-            .doc
-            .drawings
-            .sheets
-            .iter()
-            .filter(|s| s.included)
-            .cloned()
-            .collect();
-        if sheets.is_empty() {
+        let mut set = self.doc.drawings.clone();
+        set.sheets.retain(|sheet| sheet.included);
+        if set.sheets.is_empty() {
             return;
         }
         let prefs = self.drawings.preferences.clone();
-        let captions = sheets
+        let captions = set.sheets
             .iter()
             .enumerate()
-            .map(|(i, s)| caption(s, &self.doc.model, &self.doc.drawings, i + 1, sheets.len()))
+            .map(|(i, sheet)| {
+                if sheet.exploded {
+                    String::new()
+                } else {
+                    caption(sheet, &self.doc.model, &set, i + 1, set.sheets.len())
+                }
+            })
             .collect();
         let (sender, receiver) = std::sync::mpsc::channel();
         self.project.operation = projects::Operation::DrawingsPdf;
@@ -1308,7 +1685,7 @@ impl BenchUpApp {
         self.drawings.export = Some(Export {
             scene,
             units: drawing_units(&self.doc, &prefs),
-            sheets,
+            set,
             pages: Vec::new(),
             captions,
             capture: None,
@@ -1321,7 +1698,8 @@ impl BenchUpApp {
         let Some(mut job) = self.drawings.export.take() else {
             return;
         };
-        let sheet = &job.sheets[job.pages.len()];
+        let index = job.pages.len();
+        let sheet = &job.set.sheets[index];
         let settings = settings(sheet, &job.prefs);
         let result = (|| {
             if job.capture.is_none() {
@@ -1336,6 +1714,7 @@ impl BenchUpApp {
                     &settings,
                     None,
                     sheet.scale,
+                    ExplodedSheet::for_sheet(&job.set, index, &job.scene.model),
                 )?);
             }
             job.capture.as_mut().unwrap().poll_sheet(ctx)
@@ -1352,7 +1731,7 @@ impl BenchUpApp {
             }
             Ok(None) => {}
         }
-        if job.pages.len() < job.sheets.len() {
+        if job.pages.len() < job.set.sheets.len() {
             self.drawings.export = Some(job);
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
@@ -1398,6 +1777,79 @@ impl BenchUpApp {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exploded_details_use_export_order_and_leave_room_for_steps_and_title() {
+        let set = DrawingSet {
+            sheets: vec![
+                DrawingSheet { included: false, ..Default::default() },
+                DrawingSheet::default(),
+                DrawingSheet {
+                    exploded: true,
+                    title: "Frame assembly".into(),
+                    assembly_sequence: "Glue the frame.\n\nCheck the diagonals.\nFit the shelf.\nFasten the shelf.\nAttach the top.".into(),
+                    ..Default::default()
+                },
+            ],
+            designer: "Léa".into(),
+            revision: "B".into(),
+            ..Default::default()
+        };
+        let details = ExplodedSheet::for_sheet(&set, 2, &Model::default()).unwrap();
+        assert_eq!(details.page, "2 / 2");
+        assert_eq!(details.title, "Frame assembly");
+        assert_eq!(details.designer, "Léa");
+        assert_eq!(details.steps().count(), 5);
+        assert_eq!(details.steps().nth(1), Some("Check the diagonals."));
+        for panel in [egui::vec2(260., 555.), egui::vec2(555., 395.)] {
+            let layout = details.layout(panel, 6);
+            assert_eq!(layout.listed, 6);
+            assert!(layout.sequence.top() > layout.bom.top() + PARTS_HEADING + 7. * PARTS_ROW);
+            assert!(layout.sequence.height() >= 100.);
+            assert!(layout.sequence.bottom() < layout.title.top());
+            assert!(layout.title.bottom() < panel.y);
+        }
+
+        let old: DrawingSheet = serde_json::from_str(r#"{"exploded":true}"#).unwrap();
+        assert!(old.assembly_sequence.is_empty());
+        let mut doc = Document::default();
+        doc.drawings = set;
+        let json = serde_json::to_string(&doc).unwrap();
+        assert_eq!(Document::from_json(&json).unwrap().drawings, doc.drawings);
+    }
+
+    #[test]
+    fn drawing_indicator_rows_group_repeated_parts_and_exclude_hidden_parts() {
+        let doc =
+            project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
+        let mut model = doc.model.exploded_drawing().unwrap();
+        let mut entities = renderer::EntityCache::default();
+        entities.update(&model);
+        let parts = sheet_parts(&model, doc.display.units, &entities, false);
+        let legs = parts.iter().find(|part| part.name == "Leg").unwrap();
+        assert_eq!(legs.quantity, 4);
+
+        let leg = model.objects.values().find(|obj| obj.name == "Leg").unwrap();
+        let hidden = leg.entities.clone();
+        model.hidden.insert(leg.id);
+        entities.update(&model);
+        let parts = sheet_parts(&model, doc.display.units, &entities, false);
+        let legs = parts.iter().find(|part| part.name == "Leg").unwrap();
+        assert_eq!(legs.quantity, 3);
+        assert!(legs.faces.iter().all(|id| !hidden.contains(id)));
+    }
+
+    #[test]
+    fn drawing_indicator_positions_keep_balloons_inside_and_apart() {
+        let scene = Rect::from_min_size(Pos2::ZERO, egui::vec2(150., 110.));
+        let anchor = egui::pos2(8., 8.);
+        let first = indicator_position(scene, anchor, &[]).unwrap();
+        let second = indicator_position(scene, anchor, &[first]).unwrap();
+        assert!(scene.shrink(INDICATOR_RADIUS).contains(first));
+        assert!(scene.shrink(INDICATOR_RADIUS).contains(second));
+        assert!((first.distance(anchor) - 45.).abs() < 0.01);
+        assert!(first.distance(second) >= 2. * INDICATOR_RADIUS + 5.);
+    }
 
     #[test]
     fn drawing_preview_resolution_tracks_zoom_and_display_density() {
@@ -1500,8 +1952,9 @@ mod tests {
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let ctx = egui::Context::default();
         apply(&ctx);
-        let doc =
+        let mut doc =
             project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
+        doc.display.drawing_part_indicators = false;
         let units = doc.display.units;
         let scene = Scene {
             name: doc.name,
@@ -1531,6 +1984,7 @@ mod tests {
                 drawing.clone(),
                 &settings,
                 extent,
+                None,
                 None,
             )
             .unwrap();
@@ -1581,6 +2035,64 @@ mod tests {
             for n in 20..80 {
                 let p = corners[2].lerp(corners[3], n as f64 / 100.) - DVec3::Z * 0.025;
                 assert!(!has_ink(pixel(p)), "preview extent={extent:?}, rear edge visible at {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires a hardware GPU; checks exploded sheet details in all capture paths"]
+    fn exploded_details_render_in_thumbnails_previews_and_pdf() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let doc =
+            project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
+        let units = doc.display.units;
+        let mut scene = Scene {
+            name: doc.name,
+            model: std::sync::Arc::new(doc.model.evaluate_joinery().model),
+            display: doc.display,
+        };
+        let sheet = DrawingSheet {
+            exploded: true,
+            views: [false, false, false, true],
+            dimensions: false,
+            assembly_sequence: "Glue the end frames.\nJoin the frames with long aprons.".into(),
+            ..Default::default()
+        };
+        let set = DrawingSet { sheets: vec![sheet.clone()], ..Default::default() };
+        let settings = settings(&sheet, &Preferences::default());
+        for numbered in [true, false] {
+            scene.display.drawing_part_indicators = numbered;
+            for extent in [Some(320), Some(900), None] {
+                let doc = source(&scene, &sheet, units).unwrap();
+                let details = ExplodedSheet::for_sheet(&set, 0, &scene.model);
+                let mut capture = if extent == Some(320) {
+                    Capture::thumbnail(&device, &queue, &ctx, doc, &settings, None, details)
+                } else {
+                    Capture::drawing(&device, &queue, &ctx, doc, &settings, extent, None, details)
+                }
+                .unwrap();
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(Duration::from_secs(30)),
+                    })
+                    .unwrap();
+                let page = capture.poll_sheet(&ctx).unwrap().unwrap();
+                let has_red_ink = page.pixels().any(|&image::Rgba([r, g, b, a])| {
+                    a > 64 && r.saturating_sub(g.max(b)) > 60
+                });
+                assert_eq!(has_red_ink, numbered, "capture extent {extent:?}");
+                let split = page.width() * 67 / 100;
+                for y_range in [0..page.height() / 3, page.height() * 8 / 10..page.height()] {
+                    assert!(page.enumerate_pixels().any(|(x, y, pixel)| {
+                        x >= split && y_range.contains(&y) && pixel.0[3] > 64
+                    }));
+                }
             }
         }
     }
@@ -1648,6 +2160,7 @@ mod tests {
                 &settings,
                 None,
                 sheet.scale,
+                ExplodedSheet::for_sheet(&doc.drawings, i, &scene.model),
             )
             .unwrap();
             device

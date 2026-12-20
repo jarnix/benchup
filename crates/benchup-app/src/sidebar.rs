@@ -265,16 +265,25 @@ mod guide_preference_tests {
         crate::test_ui::add_part(&mut app.doc.model);
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.drawings, drawings::Preferences::default());
+        let legacy_display: InspectorPreferences = serde_json::from_str(r#"{"display":{}}"#).unwrap();
+        assert!(legacy_display.display.unwrap().drawing_part_indicators);
         app.main_section = MainSection::Drawings;
         let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional"}"#).unwrap();
         app.drawings.preferences = prefs;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        storage.flushed = false;
+        app.doc.display.drawing_part_indicators = false;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
         assert!(!app.project.modified);
-        let mut restored = BenchUpApp::with_document(app.doc.clone(), None, true);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        crate::test_ui::add_part(&mut restored.doc.model);
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, MainSection::Drawings);
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
+        assert!(!restored.doc.display.drawing_part_indicators);
+        restored.replace_project(Document::default(), None, &ctx);
+        assert!(!restored.doc.display.drawing_part_indicators);
     }
 
     #[test]
