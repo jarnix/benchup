@@ -370,7 +370,8 @@ impl CuttingPlan {
         }, unassigned)
     }
 
-    fn ordered_groups(&self) -> Vec<&CutGroup> {
+    /// Group order determines the part marks shared by the cut list and reports.
+    pub(crate) fn ordered_groups(&self) -> Vec<&CutGroup> {
         let mut groups: Vec<_> = self.groups.iter().collect();
         groups.sort_by(|a, b| {
             group_names(a)

@@ -238,6 +238,7 @@ impl ControlPalette {
 
 const CHECKED: &str = "benchup.checked";
 const SELECT_BOX: &str = "benchup.select-box";
+const BORDERLESS_SELECT_BOX: &str = "benchup.borderless-select-box";
 const CHECK_FILL: Color32 = Color32::from_rgb(226, 53, 43);
 
 struct ControlStyle;
@@ -333,14 +334,21 @@ impl StyleProvider<ButtonStyle> for ControlStyle {
             } else {
                 args.state
             };
+            let borderless = args.classes.has_class(BORDERLESS_SELECT_BOX);
+            let fill = match state {
+                WidgetState::Hovered => colors.hover,
+                WidgetState::Active if borderless => colors.subtle,
+                _ => colors.surface,
+            };
+            let stroke = if borderless {
+                Stroke::NONE
+            } else {
+                colors.outline(state)
+            };
             layout.frame = layout
                 .frame
-                .fill(if state == WidgetState::Hovered {
-                    colors.hover
-                } else {
-                    colors.surface
-                })
-                .apply_stroke_and_expansion_without_layout_shift(colors.outline(state), 0.);
+                .fill(fill)
+                .apply_stroke_and_expansion_without_layout_shift(stroke, 0.);
             layout.text_style.color = colors.ink;
         } else if args.classes.has_class(&egui::Button::CLASS_SELECTED)
             && !args.classes.has_class(&egui::Button::CLASS_NO_FRAME)
@@ -360,6 +368,7 @@ impl StyleProvider<ButtonStyle> for ControlStyle {
         if args.state == WidgetState::Active
             && layout.frame.stroke == Stroke::NONE
             && !args.classes.has_class(&egui::Button::CLASS_NO_FRAME)
+            && !args.classes.has_class(BORDERLESS_SELECT_BOX)
             && args.style.visuals.button_frame
         {
             layout.frame = layout
@@ -397,6 +406,10 @@ pub(crate) fn select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a>
                 ControlPalette::for_ui(ui).muted,
             );
         })
+}
+
+pub(crate) fn borderless_select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
+    select_box(id_salt).with_class(BORDERLESS_SELECT_BOX)
 }
 
 /// Give related choices one border and a soft inset selection.

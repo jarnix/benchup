@@ -67,6 +67,8 @@
   "drawings.sheet": "Folha",
   "drawings.previous": "Folha anterior",
   "drawings.next": "Próxima folha",
+  "drawings.include_joinery": "Incluir junções",
+  "drawings.include_shaping": "Incluir modelagem",
   "drawings.from_cut_list": "Adicionar folhas da lista de corte",
   "drawings.assembly": "Montagem",
   "drawings.set": "Conjunto de desenhos",

@@ -671,7 +671,7 @@ pub(super) fn profile_icon(
     ));
 }
 
-fn profile_width_label(profile: Profile, surface: bool) -> &'static str {
+pub(super) fn profile_width_label(profile: Profile, surface: bool) -> &'static str {
     if surface {
         tr!("router.width")
     } else {

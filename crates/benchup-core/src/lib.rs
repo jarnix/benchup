@@ -34,7 +34,7 @@ pub use annotations::TextAnnotation;
 pub use guides::ConstructionGuide;
 pub use camera::{Camera, CameraView, Projection, Ray, StandardView};
 pub use display::{DisplaySettings, FaceStyle};
-pub use document::{DrawingSheet, DrawingSet, Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
+pub use document::{DrawingMachining, DrawingSheet, DrawingSet, Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
 pub use edit_context::InstanceTransform;
 pub use glam::{DVec2, DVec3};
 pub use inference::{

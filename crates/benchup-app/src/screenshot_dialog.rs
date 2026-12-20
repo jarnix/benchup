@@ -582,28 +582,28 @@ impl Capture {
         export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>,
     ) -> Result<Self, String> {
-        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.), None)
+        Self::build(device, queue, parent, std::borrow::Cow::Borrowed(doc), settings, export, retained, None, PreviewSize::Paper(900.), Default::default())
     }
 
     /// Use the given longest side for a preview, or the paper DPI for an export.
     pub(super) fn drawing(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
         settings: &Settings, preview_extent: Option<u32>, denominator: Option<u16>,
-        exploded: Option<drawings::ExplodedSheet>,
+        details: drawings::SheetDetails,
     ) -> Result<Self, String> {
         Self::build(
             device, queue, ctx, std::borrow::Cow::Owned(doc), settings,
             preview_extent.is_none(), None, denominator,
             PreviewSize::Paper(f64::from(preview_extent.unwrap_or(900))),
-            exploded,
+            details,
         )
     }
 
     pub(super) fn thumbnail(
         device: &wgpu::Device, queue: &wgpu::Queue, ctx: &egui::Context, doc: Document,
-        settings: &Settings, denominator: Option<u16>, exploded: Option<drawings::ExplodedSheet>,
+        settings: &Settings, denominator: Option<u16>, details: drawings::SheetDetails,
     ) -> Result<Self,String> {
-        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,PreviewSize::Paper(320.),exploded)
+        Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),settings,false,None,denominator,PreviewSize::Paper(320.),details)
     }
 
     /// Isometric material render on paper, independent of the editor theme.
@@ -612,7 +612,7 @@ impl Capture {
         settings.views=[false;8];
         settings.views[7]=true;
         Self::build(device,queue,ctx,std::borrow::Cow::Owned(doc),&settings,false,None,None,
-            PreviewSize::Viewport(egui::vec2(220.,150.)), None)
+            PreviewSize::Viewport(egui::vec2(220.,150.)), Default::default())
     }
 
     pub(super) fn model_preview(
@@ -622,14 +622,14 @@ impl Capture {
         settings.views = [false; 8];
         settings.views[7] = true;
         Self::build(device, queue, ctx, std::borrow::Cow::Borrowed(doc), &settings, false,
-            None, None, PreviewSize::Viewport(size), None)
+            None, None, PreviewSize::Viewport(size), Default::default())
     }
 
     fn build(
         device: &wgpu::Device, queue: &wgpu::Queue, parent: &egui::Context,
         doc: std::borrow::Cow<'_, Document>, settings: &Settings, export: bool,
         retained: Option<(renderer::CaptureScene, Vec<DVec3>)>, denominator: Option<u16>, preview: PreviewSize,
-        exploded: Option<drawings::ExplodedSheet>,
+        details: drawings::SheetDetails,
     ) -> Result<Self, String> {
         if export {
             settings.validate()?;
@@ -684,9 +684,19 @@ impl Capture {
         let current = doc.camera.clone();
         let units = doc.display.units;
         let selected = settings.selected();
+        let exploded = details.exploded.as_ref();
+        let machining = !details.machining.is_empty();
+        let view_directions: Vec<_> = if machining {
+            selected.iter().map(|&view| {
+                let camera = screenshots::fitted_camera(&[], &current, view, [1, 1]);
+                camera.right().cross(camera.up())
+            }).collect()
+        } else {
+            Vec::new()
+        };
         // Four-view landscape drawings already devote their right column to
         // the isometric view and parts schedule.
-        let shop_sheet = drawing && exploded.is_none() && settings.landscape && selected == [1, 2, 5, 7];
+        let shop_sheet = drawing && exploded.is_none() && !machining && settings.landscape && selected == [1, 2, 5, 7];
         let show_indicators = drawing
             && viewport_scale.is_none()
             && doc.display.drawing_part_indicators
@@ -699,6 +709,9 @@ impl Capture {
                 entities.update(&doc.model);
                 if exploded.is_some() || shop_sheet || show_indicators {
                     parts = drawings::sheet_parts(&doc.model, units, &entities, exploded.is_none());
+                    if let ([part], Some(quantity)) = (parts.as_mut_slice(), details.quantity) {
+                        part.quantity = quantity;
+                    }
                 }
                 let (points, bounds) = screenshots::capture_points(&doc.model,&entities);
                 if drawing && points.is_empty() && doc.model.reference_images.is_empty() {
@@ -712,17 +725,19 @@ impl Capture {
             let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
             screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
         });
-        let exploded_panel = exploded.as_ref().map(|details| {
+        let panel = (exploded.is_some() || machining).then(|| {
             let [w, h] = page_size;
-            let (offset, panel_size) = if settings.landscape {
+            if exploded.is_some() && settings.landscape {
                 let split = w * 67 / 100;
                 ([split, 0], [w - split, h])
             } else {
-                let split = h / 2;
+                let split = if machining { h * 65 / 100 } else { h / 2 };
                 ([0, split], [w, h - split])
-            };
+            }
+        });
+        let exploded_layout = exploded.zip(panel).map(|(details, (_, panel_size))| {
             let logical = egui::vec2(panel_size[0] as f32, panel_size[1] as f32) / scale;
-            (offset, panel_size, details.layout(logical, parts.len()))
+            details.layout(logical, parts.len())
         });
         let project_name = doc.name.clone();
         let mut sheet_offsets=Vec::new();
@@ -737,18 +752,19 @@ impl Capture {
             BenchUpApp::with_document(source, None, true)
         });
         let mut views = Vec::new();
+        let mut machining_drawn = BTreeSet::new();
         for (index, view) in selected.into_iter().map(Some)
-            .chain(exploded_panel.as_ref().map(|_| None))
+            .chain(panel.map(|_| None))
             .enumerate()
         {
-            let size = if let Some((offset, panel_size, _)) = &exploded_panel {
+            let size = if let Some((offset, panel_size)) = panel {
                 let (offset, size) = if view.is_some() {
-                    let w = if settings.landscape { offset[0] } else { page_size[0] };
-                    let h = if settings.landscape { page_size[1] } else { offset[1] };
+                    let w = if offset[0] > 0 { offset[0] } else { page_size[0] };
+                    let h = if offset[1] > 0 { offset[1] } else { page_size[1] };
                     let [cw, ch] = [w / cols, h / rows];
                     ([index as u32 % cols * cw, index as u32 / cols * ch], [cw, ch])
                 } else {
-                    (*offset, *panel_size)
+                    (offset, panel_size)
                 };
                 sheet_offsets.push(offset);
                 size
@@ -766,6 +782,9 @@ impl Capture {
                 sheet_offsets.push(offset);
                 size
             } else {size};
+            if size.iter().any(|&v| v == 0 || v > device.limits().max_texture_dimension_2d) {
+                return Err(tr!("screenshot_dialog.this_image_exceeds_the_gpu_texture_size_choose").into());
+            }
             let logical = egui::vec2(size[0] as f32, size[1] as f32) / scale;
             let rect = Rect::from_min_size(Pos2::ZERO, logical);
             // Leave a title and a margin around every view, including sheets.
@@ -818,6 +837,7 @@ impl Capture {
                 }
                 camera
             });
+            let mut drawn_in_view = Vec::new();
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
@@ -825,12 +845,14 @@ impl Capture {
                 },
                 |ui| {
                     let Some((view, camera)) = view.zip(camera.as_ref()) else {
-                        if let Some((details, (_, _, layout))) = exploded.as_ref().zip(exploded_panel.as_ref()) {
+                        if let Some((details, layout)) = exploded.zip(exploded_layout.as_ref()) {
                             details.paint(ui, layout, &parts, &project_name, units, denominator);
+                        } else if machining {
+                            details.machining.paint(ui, rect);
                         }
                         return;
                     };
-                    let listed = if let Some((_, _, layout)) = &exploded_panel {
+                    let listed = if let Some(layout) = &exploded_layout {
                         layout.listed
                     } else {
                         schedule.map_or(0, |schedule| drawings::paint_parts(ui, schedule, &parts, numbered))
@@ -846,8 +868,18 @@ impl Capture {
                             );
                         }
                     }
-                    if let Some(bounds) = measured {
-                        drawings::paint_extents(ui,scene,camera,bounds,units);
+                    let extent_labels = measured.map_or_else(Vec::new, |bounds| {
+                        drawings::paint_extents(ui, scene, camera, bounds, units)
+                    });
+                    if machining {
+                        let area = Rect::from_min_max(
+                            rect.min + egui::vec2(7., 31.),
+                            rect.max - Vec2::splat(7.),
+                        );
+                        drawn_in_view = details.machining.paint_indicators(
+                            ui, scene, camera, area, &view_directions[index + 1..],
+                            &machining_drawn, extent_labels,
+                        );
                     }
                     if viewport_scale.is_none() {
                         ui.painter().text(
@@ -864,6 +896,7 @@ impl Capture {
                     }
                 },
             );
+            machining_drawn.extend(drawn_in_view);
             let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
             let screen = egui_wgpu::ScreenDescriptor {
                 size_in_pixels: size,

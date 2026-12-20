@@ -1204,8 +1204,18 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, tr!("drawings.add")));
     let menu = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&menu, tr!("drawings.include_joinery")).is_none());
+    assert!(find_text_position(&menu, tr!("drawings.include_shaping")).is_none());
     h.click(menu_text_position(&menu, "Walnut stile"));
     assert_eq!(h.app.doc.drawings.sheets.len(),2);
+    assert!(h.app.doc.drawings.sheets[1].machining.joinery);
+    assert!(h.app.doc.drawings.sheets[1].machining.shaping);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.include_joinery")));
+    assert!(!h.app.doc.drawings.sheets[1].machining.joinery);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.include_shaping")));
+    assert!(!h.app.doc.drawings.sheets[1].machining.shaping);
     let output = h.frame(vec![],egui::Modifiers::NONE);
     h.click(text_position(&output,tr!("screenshots.front")));
     assert!(!h.app.doc.drawings.sheets[1].views[1]);
@@ -1215,6 +1225,92 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     assert_eq!(h.app.doc.drawings.sheets.len(),1);
     assert!(h.app.project.modified);
     assert_eq!(h.app.doc.model.edges.len(),1);
+}
+
+#[test]
+fn drawings_generate_part_sheet_titles_with_cut_list_marks() {
+    use std::collections::BTreeMap;
+
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.5, 0.1, 0.02));
+    let leg = ui_solid_box(model, DVec3::Y, DVec3::new(0.7, 1.1, 0.04));
+    for (id, name) in [(rail, "Rail"), (leg, "Leg")] {
+        let part = model.objects.get_mut(&id).unwrap();
+        part.name = name.into();
+        part.stock_material = Some(benchup_core::StockMaterial {
+            name: "Oak".into(),
+            dimensions: [400, 12200, 24400],
+        });
+    }
+    h.app.main_section = MainSection::Drawings;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.add")));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&menu, tr!("drawings.from_cut_list")));
+
+    let sheets = &h.app.doc.drawings.sheets;
+    assert_eq!(sheets.len(), 3);
+    let sources: BTreeMap<_, _> = sheets
+        .iter()
+        .filter_map(|sheet| Some((sheet.object?, sheet.title.as_str())))
+        .collect();
+    assert_eq!(
+        sources,
+        BTreeMap::from([(leg, "P001 · Leg"), (rail, "P002 · Rail")]),
+    );
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&output, tr!("drawings.include_joinery")).is_some());
+    assert!(find_text_position(&output, tr!("drawings.include_shaping")).is_some());
+}
+
+#[test]
+fn drawings_add_menu_disables_existing_sheet_sources() {
+    let mut h = Harness::new();
+    let part = crate::test_ui::add_part(&mut h.app.doc.model);
+    let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.app
+        .doc
+        .model
+        .make_object(&BTreeSet::from([edge]), false, "Spare rail")
+        .unwrap();
+    let edge = h.app.doc.model.add_edge(DVec3::Y, DVec3::Y + 2. * DVec3::X).unwrap();
+    h.app.doc.model.make_object(&BTreeSet::from([edge]), false, "Long rail").unwrap();
+    h.app.doc.drawings.sheets.extend([
+        benchup_core::DrawingSheet {
+            exploded: true,
+            ..Default::default()
+        },
+        benchup_core::DrawingSheet {
+            title: "Detail".into(),
+            object: Some(part),
+            included: false,
+            ..Default::default()
+        },
+    ]);
+    h.app.main_section = MainSection::Drawings;
+    h.ctx.enable_accesskit();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.add")));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let nodes = menu.platform_output.accesskit_update.unwrap().nodes;
+    let rail = format!("Rail · {}", tr!("common.pieces", count = 2));
+    for label in [tr!("drawings.assembly"), tr!("drawings.exploded"), rail.as_str()] {
+        assert!(
+            nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(label) && node.is_disabled()),
+            "{label} should be disabled",
+        );
+    }
+    assert!(
+        nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Long rail") && !node.is_disabled())
+    );
+    assert!(!nodes.iter().any(|(_, node)| node.label() == Some("Spare rail")));
 }
 
 #[test]

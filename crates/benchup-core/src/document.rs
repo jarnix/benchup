@@ -651,6 +651,7 @@ pub struct DrawingSheet {
     pub assembly_sequence: String,
     pub exploded: bool,
     pub object: Option<u64>,
+    pub machining: DrawingMachining,
     pub included: bool,
     /// Plan, front, right and isometric views.
     pub views: [bool; 4],
@@ -666,12 +667,27 @@ impl Default for DrawingSheet {
             assembly_sequence: String::new(),
             exploded: false,
             object: None,
+            machining: DrawingMachining::default(),
             included: true,
             views: [true; 4],
             dimensions: true,
             back_edges: false,
             scale: None,
         }
+    }
+}
+
+/// Feature visibility and machining notes on an object drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingMachining {
+    pub joinery: bool,
+    pub shaping: bool,
+}
+
+impl Default for DrawingMachining {
+    fn default() -> Self {
+        Self { joinery: true, shaping: true }
     }
 }
 

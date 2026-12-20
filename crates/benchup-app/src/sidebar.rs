@@ -270,7 +270,7 @@ mod guide_preference_tests {
         let legacy_display: InspectorPreferences = serde_json::from_str(r#"{"display":{}}"#).unwrap();
         assert!(legacy_display.display.unwrap().drawing_part_indicators);
         app.main_section = MainSection::Drawings;
-        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional"}"#).unwrap();
+        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional","object_machining":{"joinery":false,"shaping":true}}"#).unwrap();
         app.drawings.preferences = prefs;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         storage.flushed = false;
@@ -283,6 +283,8 @@ mod guide_preference_tests {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert_eq!(restored.main_section, MainSection::Drawings);
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
+        let saved = serde_json::to_value(&restored.drawings.preferences).unwrap();
+        assert!(saved.get("object_machining").is_none());
         assert!(!restored.doc.display.drawing_part_indicators);
         restored.replace_project(Document::default(), None, &ctx);
         assert!(!restored.doc.display.drawing_part_indicators);
@@ -6582,6 +6584,7 @@ fn inspector_header(
         count,
         note,
         compact,
+        accented_header,
         divider,
         ..
     } = style;
@@ -6662,8 +6665,12 @@ fn inspector_header(
     } else {
         title.to_owned()
     };
+    let mut title_font = font.clone();
+    if accented_header {
+        title_font.size = 15.;
+    }
     let title = RichText::new(display_title)
-        .font(font.clone())
+        .font(title_font)
         .variation(b"wght", 600.)
         .extra_letter_spacing(if compact { 0.5 } else { 0. });
     let secondary = crate::theme::PartsTextColors::for_ui(ui);
@@ -6717,7 +6724,13 @@ fn inspector_header(
     painter.galley(
         egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
         galley,
-        if compact { secondary.muted } else { colors.ink },
+        if accented_header {
+            colors.accent
+        } else if compact {
+            secondary.muted
+        } else {
+            colors.ink
+        },
     );
 
     if let Some(openness) = openness {
@@ -6761,6 +6774,7 @@ pub(super) fn inspector_section_with_remove(
                 count: None,
                 note: None,
                 compact: false,
+                accented_header: false,
                 divider: false,
                 flush: false,
             },
@@ -6827,6 +6841,7 @@ fn inspector_section_sized<R>(
         count,
         note: None,
         compact: matches!(key, "entity_info" | "joints" | "materials" | "material_estimate"),
+        accented_header: false,
         divider: false,
         flush: key == "outliner",
     };
@@ -6841,6 +6856,7 @@ struct SectionStyle<'a> {
     count: Option<usize>,
     note: Option<&'a str>,
     compact: bool,
+    accented_header: bool,
     divider: bool,
     /// Uses tighter spacing for lists that draw their own rows.
     flush: bool,

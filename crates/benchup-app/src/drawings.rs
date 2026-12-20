@@ -4,14 +4,23 @@ use super::*;
 
 pub(super) const SEARCH_ID: &str = "drawings/search";
 use crate::{
+    cutting_plan::{CuttingPlan, piece_mark},
     project_files,
     screenshots::{self, Format, Paper, Settings},
 };
-use benchup_core::{DrawingSet, DrawingSheet};
+use benchup_core::{DrawingMachining, DrawingSet, DrawingSheet, connections::ConnectionOperation};
 use eframe::wgpu;
 use screenshot_dialog::Capture;
 use sidebar::{DockSection, InspectorSide, SectionContents};
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+#[path = "drawing_machining.rs"]
+mod machining;
+use machining::MachiningNotes;
+#[path = "drawing_part_groups.rs"]
+mod part_groups;
+use part_groups::PartGroups;
 
 const VIEWS: [usize; 4] = [1, 2, 5, 7];
 const MIN_PREVIEW_ZOOM: f32 = 50.;
@@ -100,6 +109,12 @@ impl DockSection for Section {
         }
     }
     fn default_open(self) -> bool {
+        true
+    }
+    fn compact(self) -> bool {
+        true
+    }
+    fn accented_header(self) -> bool {
         true
     }
     fn default_side(self) -> InspectorSide {
@@ -208,7 +223,7 @@ impl SheetThumbnails {
                 ctx.request_repaint();
                 return;
             }
-            let job = source(scene, sheet, units).and_then(|doc| {
+            let job = scene.capture_sheet(set, i, units).and_then(|(doc, details)| {
                 Capture::thumbnail(
                     device,
                     queue,
@@ -216,7 +231,7 @@ impl SheetThumbnails {
                     doc,
                     &settings(sheet, prefs),
                     sheet.scale,
-                    ExplodedSheet::for_sheet(set, i, &scene.model),
+                    details,
                 )
             });
             match job {
@@ -234,7 +249,7 @@ impl SheetThumbnails {
 pub(super) struct State {
     pub preferences: Preferences,
     thumbnails: SheetThumbnails,
-    geometry: Option<(u64, std::sync::Arc<Model>)>,
+    geometry: Option<(u64, benchup_core::i18n::Language, Arc<SheetGeometry>)>,
     key: Option<PreviewKey>,
     preview: Option<egui::TextureHandle>,
     capture: Option<Capture>,
@@ -337,8 +352,12 @@ fn caption(
     set: &DrawingSet,
     index: usize,
     total: usize,
+    quantity: Option<usize>,
 ) -> String {
     let mut fields = vec![format!("{index} / {total}"), title(sheet, model).to_owned()];
+    if let Some(count) = quantity {
+        fields.push(tr!("common.pieces", count = count));
+    }
     if let Some(material) = sheet
         .object
         .and_then(|id| model.objects.get(&id))
@@ -371,6 +390,13 @@ pub(super) struct ExplodedSheet {
     page: String,
 }
 
+#[derive(Default)]
+pub(super) struct SheetDetails {
+    pub(super) exploded: Option<ExplodedSheet>,
+    pub(super) machining: MachiningNotes,
+    pub(super) quantity: Option<usize>,
+}
+
 impl ExplodedSheet {
     fn for_sheet(set: &DrawingSet, index: usize, model: &Model) -> Option<Self> {
         let sheet = &set.sheets[index];
@@ -395,7 +421,9 @@ struct Sections<'a> {
     visible: Vec<usize>,
     thumbnails: &'a SheetThumbnails,
     doc: &'a mut Document,
+    geometry: &'a SheetGeometry,
     prefs: &'a mut Preferences,
+    cut_layout: crate::cutting_layout::Settings,
     export: bool,
     gpu: bool,
     error: Option<String>,
@@ -425,14 +453,22 @@ impl SectionContents<Section> for Sections<'_> {
                     )),
                 )
                 .ui(ui, |ui| {
-                    if ui.button(tr!("drawings.assembly")).clicked() {
+                    let has_assembly = set
+                        .sheets
+                        .iter()
+                        .any(|sheet| !sheet.exploded && sheet.object.is_none());
+                    let has_exploded = set.sheets.iter().any(|sheet| sheet.exploded);
+                    if ui
+                        .add_enabled(!has_assembly, egui::Button::new(tr!("drawings.assembly")))
+                        .clicked()
+                    {
                         set.sheets.push(DrawingSheet::default());
                         self.prefs.current = set.sheets.len() - 1;
                         ui.close();
                     }
                     if ui
                         .add_enabled(
-                            model.objects.len() >= 2,
+                            !has_exploded && model.objects.len() >= 2,
                             egui::Button::new(tr!("drawings.exploded")),
                         )
                         .clicked()
@@ -449,27 +485,14 @@ impl SectionContents<Section> for Sections<'_> {
                     if model.objects.is_empty() {
                         ui.label(tr!("drawings.no_parts"));
                     }
+                    ui.separator();
+                    let groups = self.geometry.part_groups();
+                    let existing = part_sheet_representatives(set, groups);
                     if ui.button(tr!("drawings.from_cut_list")).clicked() {
-                        match crate::cutting_plan::CuttingPlan::collect_assigned(
-                            model,
-                            &BTreeSet::new(),
-                            Default::default(),
-                        ) {
+                        match CuttingPlan::collect_assigned(model, &BTreeSet::new(), self.cut_layout) {
                             Ok(plan) => {
-                                let mut existing: BTreeSet<_> =
-                                    set.sheets.iter().filter_map(|s| s.object).collect();
-                                for id in plan
-                                    .groups
-                                    .iter()
-                                    .flat_map(|g| g.objects.iter().flatten())
-                                    .copied()
-                                {
-                                    if existing.insert(id) {
-                                        set.sheets.push(DrawingSheet {
-                                            object: Some(id),
-                                            ..Default::default()
-                                        });
-                                    }
+                                if let Some(first_new_sheet) = add_cut_list_sheets(set, model, groups, &plan) {
+                                    self.prefs.current = first_new_sheet;
                                 }
                             }
                             Err(e) => self.error = Some(e),
@@ -490,10 +513,28 @@ impl SectionContents<Section> for Sections<'_> {
                     );
                     let output =
                         area.show(ui, |ui| {
+                            let mut listed = BTreeSet::new();
                             for obj in model.objects.values().filter(|o| {
-                                term.is_empty() || o.name.to_lowercase().contains(&term)
+                                !model.is_hidden(o.id)
+                                    && (term.is_empty() || o.name.to_lowercase().contains(&term))
                             }) {
-                                if ui.button(&obj.name).clicked() {
+                                let representative = groups.representative(obj.id);
+                                if !listed.insert(representative) {
+                                    continue;
+                                }
+                                let count = groups.quantity(obj.id);
+                                let label = if count > 1 {
+                                    format!("{} · {}", obj.name, tr!("common.pieces", count = count))
+                                } else {
+                                    obj.name.clone()
+                                };
+                                if ui
+                                    .add_enabled(
+                                        !existing.contains(&representative),
+                                        egui::Button::new(label),
+                                    )
+                                    .clicked()
+                                {
                                     set.sheets.push(DrawingSheet {
                                         object: Some(obj.id),
                                         ..Default::default()
@@ -637,6 +678,16 @@ impl SectionContents<Section> for Sections<'_> {
                             .margin(egui::Margin::symmetric(10, 6)),
                     )
                     .accessible_name(tr!("drawings.this_sheet"));
+                    if sheet.object.is_some() && !sheet.exploded {
+                        ui.control_checkbox(
+                            &mut sheet.machining.joinery,
+                            tr!("drawings.include_joinery"),
+                        );
+                        ui.control_checkbox(
+                            &mut sheet.machining.shaping,
+                            tr!("drawings.include_shaping"),
+                        );
+                    }
                     ui.label(RichText::new(tr!("screenshot_dialog.views")).weak());
                     use crate::inspector_table::{Column, InspectorTable};
                     let mut table =
@@ -817,32 +868,189 @@ fn drawing_units(doc: &Document, prefs: &Preferences) -> benchup_core::UnitSetti
     units
 }
 
+fn part_sheet_representatives(set: &DrawingSet, groups: &PartGroups) -> BTreeSet<u64> {
+    set.sheets.iter().filter(|sheet| !sheet.exploded)
+        .filter_map(|sheet| sheet.object)
+        .map(|id| groups.representative(id))
+        .collect()
+}
+
+fn consolidate_part_sheets(set: &mut DrawingSet, groups: &PartGroups, current: &mut usize) {
+    // Sheets saved before grouping can already contain both instances. Keep
+    // separate sheets when the title, views, or any other sheet setting differs.
+    let mut seen = BTreeMap::<u64, Vec<(usize, DrawingSheet)>>::new();
+    let mut original_index = 0;
+    let mut kept = 0;
+    let selected = *current;
+    set.sheets.retain(|sheet| {
+        let duplicate = sheet
+            .object
+            .filter(|&id| !sheet.exploded && groups.quantity(id) > 1)
+            .and_then(|id| {
+                let representative = groups.representative(id);
+                let sheets = seen.entry(representative).or_default();
+                let normalized = DrawingSheet {
+                    object: Some(representative),
+                    ..sheet.clone()
+                };
+                if let Some((index, _)) = sheets.iter().find(|(_, prior)| prior == &normalized) {
+                    Some(*index)
+                } else {
+                    sheets.push((kept, normalized));
+                    None
+                }
+            });
+        if original_index == selected {
+            *current = duplicate.unwrap_or(kept);
+        }
+        original_index += 1;
+        kept += usize::from(duplicate.is_none());
+        duplicate.is_none()
+    });
+}
+
+fn add_cut_list_sheets(
+    set: &mut DrawingSet,
+    model: &Model,
+    groups: &PartGroups,
+    plan: &CuttingPlan,
+) -> Option<usize> {
+    let mut existing = part_sheet_representatives(set, groups);
+    let first = set.sheets.len();
+    for (index, group) in plan.ordered_groups().into_iter().enumerate() {
+        let mark = piece_mark(index);
+        for &id in group.objects.iter().flatten() {
+            if !existing.insert(groups.representative(id)) {
+                continue;
+            }
+            let name = model.objects[&id].name.trim();
+            let title = if name.is_empty() { mark.clone() } else { format!("{mark} · {name}") };
+            set.sheets.push(DrawingSheet { title, object: Some(id), ..Default::default() });
+        }
+    }
+    (set.sheets.len() > first).then_some(first)
+}
+
 #[derive(Clone)]
 struct Scene {
     name: String,
     display: benchup_core::DisplaySettings,
-    model: std::sync::Arc<Model>,
+    geometry: Arc<SheetGeometry>,
+}
+
+struct SheetGeometry {
+    stock: Arc<Model>,
+    evaluated: [OnceLock<benchup_core::joinery::GeometryEvaluation>; 3],
+    part_groups: OnceLock<PartGroups>,
+}
+
+impl SheetGeometry {
+    fn new(stock: Arc<Model>) -> Self {
+        Self { stock, evaluated: Default::default(), part_groups: OnceLock::new() }
+    }
+
+    fn part_groups(&self) -> &PartGroups {
+        self.part_groups.get_or_init(|| {
+            let evaluated = self.stock.has_machining()
+                .then(|| self.evaluated[2].get_or_init(|| self.stock.evaluate_joinery()));
+            PartGroups::new(&self.stock, evaluated)
+        })
+    }
+
+    fn quantity(&self, sheet: &DrawingSheet) -> Option<usize> {
+        sheet.object.filter(|_| !sheet.exploded).map(|id| self.part_groups().quantity(id))
+    }
+
+    fn model_for(&self, sheet: &DrawingSheet) -> (&Model, &[(u64, String)]) {
+        // Evaluate on the project so a joint can still see its mating board
+        // and routing can see adjacent pieces before the sheet isolates a part.
+        let options = if sheet.object.is_some() && !sheet.exploded {
+            sheet.machining
+        } else {
+            DrawingMachining::default()
+        };
+        let has_joinery = self.stock.connections.values().any(|connection| {
+            matches!(&connection.operation, ConnectionOperation::Joinery(_))
+        });
+        let has_shaping = !self.stock.routes.is_empty();
+        let joinery = options.joinery && has_joinery;
+        let shaping = options.shaping && has_shaping;
+        if !joinery && !shaping {
+            return (&self.stock, &[]);
+        }
+        let full = joinery == has_joinery && shaping == has_shaping;
+        let index = if full { 2 } else { usize::from(shaping) };
+        let evaluated = self.evaluated[index].get_or_init(|| {
+            if full {
+                return self.stock.evaluate_joinery();
+            }
+            let mut stock = (*self.stock).clone();
+            if !joinery {
+                stock.connections.retain(|_, connection| {
+                    !matches!(&connection.operation, ConnectionOperation::Joinery(_))
+                });
+            }
+            if !shaping {
+                stock.routes.clear();
+            }
+            stock.evaluate_joinery()
+        });
+        (&evaluated.model, &evaluated.errors)
+    }
+}
+
+impl Scene {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    fn new(name: String, display: benchup_core::DisplaySettings, model: Model) -> Self {
+        Self { name, display, geometry: Arc::new(SheetGeometry::new(Arc::new(model))) }
+    }
+
+    fn capture_sheet(
+        &self,
+        set: &DrawingSet,
+        index: usize,
+        units: benchup_core::UnitSettings,
+    ) -> Result<(Document, SheetDetails), String> {
+        let sheet = &set.sheets[index];
+        let (model, errors) = self.geometry.model_for(sheet);
+        let document = source(self, model, sheet, units)?;
+        let machining = MachiningNotes::for_sheet(&self.geometry.stock, &document.model, sheet, units, errors);
+        let details = SheetDetails {
+            exploded: ExplodedSheet::for_sheet(set, index, model),
+            machining,
+            quantity: self.geometry.quantity(sheet),
+        };
+        Ok((document, details))
+    }
 }
 
 fn source(
     doc: &Scene,
+    model: &Model,
     sheet: &DrawingSheet,
     units: benchup_core::UnitSettings,
 ) -> Result<Document, String> {
     let mut model = if sheet.exploded {
-        doc.model
+        model
             .exploded_drawing()
             .ok_or(tr!("drawings.explode_needs_parts"))?
     } else if let Some(id) = sheet.object {
-        if doc.model.is_hidden(id) {
+        if model.is_hidden(id) {
             return Err(tr!("interchange.there_is_no_visible_geometry_to_export").into());
         }
-        if !doc.model.objects.contains_key(&id) {
+        if !model.objects.contains_key(&id) {
             return Err(tr!("drawings.missing").into());
         }
-        doc.model.copy_entities(&BTreeSet::from([id]))
+        let mut part = model.copy_entities(&BTreeSet::from([id]));
+        // The capture app receives terminal geometry, including raw stock
+        // when both operations are disabled.
+        part.routes.clear();
+        part.connections.retain(|_, connection| {
+            !matches!(&connection.operation, ConnectionOperation::Joinery(_))
+        });
+        part
     } else {
-        (*doc.model).clone()
+        model.clone()
     };
     model.edit_context = None;
     if !sheet.dimensions {
@@ -874,7 +1082,7 @@ pub(super) struct SheetPart {
     name: String,
     dimensions: String,
     material: String,
-    quantity: usize,
+    pub(super) quantity: usize,
     faces: Vec<u64>,
 }
 
@@ -971,23 +1179,35 @@ pub(super) fn paint_parts(
         ink,
     );
     y += PARTS_HEADING;
-    let columns: &[f32] = if numbered {
-        &[0., 0.10, 0.34, 0.44, 0.78, 1.]
-    } else {
-        &[0., 0.31, 0.41, 0.77, 1.]
+    let limit = listed_parts(rect, parts.len());
+    let font = FontId::proportional(11.);
+    let number_width = |number: usize| {
+        let text = p.layout_no_wrap(number.to_string(), font.clone(), ink);
+        (text.size().x + 8.).max(width * 0.10).min(width * 0.5)
     };
+    let item_width = if numbered { number_width(limit) } else { 0. };
+    let quantity_width = parts[..limit]
+        .iter()
+        .map(|part| number_width(part.quantity))
+        .fold(width * 0.10, f32::max);
+    let remaining = width - item_width - quantity_width;
+    let name_end = item_width + remaining * if numbered { 0.30 } else { 0.345 };
+    let quantity_end = name_end + quantity_width;
+    let dimensions_end = quantity_end + remaining * if numbered { 0.425 } else { 0.40 };
+    let columns = [0., item_width, name_end, quantity_end, dimensions_end, width];
+    let first = usize::from(!numbered);
     let row = |y: f32, values: [&str; 5]| {
         p.hline(left..=right, y, Stroke::new(0.7, Color32::GRAY));
-        for (column, value) in columns.windows(2).zip(&values[usize::from(!numbered)..]) {
+        for (column, value) in columns[first..].windows(2).zip(&values[first..]) {
             let cell = Rect::from_min_max(
-                egui::pos2(left + width * column[0], y),
-                egui::pos2(left + width * column[1] - 3., y + PARTS_ROW),
+                egui::pos2(left + column[0], y),
+                egui::pos2(left + column[1] - 3., y + PARTS_ROW),
             );
             p.with_clip_rect(cell.intersect(p.clip_rect())).text(
-                cell.left_center(),
+                cell.left_center() + egui::vec2(3., 0.),
                 Align2::LEFT_CENTER,
                 *value,
-                FontId::proportional(11.),
+                font.clone(),
                 ink,
             );
         }
@@ -1003,7 +1223,6 @@ pub(super) fn paint_parts(
         ],
     );
     y += PARTS_ROW;
-    let limit = listed_parts(rect, parts.len());
     for (index, part) in parts[..limit].iter().enumerate() {
         row(
             y,
@@ -1179,7 +1398,8 @@ impl ExplodedSheet {
     }
 }
 
-const INDICATOR_RADIUS: f32 = 10.;
+const INDICATOR_RADIUS: f32 = 14.;
+const INDICATOR_INK: Color32 = Color32::from_rgb(211, 49, 42);
 
 fn indicator_position(scene: Rect, anchor: Pos2, occupied: &[Pos2]) -> Option<Pos2> {
     let inset = scene.shrink(INDICATOR_RADIUS + 1.);
@@ -1264,7 +1484,7 @@ pub(super) fn paint_part_indicators(
         })
         .collect();
 
-    let ink = Color32::from_rgb(211, 49, 42);
+    let ink = INDICATOR_INK;
     let painter = ui.painter().with_clip_rect(scene.intersect(ui.clip_rect()));
     let mut occupied: Vec<_> = anchors.iter().map(|&(_, anchor)| anchor).collect();
     let mut indicators = Vec::new();
@@ -1282,7 +1502,7 @@ pub(super) fn paint_part_indicators(
             center,
             Align2::CENTER_CENTER,
             number.to_string(),
-            FontId::proportional(12.),
+            FontId::proportional(16.),
             ink,
         );
     }
@@ -1296,7 +1516,7 @@ pub(super) fn paint_extents(
     camera: &Camera,
     (lo, hi): (DVec3, DVec3),
     units: benchup_core::UnitSettings,
-) {
+) -> Vec<Rect> {
     let mut bounds = Rect::NOTHING;
     for x in [lo.x, hi.x] {
         for y in [lo.y, hi.y] {
@@ -1310,7 +1530,7 @@ pub(super) fn paint_extents(
     // A fixed print scale can deliberately crop a large part. Never dimension
     // cropped endpoints as though they were the full part.
     if !bounds.is_finite() || !scene.expand(1.).contains_rect(bounds) {
-        return;
+        return Vec::new();
     }
     let span = hi - lo;
     let ink = Color32::from_rgb(52, 68, 59);
@@ -1319,6 +1539,7 @@ pub(super) fn paint_extents(
     let font = FontId::proportional(15.);
     let painter = ui.painter();
     let tick = egui::vec2(3., -3.);
+    let mut labels = Vec::with_capacity(2);
     let width = span.dot(camera.right().abs());
     if width > 1e-7 {
         let y = bounds.bottom() + 15.;
@@ -1328,13 +1549,13 @@ pub(super) fn paint_extents(
             let p = egui::pos2(x, y);
             painter.line_segment([p - tick, p + tick], stroke);
         }
-        painter.text(
+        labels.push(painter.text(
             egui::pos2(bounds.center().x, y + 3.),
             Align2::CENTER_TOP,
             units.format_length(width),
             font.clone(),
             ink,
-        );
+        ));
     }
     let height = span.dot(camera.up().abs());
     if height > 1e-7 {
@@ -1345,14 +1566,15 @@ pub(super) fn paint_extents(
             let p = egui::pos2(x, y);
             painter.line_segment([p - tick, p + tick], stroke);
         }
-        painter.text(
+        labels.push(painter.text(
             egui::pos2(x + 5., bounds.center().y),
             Align2::LEFT_CENTER,
             units.format_length(height),
             font,
             ink,
-        );
+        ));
     }
+    labels
 }
 
 fn preview_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
@@ -1423,7 +1645,7 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
             egui::vec2(selector_width, 32.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                crate::theme::select_box("drawings_sheet_picker")
+                crate::theme::borderless_select_box("drawings_sheet_picker")
                     .width(selector_width)
                     .truncate()
                     .selected_text(label)
@@ -1485,7 +1707,7 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
                 {
                     prefs.zoom = (prefs.zoom - 25.).max(MIN_PREVIEW_ZOOM);
                 }
-                crate::theme::select_box("drawings_preview_zoom")
+                crate::theme::borderless_select_box("drawings_preview_zoom")
                     .width(70.)
                     .selected_text(format!("{:.0}%", prefs.zoom))
                     .show_ui(ui, |ui| {
@@ -1525,18 +1747,43 @@ impl BenchUpApp {
     pub(super) fn drawings_stage(&mut self, ui: &mut egui::Ui) {
         self.viewport = Rect::NOTHING;
         let ctx = ui.ctx().clone();
+        let revision = self.document_revision(&ctx);
+        let language = benchup_core::i18n::current_language();
+        if self
+            .drawings
+            .geometry
+            .as_ref()
+            .is_none_or(|(stamp, locale, _)| *stamp != revision || *locale != language)
+        {
+            let geometry = SheetGeometry::new(self.document_model.shared());
+            self.drawings.geometry = Some((revision, language, Arc::new(geometry)));
+        }
+        let geometry = self.drawings.geometry.as_ref().unwrap().2.clone();
         self.drawings.preferences.current = self
             .drawings
             .preferences
             .current
             .min(self.doc.drawings.sheets.len().saturating_sub(1));
         let before = self.doc.drawings.clone();
+        if self.doc.drawings.sheets.iter()
+            .filter(|sheet| !sheet.exploded && sheet.object.is_some())
+            .nth(1)
+            .is_some()
+        {
+            consolidate_part_sheets(
+                &mut self.doc.drawings,
+                geometry.part_groups(),
+                &mut self.drawings.preferences.current,
+            );
+        }
         let mut widths = [self.left_inspector_width, self.inspector_width];
         let mut sections = Sections {
             visible: Vec::new(),
             thumbnails: &self.drawings.thumbnails,
             doc: &mut self.doc,
+            geometry: &geometry,
             prefs: &mut self.drawings.preferences,
+            cut_layout: self.project.cutting_plan_layout,
             export: false,
             gpu: self.screenshot_gpu.is_some(),
             error: None,
@@ -1572,26 +1819,9 @@ impl BenchUpApp {
             });
         }
         preview_controls(ui, &self.doc, &mut self.drawings.preferences);
-        let revision = self.document_revision(&ctx);
-        if self
-            .drawings
-            .geometry
-            .as_ref()
-            .is_none_or(|(stamp, _)| *stamp != revision)
-        {
-            let model = self.document_model.shared();
-            // Evaluate joinery before isolating the part so that the mating board
-            // is still present when the core computes its mortise or tenon.
-            let model = if model.has_machining() {
-                std::sync::Arc::new(model.evaluate_joinery().model)
-            } else {
-                model
-            };
-            self.drawings.geometry = Some((revision, model));
-        }
         let scene = Scene {
             name: self.doc.name.clone(),
-            model: self.drawings.geometry.as_ref().unwrap().1.clone(),
+            geometry,
             display: self.doc.display.clone(),
         };
         self.drawings.thumbnails.update(
@@ -1608,10 +1838,11 @@ impl BenchUpApp {
             self.start_drawing_export(&ctx, scene.clone());
         }
         let prefs = &self.drawings.preferences;
-        let sheet = &self.doc.drawings.sheets[prefs.current];
+        let index = prefs.current;
+        let sheet = &self.doc.drawings.sheets[index];
         let settings = settings(sheet, prefs);
         let units = drawing_units(&self.doc, prefs);
-        let exploded = ExplodedSheet::for_sheet(&self.doc.drawings, prefs.current, &scene.model);
+        let exploded = ExplodedSheet::for_sheet(&self.doc.drawings, index, &scene.geometry.stock);
         let key = PreviewKey {
             revision,
             settings: settings.clone(),
@@ -1621,9 +1852,9 @@ impl BenchUpApp {
             },
             display: self.doc.display.clone(),
             name: self.doc.name.clone(),
-            language: benchup_core::i18n::current_language(),
+            language,
             units,
-            exploded: exploded.clone(),
+            exploded,
         };
         if self.drawings.key.as_ref() != Some(&key) {
             self.drawings.clear_preview();
@@ -1677,9 +1908,14 @@ impl BenchUpApp {
                             .filter(|s| s.included)
                             .count(),
                         sheets.iter().filter(|s| s.included).count(),
+                        scene.geometry.quantity(sheet),
                     )
                 } else {
-                    tr!("drawings.excluded").into()
+                    let excluded = tr!("drawings.excluded");
+                    scene.geometry.quantity(sheet).map_or_else(
+                        || excluded.into(),
+                        |count| format!("{excluded}   ·   {}", tr!("common.pieces", count = count)),
+                    )
                 };
                 let (canvas, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
                 let fit = screenshot_dialog::preview_paper_rect(canvas, &settings);
@@ -1713,15 +1949,20 @@ impl BenchUpApp {
                             let (device, queue) = gpu.ok_or(tr!(
                                 "screenshot_dialog.a_compatible_gpu_renderer_is_required_for_screenshots"
                             ))?;
+                            let (document, details) = scene.capture_sheet(
+                                &self.doc.drawings,
+                                index,
+                                units,
+                            )?;
                             Capture::drawing(
                                 device,
                                 queue,
                                 &ctx,
-                                source(&scene, sheet, units)?,
+                                document,
                                 &settings,
                                 Some(extent),
                                 sheet.scale,
-                                exploded,
+                                details,
                             )
                         })();
                         match result {
@@ -1782,7 +2023,7 @@ impl BenchUpApp {
                 if sheet.exploded {
                     String::new()
                 } else {
-                    caption(sheet, &self.doc.model, &set, i + 1, set.sheets.len())
+                    caption(sheet, &self.doc.model, &set, i + 1, set.sheets.len(), scene.geometry.quantity(sheet))
                 }
             })
             .collect();
@@ -1813,15 +2054,16 @@ impl BenchUpApp {
                 let (device, queue) = self.screenshot_gpu.as_ref().ok_or(tr!(
                     "screenshot_dialog.a_compatible_gpu_renderer_is_required_for_screenshots"
                 ))?;
+                let (document, details) = job.scene.capture_sheet(&job.set, index, job.units)?;
                 job.capture = Some(Capture::drawing(
                     device,
                     queue,
                     ctx,
-                    source(&job.scene, sheet, job.units)?,
+                    document,
                     &settings,
                     None,
                     sheet.scale,
-                    ExplodedSheet::for_sheet(&job.set, index, &job.scene.model),
+                    details,
                 )?);
             }
             job.capture.as_mut().unwrap().poll_sheet(ctx)
@@ -1884,6 +2126,143 @@ impl BenchUpApp {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawings_wine_rack_groups_both_neck_cradles() {
+        let mut doc =
+            project_files::decode(include_bytes!("../../../assets/start/wine-rack.bup")).unwrap();
+        let necks: Vec<_> = doc.model.objects.values()
+            .filter(|object| object.name == "Neck cradle")
+            .map(|object| object.id)
+            .collect();
+        assert_eq!(necks.len(), 2);
+        let geometry = SheetGeometry::new(Arc::new(doc.model.clone()));
+        let groups = geometry.part_groups();
+        let plan =
+            CuttingPlan::collect_assigned(&doc.model, &BTreeSet::new(), Default::default()).unwrap();
+        assert_eq!(add_cut_list_sheets(&mut doc.drawings, &doc.model, groups, &plan), Some(1));
+        let neck_sheets: Vec<_> = doc.drawings.sheets.iter()
+            .filter(|sheet| sheet.object.is_some_and(|id| necks.contains(&id)))
+            .collect();
+        assert_eq!(neck_sheets.len(), 1);
+        let sheet = neck_sheets[0].clone();
+        assert_eq!(geometry.quantity(&sheet), Some(2));
+        let caption = caption(&sheet, &doc.model, &doc.drawings, 1, 1, geometry.quantity(&sheet));
+        assert!(caption.contains(&tr!("common.pieces", count = 2)));
+
+        let other = necks.into_iter().find(|&id| Some(id) != sheet.object).unwrap();
+        let duplicate = DrawingSheet {
+            object: Some(other),
+            ..sheet.clone()
+        };
+        let detail = DrawingSheet {
+            scale: Some(2),
+            ..duplicate.clone()
+        };
+        doc.drawings.sheets.extend([duplicate, detail.clone()]);
+        let count = doc.drawings.sheets.len();
+        let mut current = count - 2;
+        consolidate_part_sheets(&mut doc.drawings, groups, &mut current);
+        assert_eq!(doc.drawings.sheets.len(), count - 1);
+        assert_eq!(doc.drawings.sheets[current], sheet);
+        assert_eq!(doc.drawings.sheets.last(), Some(&detail));
+    }
+
+    #[test]
+    fn drawings_cut_list_draws_equal_parts_once_and_reports_the_live_quantity() {
+        let corners = [
+            DVec3::ZERO,
+            DVec3::X * 0.3,
+            DVec3::new(0.3, 0.1, 0.),
+            DVec3::Y * 0.1,
+            DVec3::ZERO,
+        ];
+        let mut blank = Model::default();
+        blank.draw_polyline(&corners, false).unwrap();
+        let face = *blank.faces.keys().next().unwrap();
+        let normal = benchup_core::faces::plane(&blank, &blank.faces[&face].vertices).unwrap().normal;
+        blank.push_pull(face, 0.04 / normal.z).unwrap();
+
+        let mut model = Model::default();
+        let [a, b, routed, walnut] = ["Rail", "Rail copy", "Routed rail", "Walnut rail"].map(|name| {
+            let entities = model.paste_entities(&blank, DVec3::X * model.objects.len() as f64);
+            let id = model.make_object(&entities, false, name).unwrap();
+            model.objects.get_mut(&id).unwrap().stock_material = Some(benchup_core::StockMaterial {
+                name: if name == "Walnut rail" { "Walnut" } else { "Oak" }.into(),
+                dimensions: [400, 1500, 6000],
+            });
+            id
+        });
+        model.rotate_selection(&BTreeSet::from([b]), DVec3::X, DVec3::new(1., 2., 3.), 43.).unwrap();
+        let edge = model.objects[&routed].entities.iter().copied().find(|id| model.edges.contains_key(id)).unwrap();
+        model.routes.insert(edge, Default::default());
+
+        let geometry = SheetGeometry::new(Arc::new(model.clone()));
+        let groups = geometry.part_groups();
+        assert_eq!(groups.representative(b), a);
+        assert_eq!(groups.quantity(a), 2);
+        assert_eq!(groups.quantity(routed), 1);
+        assert_eq!(groups.quantity(walnut), 1);
+        let plan = CuttingPlan::collect_assigned(&model, &BTreeSet::new(), Default::default()).unwrap();
+        assert!(plan.groups.iter().any(|group| [a, b, routed].iter().all(|id| group.objects.contains(&Some(*id)))));
+
+        let mut set = DrawingSet::default();
+        assert_eq!(add_cut_list_sheets(&mut set, &model, groups, &plan), Some(1));
+        assert_eq!(set.sheets.len(), 4);
+        assert_eq!(add_cut_list_sheets(&mut set, &model, groups, &plan), None);
+        let index = set.sheets.iter().position(|sheet| sheet.object.is_some_and(|id| {
+            groups.representative(id) == a
+        })).unwrap();
+        let sheet = &set.sheets[index];
+        let quantity = geometry.quantity(sheet);
+        assert_eq!(quantity, Some(2));
+        assert!(caption(sheet, &model, &set, index + 1, set.sheets.len(), quantity)
+            .contains(&tr!("common.pieces", count = 2)));
+
+        // A manually added drawing of either copy also represents the group.
+        let mut manual = DrawingSet { sheets: vec![DrawingSheet { object: Some(b), ..Default::default() }], ..Default::default() };
+        assert_eq!(add_cut_list_sheets(&mut manual, &model, groups, &plan), Some(1));
+        assert_eq!(manual.sheets.len(), 3);
+
+        model.hidden.insert(b);
+        let updated = SheetGeometry::new(Arc::new(model));
+        assert_eq!(updated.part_groups().quantity(a), 1);
+    }
+
+    #[test]
+    fn narrow_parts_schedule_keeps_item_numbers_and_quantities_inside_cells() {
+        use crate::test_ui::ContextExt;
+
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(160., 260.));
+        let parts: Vec<_> = (0..12)
+            .map(|_| SheetPart {
+                name: "Rail".into(),
+                dimensions: "100 × 50 × 20".into(),
+                material: "Oak".into(),
+                quantity: 1234,
+                faces: Vec::new(),
+            })
+            .collect();
+        let output = egui::Context::default().run_test_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| assert_eq!(paint_parts(ui, rect, &parts, true), parts.len()),
+        );
+        for label in ["12", "1234"] {
+            let (shape, text) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some((shape, text)),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(shape.clip_rect.contains_rect(text.visual_bounding_rect()));
+            assert!(text.pos.x >= shape.clip_rect.left() + 2.);
+        }
+    }
 
     #[test]
     fn exploded_details_use_export_order_and_leave_room_for_steps_and_title() {
@@ -2003,6 +2382,7 @@ mod tests {
         let sheet = DrawingSheet {
             title: "Stile detail".into(),
             object: Some(part),
+            machining: DrawingMachining { joinery: true, shaping: false },
             views: [false, true, false, false],
             scale: Some(10),
             ..Default::default()
@@ -2025,12 +2405,8 @@ mod tests {
             serde_json::from_value::<Document>(legacy).unwrap().drawings,
             DrawingSet::default()
         );
-        let scene = Scene {
-            name: doc.name.clone(),
-            display: doc.display.clone(),
-            model: std::sync::Arc::new(doc.model.clone()),
-        };
-        let isolated = source(&scene, &sheet, doc.display.units).unwrap();
+        let scene = Scene::new(doc.name.clone(), doc.display.clone(), doc.model.clone());
+        let (isolated, _) = scene.capture_sheet(&doc.drawings, 1, doc.display.units).unwrap();
         assert_eq!(isolated.model.edges.len(), 1);
         assert!(isolated.model.dimensions.is_empty());
         assert!(doc.model.dimensions.is_empty());
@@ -2041,6 +2417,7 @@ mod tests {
         assert!(
             source(
                 &scene,
+                &doc.model,
                 &DrawingSheet {
                     object: Some(u64::MAX),
                     ..sheet
@@ -2063,14 +2440,12 @@ mod tests {
             project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
         doc.display.drawing_part_indicators = false;
         let units = doc.display.units;
-        let scene = Scene {
-            name: doc.name,
-            model: std::sync::Arc::new(doc.model),
-            display: doc.display,
-        };
+        let scene = Scene::new(doc.name, doc.display, doc.model);
         let sheet = DrawingSheet::default();
         let settings = settings(&sheet, &Preferences::default());
-        let drawing = source(&scene, &sheet, units).unwrap();
+        let set = DrawingSet { sheets: vec![sheet], ..Default::default() };
+        let (drawing, details) = scene.capture_sheet(&set, 0, units).unwrap();
+        assert!(details.machining.is_empty());
         let points = screenshots::visible_points(&drawing.model);
         let (lo, hi) = points.iter().fold((points[0], points[0]), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
@@ -2092,7 +2467,7 @@ mod tests {
                 &settings,
                 extent,
                 None,
-                None,
+                SheetDetails::default(),
             )
             .unwrap();
             device
@@ -2158,11 +2533,7 @@ mod tests {
         let doc =
             project_files::decode(include_bytes!("../tests/fixtures/hall-bench.bup")).unwrap();
         let units = doc.display.units;
-        let mut scene = Scene {
-            name: doc.name,
-            model: std::sync::Arc::new(doc.model.evaluate_joinery().model),
-            display: doc.display,
-        };
+        let mut scene = Scene::new(doc.name, doc.display, doc.model);
         let sheet = DrawingSheet {
             exploded: true,
             views: [false, false, false, true],
@@ -2175,8 +2546,7 @@ mod tests {
         for numbered in [true, false] {
             scene.display.drawing_part_indicators = numbered;
             for extent in [Some(320), Some(900), None] {
-                let doc = source(&scene, &sheet, units).unwrap();
-                let details = ExplodedSheet::for_sheet(&set, 0, &scene.model);
+                let (doc, details) = scene.capture_sheet(&set, 0, units).unwrap();
                 let mut capture = if extent == Some(320) {
                     Capture::thumbnail(&device, &queue, &ctx, doc, &settings, None, details)
                 } else {
@@ -2236,16 +2606,7 @@ mod tests {
             object: Some(id),
             ..Default::default()
         });
-        let model = if doc.model.has_machining() {
-            doc.model.evaluate_joinery().model
-        } else {
-            doc.model
-        };
-        let scene = Scene {
-            name: doc.name.clone(),
-            display: doc.display.clone(),
-            model: std::sync::Arc::new(model),
-        };
+        let scene = Scene::new(doc.name.clone(), doc.display.clone(), doc.model);
         let prefs = Preferences {
             units: Some(benchup_core::LengthUnit::Millimeters),
             ..Default::default()
@@ -2258,7 +2619,7 @@ mod tests {
                 length: benchup_core::LengthUnit::Millimeters,
                 ..Default::default()
             };
-            let prepared = source(&scene, sheet, units).unwrap();
+            let (prepared, details) = scene.capture_sheet(&doc.drawings, i, units).unwrap();
             let mut capture = Capture::drawing(
                 &device,
                 &queue,
@@ -2267,7 +2628,7 @@ mod tests {
                 &settings,
                 None,
                 sheet.scale,
-                ExplodedSheet::for_sheet(&doc.drawings, i, &scene.model),
+                details,
             )
             .unwrap();
             device
@@ -2281,10 +2642,11 @@ mod tests {
             pages.push(page);
             captions.push(caption(
                 sheet,
-                &scene.model,
+                &scene.geometry.stock,
                 &doc.drawings,
                 i + 1,
                 doc.drawings.sheets.len(),
+                scene.geometry.quantity(sheet),
             ));
         }
         let settings = settings(&doc.drawings.sheets[0], &prefs);

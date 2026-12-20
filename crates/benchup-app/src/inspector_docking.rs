@@ -72,6 +72,9 @@ pub(in super::super) trait DockSection:
     fn compact(self) -> bool {
         false
     }
+    fn accented_header(self) -> bool {
+        false
+    }
     fn header_divider(self) -> bool {
         false
     }
@@ -1254,6 +1257,7 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
         count: list.as_ref().map_or_else(|| host.section_count(section), |list| list.total),
         note: note.as_deref(),
         compact: section.compact(),
+        accented_header: section.accented_header(),
         divider: section.header_divider(),
         flush: list.is_some() || section.flush_body(),
     };
