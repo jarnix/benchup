@@ -220,6 +220,13 @@ enum MainSection {
     Drawings,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum JoineryScope {
+    #[default]
+    EditContext,
+    Assembly,
+}
+
 impl MainSection {
     const NUMBERED: [Self; 3] = [Self::Design, Self::Joinery, Self::Shaping];
     const PLANNING: [Self; 3] = [Self::CutList, Self::Estimate, Self::Drawings];
@@ -251,6 +258,15 @@ impl MainSection {
 
     fn has_modeling_tools(self) -> bool {
         matches!(self, Self::Design | Self::Joinery | Self::Shaping)
+    }
+
+    fn joinery_scope(self, model: &Model) -> JoineryScope {
+        // Shaping works on the joined parts, including inside an open board.
+        if self == Self::Shaping && model.edit_context.is_some() {
+            JoineryScope::Assembly
+        } else {
+            JoineryScope::EditContext
+        }
     }
 
     fn icon(self) -> Option<&'static str> {
@@ -5208,12 +5224,12 @@ impl BenchUpApp {
         {
             return Some(id);
         }
-        // Select and move the visible machined boards, retaining their source
-        // object IDs. The cache restores stock geometry in the active edit scope.
+        // Select and move the visible machined boards, retaining their source object IDs.
         if matches!(self.tool,Tool::Select|Tool::Move|Tool::Rotate|Tool::Scale)
             && self.doc.model.has_machining()
             {
-            return self.joinery_geometry.pick(&self.doc.model,&self.doc.camera,&self.doc.display,size,pixel,include_faces);
+            let scope = self.main_section.joinery_scope(&self.doc.model);
+            return self.joinery_geometry.pick(&self.doc.model, scope, &self.doc.camera, &self.doc.display, size, pixel, include_faces);
         }
         self.prepare_picking();
         self.picking_cache.pick(
@@ -5631,8 +5647,9 @@ impl BenchUpApp {
             self.prepare_picking();
             (&self.face_cache, &self.entity_cache, &self.picking_cache)
         } else {
+            let scope = self.main_section.joinery_scope(&self.doc.model);
             let (_, faces, entities, picking) = self.joinery_geometry
-                .evaluated_picking(&self.doc.model, &self.doc.display);
+                .evaluated_picking(&self.doc.model, scope, &self.doc.display);
             (faces, entities, &*picking)
         };
         // Context geometry is faded/hidden while editing another group. It
@@ -6438,11 +6455,12 @@ impl BenchUpApp {
                 .unwrap_or(&self.doc.model)
         });
         let source_stock = model;
+        let joinery_scope = self.main_section.joinery_scope(model);
         let evaluated = !model.connections.is_empty() || !model.routes.is_empty();
         if evaluated {
             #[cfg(not(target_arch = "wasm32"))]
             let _profile = viewport_benchmark::scope("geometry_update");
-            self.joinery_geometry.update_render(model,
+            self.joinery_geometry.update_render(model, joinery_scope,
                 self.history_preview.is_none() && self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()),
                 ui.ctx(), &self.doc.display, &self.shadow_cache, machining_revision);
         } else {
@@ -6489,7 +6507,7 @@ impl BenchUpApp {
                 self.render_model
                     .update_from_source(self.document_model.shared(), revision)
             } else if let Some(revision) = machining_revision.filter(|_| joint_preview.is_none()) {
-                self.render_model.update_evaluated(model, revision)
+                self.render_model.update_evaluated(model, revision, joinery_scope)
             } else {
                 self.render_model.update(model)
             };
@@ -6556,6 +6574,7 @@ impl BenchUpApp {
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
+        themed_display.joinery_exploded &= self.main_section == MainSection::Joinery;
         if shaping_focus.is_some() {
             themed_display.group_emphasis = false;
         }

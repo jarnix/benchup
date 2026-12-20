@@ -138,7 +138,7 @@ impl Target {
 }
 
 struct Validation {
-    revision: u64,
+    source: (u64, Option<u64>, JoineryScope),
     draft: BTreeMap<u64, Settings>,
     result: benchup_core::joinery::GeometryEvaluation,
 }
@@ -1228,19 +1228,23 @@ impl BenchUpApp {
             return;
         }
         let revision = self.document_revision(ctx);
+        let scope = self.main_section.joinery_scope(&self.doc.model);
+        let stamp = (revision, self.doc.model.edit_context, scope);
         let editor = &mut self.router_editor;
         if editor
             .validation
             .as_ref()
-            .is_some_and(|preview| preview.revision == revision && preview.draft == editor.draft)
+            .is_some_and(|preview| preview.source == stamp && preview.draft == editor.draft)
         {
             return;
         }
         let mut source = self.doc.model.clone();
-        super::joinery::scope_joints_for_view(&mut source);
+        if scope == JoineryScope::EditContext {
+            super::joinery::scope_joints_for_view(&mut source);
+        }
         apply_draft(&mut source, &editor.draft);
         editor.validation = Some(Validation {
-            revision,
+            source: stamp,
             draft: editor.draft.clone(),
             result: editor.evaluation.evaluate(&source),
         });
@@ -2350,7 +2354,7 @@ mod tests {
             assert!(machined_in_scope.errors.is_empty());
             assert!(!machined_in_scope.model.edges.contains_key(&edge), "routing must stay visible inside its group with {tool:?}");
             let (pick_model, _, _, _) = reopened.joinery_geometry.evaluated_picking(
-                &reopened.doc.model, &reopened.doc.display,
+                &reopened.doc.model, JoineryScope::EditContext, &reopened.doc.display,
             );
             assert!(!pick_model.edges.contains_key(&edge), "picking must use the visible routed geometry");
             assert!(!pick_model.routing_appearance.faces.is_empty());

@@ -205,7 +205,7 @@ impl BenchUpApp {
         } else {
             let (_, faces, entities, _) = self
                 .joinery_geometry
-                .evaluated_picking(&self.doc.model, &self.doc.display);
+                .evaluated_picking(&self.doc.model, JoineryScope::EditContext, &self.doc.display);
             (faces, entities)
         };
         self.walk.world = World::new(
@@ -236,7 +236,7 @@ impl BenchUpApp {
         } else {
             let (_, faces, entities, picking) = self
                 .joinery_geometry
-                .evaluated_picking(&self.doc.model, &self.doc.display);
+                .evaluated_picking(&self.doc.model, JoineryScope::EditContext, &self.doc.display);
             (faces, entities, &*picking)
         };
         let point = if let Some((id, _, point)) = picking.nearest_unscoped(faces, entities, ray) {

@@ -1,5 +1,6 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use egui::{Color32, Rect};
+use crate::app::JoineryScope;
 use crate::app::surface_appearance::{Catalog, FaceMaterial};
 use benchup_core::{Camera, CameraView, DVec2, DVec3, Face, Model};
 use std::collections::BTreeMap;
@@ -150,7 +151,7 @@ pub struct ModelSnapshot {
     model: Option<Arc<Model>>,
     revision: u64,
     source_revision: Option<u64>,
-    evaluated_source: Option<(u64, Option<u64>)>,
+    evaluated_source: Option<(u64, Option<u64>, JoineryScope)>,
     assigned_stock: bool,
     bounds: Option<(DVec3, DVec3)>,
     visible_bounds: Option<Option<(DVec3, DVec3)>>,
@@ -244,8 +245,8 @@ impl ModelSnapshot {
     /// its snapshot across camera frames without scanning the derived mesh.
     /// Source and evaluated stamps are separate: equal counters never alias a
     /// source board snapshot with its cut result. Scope still affects the mesh.
-    pub(crate) fn update_evaluated(&mut self, model: &Model, source_revision: u64) -> u64 {
-        let stamp = (source_revision, model.edit_context);
+    pub(crate) fn update_evaluated(&mut self, model: &Model, source_revision: u64, scope: JoineryScope) -> u64 {
+        let stamp = (source_revision, model.edit_context, scope);
         self.source_revision = None;
         if self.evaluated_source != Some(stamp) {
             self.set_model(Arc::new(model.clone()));
@@ -4551,26 +4552,26 @@ mod tests {
         let mut snapshot = ModelSnapshot::default();
         snapshot.update_from_source(Arc::clone(&source), 1);
         let source_revision = snapshot.revision();
-        snapshot.update_evaluated(&evaluated, 1);
+        snapshot.update_evaluated(&evaluated, 1, JoineryScope::EditContext);
         assert!(snapshot.revision() > source_revision, "source and machined revisions cannot alias");
         assert_eq!(snapshot.shared().as_ref(), &evaluated);
         let first = snapshot.shared();
         let revision = snapshot.revision();
         for _ in 0..60 {
-            assert_eq!(snapshot.update_evaluated(&evaluated, 1), revision);
+            assert_eq!(snapshot.update_evaluated(&evaluated, 1, JoineryScope::EditContext), revision);
             assert!(Arc::ptr_eq(&first, &snapshot.shared()));
         }
         evaluated.move_selection(&std::collections::BTreeSet::from([object]), DVec3::Z).unwrap();
-        assert!(snapshot.update_evaluated(&evaluated, 2) > revision);
+        assert!(snapshot.update_evaluated(&evaluated, 2, JoineryScope::EditContext) > revision);
         assert_eq!(snapshot.shared().as_ref(), &evaluated);
         let revision = snapshot.revision();
         assert!(evaluated.enter_object(object));
-        assert!(snapshot.update_evaluated(&evaluated, 2) > revision);
+        assert!(snapshot.update_evaluated(&evaluated, 2, JoineryScope::EditContext) > revision);
         assert_eq!(snapshot.shared().edit_context, Some(object));
         // Returning to stock with the same source counter still replaces cuts.
         snapshot.update_from_source(Arc::clone(&source), 2);
         assert!(Arc::ptr_eq(&source, &snapshot.shared()));
-        snapshot.update_evaluated(&evaluated, 2);
+        snapshot.update_evaluated(&evaluated, 2, JoineryScope::EditContext);
         assert_eq!(snapshot.shared().as_ref(), &evaluated);
     }
 

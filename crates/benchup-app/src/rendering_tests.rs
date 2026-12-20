@@ -67,13 +67,109 @@ fn joint_guide_cache_tracks_section_selection_and_visibility_without_changing_pr
             app.connection_sidebar_selection(&ctx);
             render(&mut app, &ctx, rect);
             assert_eq!(app.scene_cache.key.as_ref().unwrap().display.wood_joinery,
-                section == MainSection::Joinery && app.selected.is_empty());
+                matches!(section, MainSection::Joinery | MainSection::Shaping) && app.selected.is_empty());
             assert!(app.doc.display.wood_joinery);
         }
     }
+    app.switch_main_section(MainSection::Shaping, &ctx);
+    app.doc.display.joinery_exploded = true;
+    render(&mut app, &ctx, rect);
+    let display = &app.scene_cache.key.as_ref().unwrap().display;
+    assert!(display.wood_joinery);
+    assert!(!display.joinery_exploded);
+    assert!(app.doc.display.joinery_exploded);
+
     app.doc.display.wood_joinery = false;
     render(&mut app, &ctx, rect);
     assert!(!app.scene_cache.key.as_ref().unwrap().display.wood_joinery);
+}
+
+#[test]
+fn joint_indicators_keep_large_shaping_scenes_resident_when_selection_changes() {
+    let mut doc = Document::default();
+    doc.model = crate::picking::tests::triangle_grid(1024);
+    let first = ui_solid_box(&mut doc.model, DVec3::Z, DVec3::new(0.3, 0.1, 1.04));
+    let second = ui_solid_box(&mut doc.model, DVec3::new(0.25, 0., 1.), DVec3::new(0.55, 0.1, 1.04));
+    doc.model.add_connection(benchup_core::connections::Connection {
+        members: [first, second], entry_face: None,
+        operation: benchup_core::connections::ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    doc.display.wood_joinery = true;
+    let mut app = BenchUpApp::with_document(doc, None, true);
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    app.switch_main_section(MainSection::Shaping, &ctx);
+    for selection in [BTreeSet::new(), BTreeSet::from([first]), BTreeSet::new()] {
+        app.selected = selection;
+        app.doc.camera.yaw += 0.1;
+        render(&mut app, &ctx, rect);
+        assert_eq!(app.scene_cache.resident_builds(), 1);
+        assert_eq!(app.scene_cache.mesh_builds, 0);
+    }
+}
+
+#[test]
+fn shaping_keeps_joint_cuts_when_editing_a_routed_board() {
+    use benchup_core::{connections::{Connection, ConnectionOperation}, router::Settings};
+
+    let mut doc = Document::default();
+    let board = ui_solid_box(&mut doc.model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    let mate = ui_solid_box(&mut doc.model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
+    doc.model.add_connection(Connection {
+        members: [board, mate],
+        entry_face: None,
+        operation: ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    let route = doc.model.objects[&board].entities.iter()
+        .filter_map(|id| doc.model.edges.get(id))
+        .find(|edge| {
+            let (a, b) = doc.model.points(edge);
+            [a, b].iter().all(|p| p.x.abs() < 1e-9 && (p.z - 0.04).abs() < 1e-9)
+        }).unwrap().id;
+    doc.model.routes.insert(route, Settings::default());
+    let saved = doc.model.clone();
+    let joined = saved.evaluate_joinery();
+    assert!(joined.errors.is_empty(), "{:?}", joined.errors);
+    let mut routed_stock = saved.clone();
+    routed_stock.connections.clear();
+    let routed_stock = routed_stock.evaluate_joinery();
+    let joined_volume = joined.model.solid_volume(board).unwrap();
+    let routed_volume = routed_stock.model.solid_volume(board).unwrap();
+    assert!(joined_volume < routed_volume - 1e-9);
+
+    let mut app = BenchUpApp::with_document(doc, None, true);
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    app.viewport = rect;
+    let mut last_revision = 0;
+    for (stage, expected_volume) in [
+        (MainSection::Design, routed_volume),
+        (MainSection::Shaping, joined_volume),
+        (MainSection::Design, routed_volume),
+        (MainSection::Shaping, joined_volume),
+    ] {
+        app.switch_main_section(stage, &ctx);
+        if stage == MainSection::Shaping {
+            app.apply_shaping_menu_action(BTreeSet::from([route]), router::ShapingMenuAction::Edit, &ctx);
+            assert_eq!(app.shaping_feature().map(|(edge, _)| edge), Some(route));
+        } else {
+            app.navigate_context(Some(board), &ctx);
+        }
+        assert_eq!(app.doc.model.edit_context, Some(board));
+        render(&mut app, &ctx, rect);
+        let rendered = app.render_model.shared();
+        assert!(app.render_model.revision() > last_revision);
+        last_revision = app.render_model.revision();
+        let part = rendered.copy_entities(&BTreeSet::from([board]));
+        assert!((part.solid_volume(board).unwrap() - expected_volume).abs() < 1e-9);
+        assert!(rendered.routing_appearance.edge_controls.contains_key(&route));
+
+        app.zoom_camera_at(0., rect.center());
+        let picked = &app.joinery_geometry.result.as_ref().unwrap().model;
+        assert_eq!(picked, rendered.as_ref());
+        assert_eq!(app.doc.model.connections, saved.connections);
+        assert_eq!(app.doc.model.faces, saved.faces);
+    }
 }
 
 #[test]

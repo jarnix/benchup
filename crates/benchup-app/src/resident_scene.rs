@@ -189,6 +189,7 @@ fn geometry_key(key: &SceneKey) -> SceneKey {
     key.display.axes = false;
     key.display.grid = false;
     key.display.guides = false;
+    key.display.wood_joinery = false;
     key.display.edges = true;
     key.display.ground_shadow = false;
     // Light, intensity and filtering affect the cached shadow map/uniform,

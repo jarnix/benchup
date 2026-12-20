@@ -120,7 +120,7 @@ impl BenchUpApp {
         let camera = &self.doc.camera;
         let display = &self.doc.display;
         let (model, faces, entities, picking) = if evaluated {
-            self.joinery_geometry.evaluated_picking(source, display)
+            self.joinery_geometry.evaluated_picking(source, self.main_section.joinery_scope(source), display)
         } else {
             (
                 source,
