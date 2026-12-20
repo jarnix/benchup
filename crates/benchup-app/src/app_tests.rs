@@ -7678,6 +7678,19 @@ fn joints_section_opens_the_selected_parts_saved_joint() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let row = text_position(&output, "Mortise and tenon\nWith Leg");
     assert!(text_position(&output, "JOINTS").y < row.y);
+
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(scene.outliner_hover, pair);
+    assert!(scene.solid_sidebar_hover);
+    assert_eq!(h.app.selected, BTreeSet::from([top]));
+    assert_eq!(h.app.main_section, MainSection::Design);
+
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.outliner_hover.is_empty());
+    assert!(!scene.solid_sidebar_hover);
+
     h.click(row);
     assert_eq!(h.app.selected, pair);
     assert_eq!(h.app.main_section, MainSection::Joinery);

@@ -895,11 +895,16 @@ impl BenchUpApp {
         let border = Stroke::new(1., Palette::for_ui(ui).border);
         let family = crate::theme::sidebar_title_font(ui.style()).family;
         ui.spacing_mut().item_spacing.y = 0.;
-        ui.spacing_mut().button_padding.x = 0.;
+        ui.spacing_mut().button_padding.x = 8.;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.hovered.weak_bg_fill = colors.hover;
+        widgets.hovered.bg_stroke = Stroke::NONE;
+        widgets.hovered.expansion = 0.;
+        widgets.active.expansion = 0.;
         let mut edit = None;
         let query = self.joinery.selected_joints_search.trim().to_lowercase();
-        let mut matched = false;
-        for (index, id) in joints.iter().enumerate() {
+        let mut previous_row: Option<Rect> = None;
+        for id in joints {
             let Some(connection) = self.doc.model.connections.get(id) else {
                 continue;
             };
@@ -938,7 +943,10 @@ impl BenchUpApp {
                 part_name(first), part_name(second)).to_lowercase().contains(&query) {
                 continue;
             }
-            matched = true;
+            if let Some(previous) = previous_row {
+                ui.painter().hline(previous.x_range(), previous.bottom() + 2., border);
+                ui.add_space(4.);
+            }
             let mut text = egui::text::LayoutJob::default();
             text.append(
                 title,
@@ -972,6 +980,8 @@ impl BenchUpApp {
                 .min_size(egui::vec2(ui.available_width(), 46.))
                 .gap(10.)
                 .wrap()
+                .corner_radius(8)
+                .frame(true)
                 .frame_when_inactive(false);
             let button = button.selected(self.main_section == MainSection::Joinery
                 && self.joinery_dialog.members.is_some_and(|pair| pair == [first, second] || pair == [second, first]));
@@ -989,15 +999,15 @@ impl BenchUpApp {
                 button.sense(Sense::hover())
             };
             let row = ui.add(button);
-            if index + 1 < joints.len() {
-                ui.painter()
-                    .hline(row.rect.x_range(), row.rect.bottom(), border);
+            previous_row = Some(row.rect);
+            if row.hovered() {
+                self.outliner_hover.extend(connection.members);
             }
             if row.clicked() {
                 edit = Some(*id);
             }
         }
-        if !matched {
+        if previous_row.is_none() {
             ui.text_weak(tr!("outliner.no_matching_objects"));
         }
         if let Some(id) = edit {
