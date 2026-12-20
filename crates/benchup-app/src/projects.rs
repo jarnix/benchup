@@ -482,13 +482,17 @@ impl BenchUpApp {
         };
         self.project.operation = match kind {
             pdf_export::Kind::WorkshopPlan(_) => Operation::WorkshopPlanPdf,
-            pdf_export::Kind::Estimates | pdf_export::Kind::Quote(_) => Operation::EstimatePdf,
+            pdf_export::Kind::Estimates | pdf_export::Kind::Breakdown | pdf_export::Kind::Quote(_) => Operation::EstimatePdf,
             pdf_export::Kind::CutReport(report, _) => Operation::CutReport(report),
         };
         let request = match kind {
             pdf_export::Kind::WorkshopPlan(sections) => pdf_export::Request::WorkshopPlan { name: self.doc.name.clone(), language: self.general_settings.language.clone(), sections },
             pdf_export::Kind::Quote(sheet) => pdf_export::Request::Quote {language:self.general_settings.language.clone(), sheet},
             pdf_export::Kind::Estimates => pdf_export::Request::Estimates(self.estimate_pdf_input(ctx)),
+            pdf_export::Kind::Breakdown => pdf_export::Request::Breakdown {
+                language: self.general_settings.language.clone(),
+                input: self.estimate_pdf_input(ctx),
+            },
             pdf_export::Kind::CutReport(report, selection) => {
                 let selected = if selection { self.cut_scope().clone() } else { BTreeSet::new() };
                 if selection && selected.is_empty() {

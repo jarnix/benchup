@@ -1070,6 +1070,15 @@ pub(super) struct PdfInput {
 }
 impl PdfInput {
     pub(super) fn render(self) -> Result<Vec<u8>, String> {
+        let mut app = self.into_app();
+        crate::estimate_pdf::render(&app.time_estimate_report())
+    }
+
+    pub(super) fn render_breakdown(self) -> Result<Vec<u8>, String> {
+        self.into_app().render_estimate_breakdown()
+    }
+
+    fn into_app(self) -> BenchUpApp {
         let mut app = BenchUpApp::with_document(Document {
             name: self.name, model: std::sync::Arc::unwrap_or_clone(self.model), display: self.display,
             ..Default::default()
@@ -1081,7 +1090,7 @@ impl PdfInput {
         app.estimate_pricing = self.pricing;
         app.general_settings.stock = self.stock;
         app.project.cutting_plan_layout = self.layout;
-        crate::estimate_pdf::render(&app.time_estimate_report())
+        app
     }
 }
 

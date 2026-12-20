@@ -3,6 +3,9 @@
 use super::*;
 use egui::{Align, Color32, Frame, Layout, Margin, Sense, Ui};
 
+#[path = "estimate_breakdown_report.rs"]
+mod breakdown_report;
+
 #[path = "estimate_quote.rs"]
 mod quote;
 use quote::quote_preview;
@@ -197,6 +200,16 @@ struct StockLine {
     excluded: usize,
 }
 
+impl StockLine {
+    fn detail(&self) -> String {
+        if self.excluded > 0 {
+            tr!("time_estimates.cuts_excluded_label", count = self.excluded)
+        } else {
+            cutting_view::dimensions_mm(self.dimensions)
+        }
+    }
+}
+
 struct Data {
     time: TimeBreakdown,
     stocks: Vec<StockLine>,
@@ -306,6 +319,18 @@ impl Data {
         }
     }
 
+    fn stock_subtotal(&self, curr: &str) -> (f64, String) {
+        let total = self.stocks.iter()
+            .filter_map(|row| row.price.map(|price| price * row.count as f64))
+            .sum();
+        let suffix = if self.stocks.iter().any(|row| row.price.is_none() || row.excluded > 0) {
+            tr!("time_estimates.partial")
+        } else {
+            ""
+        };
+        (total, format!("{}{suffix}", money(curr, Some(total))))
+    }
+
     fn stages(&self) -> [(&'static str, Color32, f64); 4] {
         let mut sanding = 0.;
         let mut finishing = 0.;
@@ -326,6 +351,46 @@ impl Data {
             let category = BreakdownCategory::OPERATIONS[i];
             (category.label(), category.color(), work[i])
         })
+    }
+
+    fn drivers(&self, curr: &str) -> Vec<(f64, String)> {
+        let total = self.time.duration.work;
+        let mut ranked = self.stages();
+        ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let mut drivers = Vec::new();
+        for (stage, _, work) in ranked.iter().filter(|s| s.2 > 0.).take(2) {
+            drivers.push((
+                *work * 100. / total,
+                tr!(
+                    "estimate_page.share_labour",
+                    stage = stage,
+                    duration = format_minutes(*work)
+                ),
+            ));
+        }
+        let priced = self
+            .stocks
+            .iter()
+            .filter_map(|r| Some((&r.name, r.price? * r.count as f64)))
+            .chain(
+                self.finishes
+                    .iter()
+                    .filter_map(|r| Some((&r.name, r.amount?))),
+            );
+        if let Some((item, amount)) = priced
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|r| r.1 > 0.)
+        {
+            drivers.push((
+                amount * 100. / self.materials,
+                tr!(
+                    "estimate_page.share_material",
+                    item = item,
+                    amount = money(curr, Some(amount))
+                ),
+            ));
+        }
+        drivers
     }
 }
 
@@ -433,41 +498,8 @@ fn stage_panel(ui: &mut Ui, p: Paper, data: &Data, curr: &str) {
                 ui.label(note);
             });
         };
-        let mut ranked = stages;
-        ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
-        for (stage, _, work) in ranked.iter().filter(|s| s.2 > 0.).take(2) {
-            driver(
-                ui,
-                *work * 100. / total,
-                tr!(
-                    "estimate_page.share_labour",
-                    stage = stage,
-                    duration = format_minutes(*work)
-                ),
-            );
-        }
-        let priced = data
-            .stocks
-            .iter()
-            .filter_map(|r| Some((&r.name, r.price? * r.count as f64)))
-            .chain(
-                data.finishes
-                    .iter()
-                    .filter_map(|r| Some((&r.name, r.amount?))),
-            );
-        if let Some((item, amount)) = priced
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .filter(|r| r.1 > 0.)
-        {
-            driver(
-                ui,
-                amount * 100. / data.materials,
-                tr!(
-                    "estimate_page.share_material",
-                    item = item,
-                    amount = money(curr, Some(amount))
-                ),
-            );
+        for (percent, note) in data.drivers(curr) {
+            driver(ui, percent, note);
         }
     });
 }
@@ -533,22 +565,13 @@ fn material_table(
     reveal: Option<BreakdownCategory>,
 ) {
     let curr = catalog.currency.clone();
-    let total: f64 = d
-        .stocks
-        .iter()
-        .filter_map(|r| r.price.map(|price| price * r.count as f64))
-        .sum();
-    let suffix = if d.stocks.iter().any(|r| r.price.is_none() || r.excluded > 0) {
-        tr!("time_estimates.partial")
-    } else {
-        ""
-    };
+    let (total, subtotal) = d.stock_subtotal(&curr);
     let heading_rect = heading(
         ui,
         p,
         tr!("estimate_pdf.materials"),
         STOCK,
-        &format!("{}{suffix}", money(&curr, Some(total))),
+        &subtotal,
     );
     BreakdownCategory::Materials.reveal(ui, reveal, heading_rect);
     let unit_price = tr!("estimate_pdf.unit_price", currency::code(&curr));
@@ -561,12 +584,7 @@ fn material_table(
     table(ui, p, "stocks", columns, &d.stocks, |i, r, ui| match i {
         0 => {
             ui.label(&r.name);
-            let label = if r.excluded > 0 {
-                tr!("time_estimates.cuts_excluded_label", count = r.excluded)
-            } else {
-                cutting_view::dimensions_mm(r.dimensions)
-            };
-            ui.label(RichText::new(label).small().color(p.muted));
+            ui.label(RichText::new(r.detail()).small().color(p.muted));
         }
         1 => {
             ui.label(r.count.to_string());
@@ -1060,12 +1078,7 @@ impl BenchUpApp {
         totals: &Totals,
         reveal: Option<BreakdownCategory>,
     ) {
-        let duration = &d.time.duration;
-        if self.doc.model.objects.is_empty()
-            && self.doc.model.connections.is_empty()
-            && self.doc.model.edges.is_empty()
-            && self.doc.model.faces.is_empty()
-        {
+        if self.breakdown_is_empty() {
             let empty = p.card(Margin::same(16)).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 crate::empty_state::EmptyState::new(
@@ -1078,6 +1091,26 @@ impl BenchUpApp {
             operations(ui, p, self, d, reveal);
             return;
         }
+        kpis(ui, p, self.breakdown_kpis(d, curr, totals));
+        ui.add_space(5.);
+        stage_panel(ui, p, d, curr);
+        ui.add_space(3.);
+        material_table(ui, p, d, &mut self.general_settings.stock, reveal);
+        operations(ui, p, self, d, reveal);
+        for note in self.breakdown_notes(d) {
+            ui.label(note);
+        }
+    }
+
+    fn breakdown_is_empty(&self) -> bool {
+        self.doc.model.objects.is_empty()
+            && self.doc.model.connections.is_empty()
+            && self.doc.model.edges.is_empty()
+            && self.doc.model.faces.is_empty()
+    }
+
+    fn breakdown_kpis(&self, d: &Data, curr: &str, totals: &Totals) -> [(&'static str, String, String); 4] {
+        let duration = &d.time.duration;
         let rate = self.estimate_pricing.hourly;
         let share = totals.cost.filter(|v| *v > 0.).map(|v| {
             tr!(
@@ -1090,85 +1123,75 @@ impl BenchUpApp {
         } else {
             share.unwrap_or_default()
         };
-        kpis(
-            ui,
-            p,
-            [
-                (
-                    tr!("estimate_page.labour"),
-                    format_minutes(duration.work),
-                    rate.map(|v| {
-                        format!(
-                            "{} · {} / h",
-                            money(curr, Some(v * duration.work / 60.)),
-                            money(curr, Some(v))
-                        )
-                    })
-                    .unwrap_or_else(|| tr!("estimate_page.rate_needed").into()),
-                ),
-                (
-                    tr!("estimate_page.materials"),
-                    money(curr, Some(d.materials)),
-                    cost_detail,
-                ),
-                (
-                    tr!("estimate_page.net"),
-                    money(curr, totals.net),
+        [
+            (
+                tr!("estimate_page.labour"),
+                format_minutes(duration.work),
+                rate.map(|v| {
                     format!(
-                        "{} {} %",
-                        tr!("estimate_page.markup"),
-                        self.estimate_pricing.markup
-                    ),
+                        "{} · {} / h",
+                        money(curr, Some(v * duration.work / 60.)),
+                        money(curr, Some(v))
+                    )
+                })
+                .unwrap_or_else(|| tr!("estimate_page.rate_needed").into()),
+            ),
+            (
+                tr!("estimate_page.materials"),
+                money(curr, Some(d.materials)),
+                cost_detail,
+            ),
+            (
+                tr!("estimate_page.net"),
+                money(curr, totals.net),
+                format!(
+                    "{} {} %",
+                    tr!("estimate_page.markup"),
+                    self.estimate_pricing.markup
                 ),
-                (
-                    tr!("estimate_page.lead"),
-                    format_minutes(duration.work + duration.wait),
-                    format!(
-                        "{} · {}",
-                        tr!("time_estimates.drying_waiting"),
-                        format_minutes(duration.wait)
-                    ),
+            ),
+            (
+                tr!("estimate_page.lead"),
+                format_minutes(duration.work + duration.wait),
+                format!(
+                    "{} · {}",
+                    tr!("time_estimates.drying_waiting"),
+                    format_minutes(duration.wait)
                 ),
-            ],
-        );
-        ui.add_space(5.);
-        stage_panel(ui, p, d, curr);
-        ui.add_space(3.);
-        material_table(ui, p, d, &mut self.general_settings.stock, reveal);
-        operations(ui, p, self, d, reveal);
-        ui.label(if self.selected.is_empty() {
-            tr!("time_estimates.materials_all_visible_parts")
-        } else {
-            tr!("time_estimates.materials_selected_parts")
-        });
-        ui.label(format!(
-            "{} · {}",
-            if self.selected.is_empty() {
-                tr!("time_estimates.visible_wood_surfaces")
+            ),
+        ]
+    }
+
+    fn breakdown_notes(&self, d: &Data) -> [String; 6] {
+        let selected = !self.selected.is_empty();
+        [
+            if selected {
+                tr!("time_estimates.materials_selected_parts")
             } else {
-                tr!("time_estimates.selected_wood_surfaces")
-            },
-            d.area
-        ));
-        ui.label(tr!(
-            "time_estimates.finishing_applies_only_to_objects_assigned_a_material"
-        ));
-        ui.label(tr!(
-            "time_estimates.includes_final_drying_objects_dry_together_between_steps"
-        ));
-        ui.label(tr!("wood_glue.estimate_note", area = &d.glue));
-        ui.label(tr!(
-            "time_estimates.kerf_rotation",
-            self.doc
-                .display
-                .units
-                .format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
-            if self.project.cutting_plan_layout.allow_rotation {
-                tr!("time_estimates.rotation_on")
-            } else {
-                tr!("time_estimates.rotation_off")
-            }
-        ));
+                tr!("time_estimates.materials_all_visible_parts")
+            }.into(),
+            format!(
+                "{} · {}",
+                if selected {
+                    tr!("time_estimates.selected_wood_surfaces")
+                } else {
+                    tr!("time_estimates.visible_wood_surfaces")
+                },
+                d.area
+            ),
+            tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material").into(),
+            tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps").into(),
+            tr!("wood_glue.estimate_note", area = &d.glue),
+            tr!(
+                "time_estimates.kerf_rotation",
+                self.doc.display.units.format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
+                if self.project.cutting_plan_layout.allow_rotation {
+                    tr!("time_estimates.rotation_on")
+                } else {
+                    tr!("time_estimates.rotation_off")
+                }
+            ),
+        ]
     }
 
     pub(in crate::app) fn estimate_dashboard(

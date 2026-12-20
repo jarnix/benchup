@@ -10,6 +10,7 @@ type Sections = Vec<(String, Vec<String>)>;
 pub(super) enum Kind {
     WorkshopPlan(Sections),
     Estimates,
+    Breakdown,
     Quote(crate::estimate_pdf::Quote),
     CutReport(CutReport, bool),
 }
@@ -18,6 +19,7 @@ pub(super) enum Kind {
 pub(super) enum Request {
     WorkshopPlan { name: String, language: String, sections: Sections },
     Estimates(time_estimates::PdfInput),
+    Breakdown { language: String, input: time_estimates::PdfInput },
     Quote { language: String, sheet: crate::estimate_pdf::Quote },
     CutReport {
         report: CutReport,
@@ -35,6 +37,10 @@ impl Request {
                 crate::estimate_pdf::render_plan(&name, &sections)
             }
             Self::Estimates(input) => input.render(),
+            Self::Breakdown { language, input } => {
+                benchup_core::i18n::set_language(&language);
+                input.render_breakdown()
+            }
             Self::Quote { language, sheet } => { benchup_core::i18n::set_language(&language); crate::estimate_pdf::render_quote(&sheet) },
             Self::CutReport { report, name, model, selected, layout } =>
                 project_files::render_cut_report(report, &name, &model, &selected, layout),
@@ -55,6 +61,7 @@ pub(super) fn start(ctx: &egui::Context, name: String, request: Request, _viewer
         }
         Request::Quote { .. } => (tr!("estimate_page.quote"), tr!("project_files.report_name",name=name,suffix=tr!("estimate_page.quote"))),
         Request::Estimates(_) => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
+        Request::Breakdown { .. } => (tr!("estimate_page.breakdown"), tr!("project_files.report_name", name = name, suffix = tr!("estimate_page.breakdown"))),
     };
     project_files::run(ctx, move || {
         // Give the click's loading frame time to reach the screen even when

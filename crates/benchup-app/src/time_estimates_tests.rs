@@ -1375,8 +1375,16 @@ fn background_pdf_snapshot_preserves_report_settings_without_editing_the_project
     let before = app.doc.clone();
     let expected = crate::estimate_pdf::render(&app.time_estimate_report()).unwrap();
     let input = app.estimate_pdf_input(&ctx);
-    let restored: PdfInput = serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
+    let snapshot = serde_json::to_string(&input).unwrap();
+    let restored: PdfInput = serde_json::from_str(&snapshot).unwrap();
     assert_eq!(restored.render().unwrap(), expected);
+    let restored: PdfInput = serde_json::from_str(&snapshot).unwrap();
+    let breakdown = restored.render_breakdown().unwrap();
+    assert_eq!(breakdown, app.render_estimate_breakdown().unwrap());
+    if let Some(dir) = std::env::var_os("BENCHUP_PDF_QA_DIR") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join("breakdown.pdf"), breakdown).unwrap();
+    }
     assert_eq!(app.doc, before);
 }
 

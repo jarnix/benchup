@@ -217,6 +217,7 @@ impl BenchUpApp {
             } else {
                 String::new()
             },
+            image_requested: self.quote_options.image,
             image: None,
         }
     }

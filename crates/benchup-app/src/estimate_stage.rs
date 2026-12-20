@@ -153,7 +153,7 @@ impl SectionContents<Section> for Sections<'_> {
             if quote {
                 self.app.export_quote(ui.ctx());
             } else {
-                self.app.export_time_estimates(ui.ctx());
+                self.app.queue_pdf_export(ui.ctx(), pdf_export::Kind::Breakdown);
             }
         }
     }
