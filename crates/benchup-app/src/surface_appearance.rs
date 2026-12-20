@@ -395,8 +395,8 @@ impl<'a> Materials<'a> {
         }
     }
 
-    // The evaluated solid stores the router marker as face paint. Outside
-    // Shaping, expose the board's uniform paint or its normal stock material.
+    // The evaluated solid stores the router marker as face paint. Use the
+    // board's uniform paint or normal stock material on machined faces.
     fn paint(&self, face: u64) -> Option<[u8; 3]> {
         if !self.model.routing_appearance.faces.contains(&face) {
             return self.model.face_colors.get(&face).copied();
@@ -407,11 +407,8 @@ impl<'a> Materials<'a> {
 
     pub fn appearance(
         &mut self, face: u64, display: &benchup_core::DisplaySettings,
-        highlight_routes: bool, show_finish: bool,
+        show_finish: bool,
     ) -> (Option<FaceMaterial>, Option<[u8; 3]>) {
-        if highlight_routes && self.model.routing_appearance.faces.contains(&face) {
-            return (None, Some(benchup_core::router::CUT_COLOR));
-        }
         let finish = show_finish.then(|| self.for_face(face)).flatten();
         let color = finish.map(|s| s.color).or_else(|| {
             if display.color_by_tag {

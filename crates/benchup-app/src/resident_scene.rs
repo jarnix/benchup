@@ -101,7 +101,6 @@ pub(super) struct Cache {
     appearance: appearance::Cache,
     source: Option<Model>,
     source_catalog: Option<Arc<Catalog>>,
-    source_highlight_routes: bool,
     removed: std::collections::BTreeSet<u64>,
     bounds_index: bounds::Index,
     hierarchy: Option<Arc<appearance::Hierarchy>>,
@@ -176,7 +175,7 @@ struct Pipelines {
 
 fn geometry_key(key: &SceneKey) -> SceneKey {
     let mut key = SceneKey {
-        stage_joint: key.stage_joint, highlight_routes: key.highlight_routes, shaping_focus: None, joinery_members: key.joinery_members,
+        stage_joint: key.stage_joint, shaping_focus: None, joinery_members: key.joinery_members,
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
@@ -507,8 +506,7 @@ impl SceneCache {
         let previous = self.resident.key.as_ref()?;
         let mut key = previous.clone();
         key.display = display.clone();
-        // Captures and project thumbnails omit the Shaping edit overlay.
-        key.highlight_routes = false;
+        // Captures and project thumbnails omit the Shaping edit focus.
         key.shaping_focus = None;
         // Match the scene's authoritative revision and baked appearance before
         // sharing anything; unsupported styles continue through the full renderer.
@@ -560,7 +558,6 @@ impl SceneCache {
                 // Catalog edits can replace only the stock faces, like other
                 // retained edits. Display-mode changes still rebuild normally.
                 previous.surface_catalog.clone_from(&geometry_key.surface_catalog);
-                previous.highlight_routes = geometry_key.highlight_routes;
                 previous == geometry_key
             });
             let dirty = same_style
@@ -573,9 +570,8 @@ impl SceneCache {
                 .flatten();
             let dirty = dirty.and_then(|mut dirty| {
                 let catalog_changed = self.resident.source_catalog != key.surface_catalog;
-                // Changes to an editing highlight or the original board paint
-                // only require replacing the routed faces in the retained mesh.
-                if self.resident.source_highlight_routes != key.highlight_routes || catalog_changed {
+                // A change to the original board paint can affect routed faces.
+                if catalog_changed {
                     dirty.extend(&model.routing_appearance.faces);
                 }
                 if key.surface_catalog.is_some() || self.resident.source_catalog.is_some() {
@@ -633,7 +629,6 @@ impl SceneCache {
                 self.resident.bounds_index = bounds::Index::new(model, entities, &key.display);
                 self.resident.source = Some(model.clone());
                 self.resident.source_catalog.clone_from(&key.surface_catalog);
-                self.resident.source_highlight_routes = key.highlight_routes;
                 self.resident.overlay = None;
                 self.resident.removed.clear();
                 self.resident.builds += 1;
@@ -746,7 +741,11 @@ impl SceneCache {
                 face_hovered: rgba(face_palette.hovered),
                 face_inactive: rgba(face_palette.inactive),
                 edge_selected: rgba(crate::theme::ACCENT),
-                edge_hovered: rgba(if key.tool == benchup_core::Tool::Router { palette.accent } else { palette.green }),
+                edge_hovered: rgba(if key.tool == benchup_core::Tool::Router && !key.solid_sidebar_hover {
+                    palette.accent
+                } else {
+                    palette.green
+                }),
                 edge_inactive: rgba(if key.dark {
                     palette.border
                 } else {
@@ -859,7 +858,7 @@ impl Geometry {
             // can then ignore depth allowances from an erased incident face.
             let face_id = hierarchy.slot(face.id);
             let cached = faces.get(face.id);
-            let (finish, rgb) = materials.appearance(face.id, &key.display, key.highlight_routes, true);
+            let (finish, rgb) = materials.appearance(face.id, &key.display, true);
             let paper = key.display.face_style == benchup_core::FaceStyle::HiddenLine;
             // In the isolated joinery detail, other owners are loose connectors.
             let connector_color = key.joinery_members.filter(|_| key.stage_joint)
@@ -1660,7 +1659,7 @@ mod tests {
     }
     fn key() -> SceneKey {
         SceneKey {
-            stage_joint: false, highlight_routes: false, shaping_focus: None, joinery_members: None,
+            stage_joint: false, shaping_focus: None, joinery_members: None,
             joint_preview: None,
             model_revision: 1,
             edit_context: None,
@@ -1960,22 +1959,6 @@ mod tests {
             assert!(supported(&key, &model, &faces));
             let mut cache = SceneCache::default();
             cache.prepare_resident(&key, &model, &faces, &entities, ui);
-            for highlight in [true, false] {
-                key.highlight_routes = highlight;
-                cache.prepare_resident(&key, &model, &faces, &entities, ui);
-                assert_eq!(cache.resident.builds, 1);
-                let geometry = if highlight {
-                    assert_eq!(cache.resident.removed, model.routing_appearance.faces);
-                    cache.resident.overlay.as_ref().unwrap()
-                } else {
-                    assert!(cache.resident.overlay.is_none());
-                    cache.resident.geometry.as_ref().unwrap()
-                };
-                let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
-                let slot = hierarchy.slot(*model.routing_appearance.faces.iter().next().unwrap());
-                let vertex = geometry.faces.iter().find(|v| v.face_id == slot).unwrap();
-                assert_eq!(vertex.color[..3] == benchup_core::router::CUT_COLOR, highlight);
-            }
             let geometry = cache.resident.geometry.as_ref().unwrap();
             let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
             let control_slot = hierarchy.slot(edge);
@@ -2010,6 +1993,30 @@ mod tests {
                 assert!(world.distance(point) < 1e-5);
             }
             let builds = cache.resident.builds;
+            let cut_face = *cuts.faces.iter().next().unwrap();
+            let cut_slot = hierarchy.slot(cut_face) as usize;
+            let stock_face = *model.objects[&board].entities.iter()
+                .find(|&&id| model.faces.contains_key(&id) && !cuts.faces.contains(&id)).unwrap();
+            let stock_slot = hierarchy.slot(stock_face) as usize;
+            let board_slot = hierarchy.slot(board) as usize;
+            let vertex = geometry.faces.iter().find(|v| v.face_id as usize == cut_slot).unwrap();
+            assert_ne!(vertex.color[..3], benchup_core::router::CUT_COLOR);
+
+            key.outliner_hover = cuts.render_entities(&BTreeSet::from([edge]));
+            key.solid_sidebar_hover = true;
+            cache.prepare_resident(&key, &model, &faces, &entities, ui);
+            assert_eq!(cache.resident.builds, builds, "profile hover must reuse the GPU buffers");
+            assert!(cache.resident.overlay.is_none());
+            let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
+            let state = hierarchy.update(&mut appearance, &key, &BTreeSet::new());
+            assert_ne!(state[cut_slot] & appearance::OUTLINER, 0);
+            assert_eq!(state[stock_slot] & appearance::OUTLINER, 0);
+            assert_eq!(state[board_slot] & appearance::OUTLINER, 0);
+            key.outliner_hover.clear();
+            key.solid_sidebar_hover = false;
+            let state = hierarchy.update(&mut appearance, &key, &BTreeSet::new());
+            assert_eq!(state[cut_slot] & appearance::OUTLINER, 0);
+
             key.selected.clear();
             cache.prepare_resident(&key, &model, &faces, &entities, ui);
             key.selected.insert(board);

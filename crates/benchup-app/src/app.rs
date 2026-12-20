@@ -6491,7 +6491,7 @@ impl BenchUpApp {
         // routed edges retain their original path and endpoint controls.
         let rendered_selection = model.routing_appearance.selection_entities(source_selection);
         let selected = &rendered_selection;
-        let solid_sidebar_hover = self.main_section == MainSection::Joinery
+        let solid_sidebar_hover = self.main_section.has_modeling_tools()
             && self.history_preview.is_none()
             && !self.outliner_hover.is_empty();
         let mut rendered_hover = model.routing_appearance.render_entities(&self.outliner_hover);
@@ -6613,7 +6613,6 @@ impl BenchUpApp {
             });
         let reference_bounds = self.general_settings.volume.visible
             .then(|| self.general_settings.volume.bounds());
-        let highlight_routes = self.main_section == MainSection::Shaping && routed;
         let has_joint_preview = joint_preview.is_some();
         let key = ((self.modeling.is_none() || self.tool == Tool::Scale)
             && self.grain_anchor.is_none()
@@ -6622,7 +6621,7 @@ impl BenchUpApp {
                 || matches!(self.tool, Tool::TapeMeasure | Tool::Protractor))
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
-            stage_joint, highlight_routes, shaping_focus, joinery_members: self.joinery_edit_members(),
+            stage_joint, shaping_focus, joinery_members: self.joinery_edit_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -6791,7 +6790,11 @@ impl BenchUpApp {
                 .faces
                 .values()
                 .filter(|f| entities.get(f.id).displayed(display))
-                .filter(|f| !emphasize_group || emphasized_entities.contains(&f.id))
+                .filter(|f| {
+                    !emphasize_group || emphasized_entities.contains(&f.id)
+                        || (joinery_parts.is_none() && solid_sidebar_hover
+                            && entities.in_set(f.id, &rendered_hover))
+                })
                 .map(|face| {
                     (
                         face,
@@ -6835,7 +6838,7 @@ impl BenchUpApp {
                 let show_finish = entity.context.is_some() && !erasing_face && !solid_hover
                     && (!display.x_ray || self.main_section == MainSection::Joinery) && !entity.entity_hidden
                     && (!move_x_ray || selected_entities.contains(&face.id));
-                let (surface, rgb) = materials.appearance(face.id, display, highlight_routes, show_finish);
+                let (surface, rgb) = materials.appearance(face.id, display, show_finish);
                 let connector_color = detail.as_ref().filter(|detail| detail.connectors.contains(&face.id))
                     .and_then(|_| model.face_colors.get(&face.id)).copied();
                 let material = if let Some([r, g, b]) = connector_color {
@@ -6891,7 +6894,7 @@ impl BenchUpApp {
                 };
                 let transparent = display.x_ray && !solid_hover
                     && (!stage_joint || joinery_color(face.id) == Some(JOINERY_PART_COLORS[1]));
-                let color = if is_shaping_context(face.id) {
+                let color = if !solid_hover && is_shaping_context(face.id) {
                     color.lerp_to_gamma(colors.paper, 0.80)
                 } else { color };
                 let color = if transparent || entity.entity_hidden
@@ -6991,11 +6994,13 @@ impl BenchUpApp {
                     let root = entity.context;
                     let outliner_hover = entities.in_set(e.id,&rendered_hover);
                     let solid_hover = solid_sidebar_hover && outliner_hover;
+                    let muted = emphasize_group && !emphasized
+                        && (!solid_hover || joinery_parts.is_some());
                     let hover = outliner_hover || hover.is_some() &&
                         (hover == root || self.tool == Tool::Router && hover == Some(e.id));
                     let pending =
                         erasing.is_some_and(|ids| root.is_some_and(|id| ids.contains(&id)));
-                    let color = if emphasize_group && !emphasized {
+                    let color = if muted {
                         colors.muted.gamma_multiply(0.55)
                     } else if root.is_none() && !outliner_hover {
                         if ui.visuals().dark_mode {
@@ -7023,7 +7028,7 @@ impl BenchUpApp {
                     let (a, b) = model.points(e);
                     // Emphasis changes the surrounding geometry, preserving interaction feedback.
                     let active = selected || hover || pending;
-                    let width = if stage_joint && !solid_hover { 1.1 } else if emphasize_group && !emphasized {
+                    let width = if stage_joint && !solid_hover { 1.1 } else if muted {
                         1.
                     } else if active {
                         3.

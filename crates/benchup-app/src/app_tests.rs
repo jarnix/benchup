@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_ui::ContextExt as _;
+use benchup_core::connections::{Connection, ConnectionOperation};
 use eframe::App;
 
 fn walk_fixture() -> Harness {
@@ -1350,6 +1351,54 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
     assert!(!h.app.doc.model.routes.contains_key(&edge));
     h.app.navigate_history(&h.ctx, 0);
     assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Chamfer);
+}
+
+#[test]
+fn shaping_route_hover_highlights_only_its_profile_without_replacing_the_active_route() {
+    let mut h = Harness::new();
+    h.size.y = 1000.;
+    let model = &mut h.app.doc.model;
+    let [rail, stile] = [DVec3::ZERO, DVec3::X * 2.].map(|origin| {
+        ui_solid_box(model, origin, origin + DVec3::ONE)
+    });
+    let [rail_edge, stile_edge] = [(rail, "Rail"), (stile, "Stile")].map(|(part, name)| {
+        let object = model.objects.get_mut(&part).unwrap();
+        object.name = name.into();
+        let edge = object.entities.iter().copied().find(|id| model.edges.contains_key(id)).unwrap();
+        model.routes.insert(edge, Default::default());
+        edge
+    });
+    h.app.changed(&h.ctx);
+    h.app.switch_main_section(MainSection::Shaping, &h.ctx);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, &format!("Rail · Edge #{rail_edge}")));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let row = text_position(&frame, &format!("Stile · Edge #{stile_edge}"));
+
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.solid_sidebar_hover);
+    assert!(scene.outliner_hover.contains(&stile_edge));
+    assert!(!scene.outliner_hover.contains(&stile));
+    assert!(!scene.outliner_hover.contains(&rail));
+    let model = h.app.render_model.shared();
+    let cuts = &model.routing_appearance;
+    let profile_faces: BTreeSet<_> = cuts.faces.iter().copied()
+        .filter(|id| cuts.sources.get(id) == Some(&stile_edge))
+        .collect();
+    assert!(!profile_faces.is_empty());
+    let hovered_faces = model.faces.keys().copied()
+        .filter(|id| h.app.render_entity_cache.in_set(*id, &scene.outliner_hover))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(hovered_faces, profile_faces);
+    assert_eq!(scene.shaping_focus, Some(rail));
+    assert_eq!(h.app.selected, BTreeSet::from([rail_edge]));
+    assert_eq!(h.app.doc.model.edit_context, Some(rail));
+
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.outliner_hover.is_empty());
+    assert!(!scene.solid_sidebar_hover);
 }
 
 #[test]
@@ -6895,6 +6944,28 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
 }
 
 #[test]
+fn hovering_a_design_part_uses_the_solid_viewport_highlight() {
+    let mut h = Harness::with_outliner();
+    let model = &mut h.app.doc.model;
+    let part = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    model.objects.get_mut(&part).unwrap().name = "Rail".into();
+    h.app.changed(&h.ctx);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let row = text_position(&frame, "Rail");
+
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(scene.outliner_hover, BTreeSet::from([part]));
+    assert!(scene.solid_sidebar_hover);
+    assert!(h.app.selected.is_empty());
+
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.outliner_hover.is_empty());
+    assert!(!scene.solid_sidebar_hover);
+}
+
+#[test]
 fn the_outliner_part_menu_deletes_only_the_named_joint() {
     let mut h = Harness::with_outliner();
     let model = &mut h.app.doc.model;
@@ -6978,6 +7049,73 @@ fn the_joinery_list_menu_deletes_a_joint_without_opening_it() {
     assert!(!h.app.doc.model.connections.contains_key(&id));
     assert_eq!(h.app.doc.model.objects.len(), 2);
     assert!(h.app.selected.is_empty());
+}
+
+#[test]
+fn joinery_location_highlights_saved_joints_and_flush_contacts_while_editing() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let pairs = [0., 1., 2.].map(|offset| {
+        let origin = DVec3::X * offset;
+        let rail = ui_solid_box(model, origin, origin + DVec3::new(0.3, 0.1, 0.04));
+        let leg_start = if offset == 2. { 0.3 } else { 0.25 };
+        let leg = ui_solid_box(
+            model,
+            origin + DVec3::X * leg_start,
+            origin + DVec3::new(0.36, 0.1, 0.4),
+        );
+        model.objects.get_mut(&rail).unwrap().name = format!("Rail {offset}");
+        model.objects.get_mut(&leg).unwrap().name = format!("Leg {offset}");
+        [rail, leg]
+    });
+    let [active, _] = [pairs[0], pairs[1]].map(|members| {
+        model.add_connection(Connection {
+            members,
+            entry_face: None,
+            operation: ConnectionOperation::Joinery(Default::default()),
+        }).unwrap()
+    });
+    h.app.changed(&h.ctx);
+    assert!(h.app.open_saved_joint(active, &h.ctx));
+    sidebar::set_section_open(&h.ctx, "joinery_stage/contacts", true);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let baseline = h.frame(vec![], egui::Modifiers::NONE);
+    let green = Palette::for_painter(&h.ctx.debug_painter()).green;
+    let inset_highlight_count = |output: &egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| {
+            let egui::Shape::Mesh(mesh) = &shape.shape else { return None; };
+            crate::theme::JOINERY_PART_COLORS.iter()
+                .all(|&color| mesh.vertices.iter().any(|v| v.color == color))
+                .then(|| mesh.vertices.iter().filter(|v| v.color == green).count())
+        }).expect("Location mesh with the active joint's colors")
+    };
+    let active_marker = |output: &egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Circle(circle) if circle.radius == 5. && circle.stroke.color == ACCENT => {
+                Some(circle.center)
+            }
+            _ => None,
+        }).expect("Location marker for the active joint")
+    };
+    let marker = active_marker(&baseline);
+    assert_eq!(inset_highlight_count(&baseline), 0);
+    let [rail, leg] = pairs[2];
+    let contact = format!("{} → {}",
+        tr!("joinery.named_board", name = "Rail 2", id = rail),
+        tr!("joinery.named_board", name = "Leg 2", id = leg),
+    );
+    for row in ["Rail 1 → Leg 1", contact.as_str()] {
+        let hovered = h.frame(
+            vec![egui::Event::PointerMoved(text_position(&baseline, row))],
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(inset_highlight_count(&hovered), 8);
+        assert_eq!(active_marker(&hovered), marker);
+        assert_eq!(h.app.joinery_edit_members(), Some(pairs[0]));
+    }
+    let cleared = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    assert_eq!(inset_highlight_count(&cleared), 0);
+    assert_eq!(active_marker(&cleared), marker);
 }
 
 #[test]
@@ -7153,6 +7291,7 @@ fn shaping_sharp_edges_footer_keeps_its_header_and_search_fixed() {
     let mut h = Harness::new();
     h.size.y = 640.;
     ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::splat(0.1));
+    let edge = *h.app.doc.model.edges.keys().next().unwrap();
     h.app.switch_main_section(MainSection::Shaping, &h.ctx);
 
     let title = tr!("shaping.sharp_edges");
@@ -7168,6 +7307,13 @@ fn shaping_sharp_edges_footer_keeps_its_header_and_search_fixed() {
     assert!(header.y > h.size.y * 0.5 && header.y < button.y);
     assert!(field.top() > header.y);
     text_position(&open, tr!("shaping.no_routes"));
+
+    let row = text_position(&open, &tr!("router.edge", id = edge));
+    h.frame(vec![egui::Event::PointerMoved(row)], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert_eq!(scene.outliner_hover, BTreeSet::from([edge]));
+    assert!(scene.solid_sidebar_hover);
+    assert!(h.app.selected.is_empty());
 
     h.frame(vec![
         egui::Event::PointerMoved(field.center_bottom() + egui::vec2(0., 20.)),
@@ -10184,7 +10330,7 @@ fn design_and_shaping_render_legacy_stock_tints_with_wood_grain() {
             key.surface_catalog.as_deref(),
         );
         for (face, expected_color, textured) in samples {
-            let (finish, color) = materials.appearance(face, &key.display, key.highlight_routes, true);
+            let (finish, color) = materials.appearance(face, &key.display, true);
             assert_eq!(color, Some(expected_color));
             assert_eq!(finish.is_some_and(|material| material.params[0] > 0), textured);
         }
@@ -10192,8 +10338,7 @@ fn design_and_shaping_render_legacy_stock_tints_with_wood_grain() {
 }
 
 #[test]
-fn shaping_only_highlights_machined_faces_while_its_stage_is_active() {
-    use benchup_core::router::CUT_COLOR;
+fn machined_faces_keep_their_stock_material_across_stages() {
     let mut h = Harness::new();
     h.app.doc = shaping_profiles_document();
     let paint = [123, 83, 56];
@@ -10213,14 +10358,12 @@ fn shaping_only_highlights_machined_faces_while_its_stage_is_active() {
         });
         let model = h.app.render_model.shared();
         let key = h.app.scene_cache.key.as_ref().unwrap();
-        assert_eq!(key.highlight_routes, stage == MainSection::Shaping);
         assert!(!model.routing_appearance.faces.is_empty());
         let mut materials = surface_appearance::Materials::new(&model, &h.app.render_entity_cache, key.surface_catalog.as_deref());
         for &face in model.faces.keys() {
-            let highlighted = key.highlight_routes && model.routing_appearance.faces.contains(&face);
-            let (finish, color) = materials.appearance(face, &key.display, key.highlight_routes, true);
-            assert_eq!(color, Some(if highlighted { CUT_COLOR } else { paint }));
-            assert_eq!(finish.is_some_and(|material| material.params[0] > 0), !highlighted);
+            let (finish, color) = materials.appearance(face, &key.display, true);
+            assert_eq!(color, Some(paint));
+            assert!(finish.is_some_and(|material| material.params[0] > 0));
         }
     }
 }

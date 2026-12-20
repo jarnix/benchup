@@ -275,7 +275,6 @@ impl ModelSnapshot {
 #[derive(Clone, PartialEq)]
 pub struct SceneKey {
     pub stage_joint: bool,
-    pub highlight_routes: bool,
     pub shaping_focus: Option<u64>,
     pub joinery_members: Option<[u64; 2]>,
     pub joint_preview: Option<([u64; 2], benchup_core::joinery::JointSettings)>,
@@ -359,7 +358,7 @@ pub(crate) struct ScaleTransform {
 pub(crate) fn scale_preview_supported(camera: &Camera, display: &benchup_core::DisplaySettings,
     model: &Model, faces: &FaceCache) -> bool {
     resident_supported(&SceneKey {
-        stage_joint: false, highlight_routes: false, shaping_focus: None, joinery_members: None, joint_preview: None, model_revision: 0,
+        stage_joint: false, shaping_focus: None, joinery_members: None, joint_preview: None, model_revision: 0,
         edit_context: model.edit_context, camera: camera.clone(), size: DVec2::ONE,
         pixels_per_point: 1., display: display.clone(), surface_catalog: None, dark: false,
         tool: benchup_core::Tool::Scale, selected: Default::default(), hover: None,

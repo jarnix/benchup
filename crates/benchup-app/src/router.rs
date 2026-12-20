@@ -2008,7 +2008,7 @@ mod tests {
         app.duplicate_shaping_profile(settings, &ctx);
         assert!(app.shaping_is_duplicating());
         assert_eq!(app.doc.model.routes[&destination], original);
-        let point = pv(app
+        let point = app.viewport.min + pv(app
             .doc
             .camera
             .project(midpoint, dv(app.viewport.size()))

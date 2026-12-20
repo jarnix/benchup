@@ -354,6 +354,9 @@ impl BenchUpApp {
                     row
                 })
                 .inner;
+            if row.hovered() {
+                self.outliner_hover.extend(edges);
+            }
             row.context_menu(|ui| {
                 if let Some(action) = self.shaping_edge_menu(ui, edges) {
                     menu_action = Some((edges.clone(), action));
@@ -423,6 +426,9 @@ impl BenchUpApp {
                     )
                 })
                 .inner;
+            if row.hovered() {
+                self.outliner_hover.insert(id);
+            }
             row.context_menu(|ui| {
                 if let Some(action) = self.shaping_edge_menu(ui, &edges) {
                     menu_action = Some((edges.clone(), action));

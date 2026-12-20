@@ -109,6 +109,7 @@ fn target_color(color: vec4<f32>) -> vec4<f32> {
 fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, color: vec4<f32>,
     face_id: u32, interaction: vec2<u32>, grain: vec3<f32>, finish: vec4<f32>) -> FaceOutput {
     let state=interaction_state(interaction);
+    let solid_hover = solid_sidebar_hover(state);
     let factors=preview_factors(state);
     var n = normalize(normal / factors);
     let toward_eye = view_toward_eye(preview_point(anchor,state,interaction.x));
@@ -123,7 +124,7 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     } else if (state&32u)!=0u {
         material=vec4<f32>(220.0/255.0,91.0/255.0,76.0/255.0,1.0);
         surface=vec4<f32>(0.0);
-    } else if solid_sidebar_hover(state) {
+    } else if solid_hover {
         material = camera.face_hovered;
         surface = vec4<f32>(0.0);
     } else if role.a > 0.0 {
@@ -139,14 +140,17 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     }
     let brightness = select(0.62 + 0.38 * max(dot(n, camera.light.xyz), 0.0), 1.0, camera.flags.z != 0.0);
     var shaded = vec4<f32>(floor(material.rgb * brightness * 255.0 + vec3<f32>(0.5)) / 255.0, material.a);
-    if camera.flags.w > 0.0 && f32(interaction.x) != camera.flags.w {
+    if camera.flags.w > 0.0 && f32(interaction.x) != camera.flags.w && !solid_hover {
         shaded = vec4<f32>(mix(shaded.rgb, camera.marker_fill.rgb, 0.80), shaded.a);
         surface = vec4<f32>(0.0);
     }
     var output: FaceOutput;
     output.position = camera.matrix * vec4<f32>(preview_point(position,state,interaction.x),1.0);
     output.world = preview_point(position,state,interaction.x);
-    if ((state&64u)!=0u && (camera.interaction.w&4u)==0u) || (camera.interaction.y!=0u && (state&4u)==0u) {output.position=vec4<f32>(2.0,2.0,2.0,1.0);}
+    if ((state&64u)!=0u && (camera.interaction.w&4u)==0u)
+        || (camera.interaction.y!=0u && (state&4u)==0u && !solid_hover) {
+        output.position=vec4<f32>(2.0,2.0,2.0,1.0);
+    }
     output.stamp = agent_stamp(interaction);
     output.clip = output.position.xyw;
     output.color = shaded;
@@ -261,13 +265,14 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     let wireframe = width == -3.0;
     var output: Output;
     let stroke_active=(state&35u)!=0u;
-    let outside=camera.interaction.y!=0u && (state&4u)==0u;
+    let solid_hover=solid_sidebar_hover(state);
+    let outside=camera.interaction.y!=0u && (state&4u)==0u && !solid_hover;
     let role = joint_role_color(interaction.x);
     var edge_color=color;
     if outside {edge_color=camera.edge_muted;}
     else if (state&4u)==0u && (state&8u)==0u {edge_color=camera.edge_inactive;}
     else if (state&32u)!=0u {edge_color=vec4<f32>(220.0/255.0,91.0/255.0,76.0/255.0,1.0);}
-    else if solid_sidebar_hover(state) {edge_color=camera.edge_hovered;}
+    else if solid_hover {edge_color=camera.edge_hovered;}
     else if (state&16u)!=0u {edge_color=vec4<f32>(90.0/255.0,133.0/255.0,176.0/255.0,1.0);}
     else if role.a > 0.0 {edge_color=vec4<f32>(camera.edge_normal.rgb, color.a);}
     else if (state&1u)!=0u {edge_color=camera.edge_selected;}

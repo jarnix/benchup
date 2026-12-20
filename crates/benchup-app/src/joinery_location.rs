@@ -6,6 +6,7 @@ use std::sync::Arc;
 struct Key {
     revision: u64,
     members: [u64; 2],
+    hovered: BTreeSet<u64>,
     rect: Rect,
     dark: bool,
 }
@@ -30,7 +31,8 @@ struct Board {
     corners: [DVec3; 8],
     bounds: Rect,
     depth: f64,
-    role: Option<usize>,
+    active: bool,
+    highlight: Option<[Color32; 3]>,
 }
 
 /// Portion of a selected face whose ray to the eye crosses a nearer face.
@@ -54,13 +56,16 @@ fn covered(face: &[DVec3; 4], cover: &Board, axis: usize, eye: DVec3) -> Vec<DVe
     polygon
 }
 
-fn plan(model: &Model, key: Key) -> Plan {
+fn plan(model: &Model, key: Key, hover_color: Color32) -> Plan {
     let mut camera = Camera::default();
     orient(&mut camera);
     let right = camera.right();
     let up = camera.up();
     let toward_eye = camera.eye() - camera.target;
     let project = |p: DVec3| egui::pos2(p.dot(right) as f32, -p.dot(up) as f32);
+    let shaded = |base: Color32| [0.12, 0.065, 0.].map(|t| base.lerp_to_gamma(Color32::BLACK, t));
+    let part_colors = JOINERY_PART_COLORS.map(shaded);
+    let hovered = shaded(hover_color);
     let mut boards = Vec::new();
     let mut bounds = Rect::NOTHING;
     for (&id, part) in &model.objects {
@@ -82,11 +87,17 @@ fn plan(model: &Model, key: Key) -> Plan {
             });
             let footprint = Rect::from_points(&corners.map(project));
             bounds = bounds.union(footprint);
+            let role = key.members.iter().position(|&member| member == id);
             boards.push(Board {
                 corners,
                 bounds: footprint,
                 depth: (lo + hi).dot(toward_eye),
-                role: key.members.iter().position(|&member| member == id),
+                active: role.is_some(),
+                highlight: if key.hovered.contains(&id) {
+                    Some(hovered)
+                } else {
+                    role.map(|role| part_colors[role])
+                },
             });
         }
     }
@@ -106,25 +117,26 @@ fn plan(model: &Model, key: Key) -> Plan {
             mesh.add_triangle(start, start + i - 1, start + i);
         }
     };
-    let shaded = |base: Color32| [0.12, 0.065, 0.].map(|t| base.lerp_to_gamma(Color32::BLACK, t));
     let stock = shaded(if key.dark {
         Color32::from_rgb(130, 118, 99)
     } else {
         Color32::from_rgb(220, 210, 190)
     });
-    let part_colors = JOINERY_PART_COLORS.map(shaded);
     boards.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    let context = || boards.iter().filter(|b| b.role.is_none());
+    let context = || boards.iter().filter(|b| b.highlight.is_none());
     for board in context() {
         for (face, color) in FACES.into_iter().zip(stock) {
             draw(&face.map(|i| board.corners[i]), color);
         }
     }
-    // Only the six selected faces need depth clipping, once per cached plan.
-    // Precompose one layer of wood over the role color. Opaque replacement keeps
-    // stacked boards from dimming the selection with every additional layer.
-    for (board, role) in boards.iter().filter_map(|board| board.role.map(|role| (board, role))) {
-        for (indices, color) in FACES.into_iter().zip(part_colors[role]) {
+    // Only highlighted faces need depth clipping, once per cached plan.
+    // Precompose one layer of wood over the highlight. Opaque replacement keeps
+    // stacked boards from dimming it with every additional layer.
+    for (board, colors) in boards
+        .iter()
+        .filter_map(|board| board.highlight.map(|colors| (board, colors)))
+    {
+        for (indices, color) in FACES.into_iter().zip(colors) {
             let face = indices.map(|i| board.corners[i]);
             draw(&face, color);
             for other in context().filter(|b| b.bounds.intersects(board.bounds)) {
@@ -135,7 +147,7 @@ fn plan(model: &Model, key: Key) -> Plan {
             }
         }
     }
-    let marker = (boards.iter().filter(|b| b.role.is_some()).count() == 2)
+    let marker = (boards.iter().filter(|b| b.active).count() == 2)
         .then(|| model.prepare_joinery(key.members).ok())
         .flatten()
         .map(|stock| {
@@ -171,15 +183,16 @@ impl BenchUpApp {
         let key = Key {
             revision: self.document_revision(ui.ctx()),
             members,
+            hovered: self.outliner_hover.clone(),
             rect: rect.shrink(9.),
             dark: ui.visuals().dark_mode,
         };
-        let id = ui.make_persistent_id("joinery_location_mesh");
+        let id = ui.make_persistent_id(("joinery_location_mesh", key.hovered.is_empty()));
         let cached = ui
             .data(|data| data.get_temp::<Plan>(id))
             .filter(|p| p.key == key)
             .unwrap_or_else(|| {
-                let plan = plan(&self.doc.model, key);
+                let plan = plan(&self.doc.model, key, Palette::for_ui(ui).green);
                 ui.data_mut(|data| data.insert_temp(id, plan.clone()));
                 plan
             });
@@ -219,9 +232,11 @@ mod tests {
             let key = Key {
                 revision: 1,
                 members,
+                hovered: BTreeSet::new(),
                 dark,
                 rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(188., 110.)),
             };
+            let plan = |model: &Model, key| plan(model, key, crate::theme::GREEN);
             let base = plan(&model, key.clone());
             let swapped = plan(
                 &model,
