@@ -19,7 +19,9 @@
     </script>
     <link data-trunk rel="copy-dir" href="assets/branding" data-target-path="assets/branding" />
     <link data-trunk rel="copy-dir" href="assets/i18n" data-target-path="assets/i18n" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/x-icon" href="assets/branding/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/branding/icon-32.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/branding/logo.svg" />
     <style>
       :root { color-scheme: light; --background: #f0f2ea; --ink: #27352e; --accent: #d94836; }
       @media (prefers-color-scheme: dark) {
@@ -78,9 +80,6 @@
     </script>
   <template id="desktop-app">
     <link data-trunk rel="rust" href="crates/benchup-app/Cargo.toml" data-bin="benchup-app" data-initializer="web/initializer.mjs" />
-    <link rel="icon" type="image/x-icon" href="assets/branding/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256" />
-    <link rel="icon" type="image/png" sizes="32x32" href="assets/branding/icon-32.png" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/branding/logo.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="assets/branding/apple-touch-icon.png" />
     <link rel="manifest" href="assets/branding/site.webmanifest" />
     <div id="benchup-workspace">
