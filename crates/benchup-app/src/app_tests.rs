@@ -7016,6 +7016,41 @@ fn hovering_a_design_part_uses_the_solid_viewport_highlight() {
 }
 
 #[test]
+fn hovering_joinery_board_fields_uses_the_solid_viewport_highlight() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let size = DVec3::new(0.3, 0.1, 0.04);
+    let rail = ui_solid_box(model, DVec3::ZERO, size);
+    let leg = ui_solid_box(model, DVec3::X * 0.25, DVec3::X * 0.25 + size);
+    model.objects.get_mut(&rail).unwrap().name = "Rail".into();
+    model.objects.get_mut(&leg).unwrap().name = "Leg".into();
+    h.app.changed(&h.ctx);
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    h.app.selected = BTreeSet::from([rail]);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let first = text_position(&frame, &tr!("joinery.named_board", name = "Rail", id = rail));
+    let second = text_position(&frame, tr!("joinery.choose_board"));
+
+    let check_hover = |h: &mut Harness, pos, id| {
+        h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
+        let scene = h.app.scene_cache.key.as_ref().unwrap();
+        assert_eq!(scene.outliner_hover, BTreeSet::from([id]));
+        assert!(scene.solid_sidebar_hover);
+        assert_eq!(h.app.selected, BTreeSet::from([rail]));
+    };
+    check_hover(&mut h, first, rail);
+    h.click(second);
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let option = menu_text_position(&menu, &tr!("joinery.named_board", name = "Leg", id = leg));
+    check_hover(&mut h, option, leg);
+
+    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let scene = h.app.scene_cache.key.as_ref().unwrap();
+    assert!(scene.outliner_hover.is_empty());
+    assert!(!scene.solid_sidebar_hover);
+}
+
+#[test]
 fn the_outliner_part_menu_deletes_only_the_named_joint() {
     let mut h = Harness::with_outliner();
     let model = &mut h.app.doc.model;

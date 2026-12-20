@@ -145,6 +145,7 @@ impl BenchUpApp {
     ) -> bool {
         let model = &self.doc.model;
         let mut picked = None;
+        let mut hovered = None;
         for (index, role) in [
             tr!("core.joinery.first_board"),
             tr!("core.joinery.second_board"),
@@ -163,7 +164,7 @@ impl BenchUpApp {
                     && !self.project.blocked()
                     && !self.screenshot.open;
                 ui.add_enabled_ui(enabled, |ui| {
-                    crate::theme::select_box(("joinery_board", index))
+                    let picker = crate::theme::select_box(("joinery_board", index))
                         .width(ui.available_width())
                         .truncate()
                         .selected_text(
@@ -183,19 +184,26 @@ impl BenchUpApp {
                                 {
                                     continue;
                                 }
-                                if ui
-                                    .selectable_label(ordered[index] == Some(id), name(id))
-                                    .clicked()
-                                {
+                                let option = ui.selectable_label(ordered[index] == Some(id), name(id));
+                                if option.hovered() {
+                                    hovered = Some(id);
+                                }
+                                if option.clicked() {
                                     picked = Some((index, id));
                                 }
                             }
-                        })
-                        .response
+                        });
+                    if picker.inner.is_none() && picker.response.hovered()
+                        && let Some(id) = ordered[index]
+                    {
+                        hovered = Some(id);
+                    }
+                    picker.response
                 })
                 .inner
             });
         }
+        self.outliner_hover.extend(hovered);
         let Some((index, id)) = picked else {
             return false;
         };
