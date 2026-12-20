@@ -1203,8 +1203,18 @@ fn operations(
                     ui.set_min_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 4.;
                     note_heading(ui, p, tr!("estimate_page.routing_assumptions"), p.accent);
-                    ui.label(RichText::new(tr!("time_estimates.router_allowance")).color(p.ink));
-                    ui.label(RichText::new(tr!("time_estimates.router_scope")).color(p.muted));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr!("time_estimates.router_allowance")).color(p.ink),
+                        )
+                        .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr!("time_estimates.router_scope")).color(p.muted),
+                        )
+                        .wrap(),
+                    );
                 });
             }
             _ => {}
@@ -1510,7 +1520,7 @@ impl BenchUpApp {
         material_table(ui, p, d, &mut self.general_settings.stock, reveal, width);
         operations(ui, p, self, d, reveal, width);
         ui.add_space(10.);
-        self.breakdown_notes(ui, p, d);
+        self.show_breakdown_notes(ui, p, d);
     }
 
     fn breakdown_is_empty(&self) -> bool {
@@ -1573,10 +1583,17 @@ impl BenchUpApp {
         ]
     }
 
-    fn breakdown_notes(&self, ui: &mut Ui, p: Paper, d: &Data) {
+    fn breakdown_notes(&self, d: &Data) -> [String; 6] {
         let selected = !self.selected.is_empty();
-        let materials = [
-            format!("{} · {}",
+        [
+            if selected {
+                tr!("time_estimates.materials_selected_parts")
+            } else {
+                tr!("time_estimates.materials_all_visible_parts")
+            }
+            .into(),
+            format!(
+                "{} · {}",
                 if selected {
                     tr!("time_estimates.selected_wood_surfaces")
                 } else {
@@ -1584,29 +1601,30 @@ impl BenchUpApp {
                 },
                 d.area,
             ),
-            tr!("wood_glue.estimate_note", area = &d.glue),
-        ];
-        let finishing = [
             tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material").into(),
             tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps").into(),
-        ];
-        let cutting = [tr!(
-            "time_estimates.kerf_rotation",
-            self.doc.display.units.format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
-            if self.project.cutting_plan_layout.allow_rotation {
-                tr!("time_estimates.rotation_on")
-            } else {
-                tr!("time_estimates.rotation_off")
-            }
-        )];
+            tr!("wood_glue.estimate_note", area = &d.glue),
+            tr!(
+                "time_estimates.kerf_rotation",
+                self.doc
+                    .display
+                    .units
+                    .format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
+                if self.project.cutting_plan_layout.allow_rotation {
+                    tr!("time_estimates.rotation_on")
+                } else {
+                    tr!("time_estimates.rotation_off")
+                }
+            ),
+        ]
+    }
+
+    fn show_breakdown_notes(&self, ui: &mut Ui, p: Paper, d: &Data) {
+        let [scope, surfaces, finishing, drying, glue, kerf] = self.breakdown_notes(d);
         let groups: [(&str, &[String]); 3] = [
-            (if selected {
-                tr!("time_estimates.materials_selected_parts")
-            } else {
-                tr!("time_estimates.materials_all_visible_parts")
-            }, &materials),
-            (tr!("time_estimates.finishing"), &finishing),
-            (tr!("estimate_page.cutting_milling"), &cutting),
+            (&scope, &[surfaces, glue]),
+            (tr!("time_estimates.finishing"), &[finishing, drying]),
+            (tr!("estimate_page.cutting_milling"), &[kerf]),
         ];
         p.card(Margin::same(14)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -1615,9 +1633,12 @@ impl BenchUpApp {
             let group = |ui: &mut Ui, (title, notes): (&str, &[String])| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
-                    ui.label(weighted(ui, title, 12., 700.).color(p.ink));
+                    ui.add(egui::Label::new(weighted(ui, title, 12., 700.).color(p.ink)).wrap());
                     for note in notes {
-                        ui.label(RichText::new(note.as_str()).size(12.).color(p.muted));
+                        ui.add(
+                            egui::Label::new(RichText::new(note.as_str()).size(12.).color(p.muted))
+                                .wrap(),
+                        );
                     }
                 });
             };
