@@ -555,7 +555,7 @@ impl BenchUpApp {
                         response
                     };
                     if response.clicked() {
-                        self.arm_shaping_brush(profile);
+                        self.choose_shaping_profile(profile, ui.ctx());
                     }
                 }
                 RailItem::Tool(tool) => {

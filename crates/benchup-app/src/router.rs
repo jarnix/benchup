@@ -993,6 +993,15 @@ impl BenchUpApp {
         self.router.select_brush(profile);
     }
 
+    pub(super) fn choose_shaping_profile(&mut self, profile: Profile, ctx: &egui::Context) {
+        let edges = self.selected_route_edges();
+        if edges.is_empty() {
+            self.arm_shaping_brush(profile);
+        } else {
+            self.apply_shaping_profile(edges, ctx, |settings| settings.profile = profile);
+        }
+    }
+
     fn duplicate_shaping_profile(&mut self, settings: Settings, ctx: &egui::Context) {
         self.arm_shaping_brush(settings.profile);
         self.router_editor.duplicate = Some(settings);
@@ -1272,7 +1281,23 @@ impl BenchUpApp {
         self.reveal_router_section(ctx);
     }
 
+    fn selected_route_edges(&self) -> BTreeSet<u64> {
+        let model = &self.doc.model;
+        let target = model.edit_context.map_or(Target::Loose, Target::Object);
+        self.selected
+            .iter()
+            .copied()
+            .filter(|&edge| Target::for_edge(model, edge) == Some(target))
+            .collect()
+    }
+
     pub(super) fn router_selection_click(&mut self, pos: Pos2, hit: u64) {
+        let edges = self.selected_route_edges();
+        if !edges.is_empty() {
+            let board = self.doc.model.edit_context.map_or(Target::Loose, Target::Object);
+            self.load_route_edges(board, edges);
+            return;
+        }
         // Selection still resolves grouped geometry to its normal selectable
         // owner. Keep the actual clicked edge only in the transient editor.
         let edge = if self.doc.model.edges.contains_key(&hit) {

@@ -1233,6 +1233,56 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
 }
 
 #[test]
+fn shaping_profile_controls_apply_to_multiple_selected_edges_in_one_edit() {
+    use benchup_core::router::Profile;
+
+    for use_rail in [false, true] {
+        let mut h = Harness::new();
+        h.size = egui::vec2(1440., 1000.);
+        h.app.main_section = MainSection::Shaping;
+        let model = &mut h.app.doc.model;
+        let board = ui_solid_box(model, DVec3::ZERO, DVec3::new(1., 1., 0.2));
+        assert!(model.enter_object(board));
+        let edges = [0., 1.].map(|y| {
+            model
+                .edges
+                .values()
+                .find(|edge| {
+                    let (a, b) = model.points(edge);
+                    ((a + b) * 0.5).distance(DVec3::new(0.5, y, 0.2)) < 1e-8
+                })
+                .unwrap()
+                .id
+        });
+        h.frame(vec![], egui::Modifiers::NONE);
+        h.app.select_click(&h.ctx, Pos2::ZERO, Some(edges[0]), false);
+        h.app.select_click(&h.ctx, Pos2::ZERO, Some(edges[1]), true);
+        let selected = BTreeSet::from(edges);
+        assert_eq!(h.app.selected, selected);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let profile = Profile::Chamfer;
+        let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+        let button = [
+            text_position(&output, profile.label()),
+            menu_text_position(&output, profile.label()),
+        ]
+        .into_iter()
+        .find(|&point| rail.contains(point) == use_rail)
+        .unwrap();
+        h.click(button);
+        assert_eq!(h.app.selected, selected);
+        assert_eq!(h.app.doc.model.routes.len(), selected.len());
+        for edge in selected {
+            assert_eq!(h.app.doc.model.routes[&edge].profile, profile);
+        }
+        assert_eq!(h.app.doc.history.position(), 1);
+        h.app.undo(&h.ctx, false);
+        assert!(h.app.doc.model.routes.is_empty());
+    }
+}
+
+#[test]
 fn shaping_viewport_context_menu_only_offers_shaping_actions() {
     use benchup_core::router::Profile;
 
