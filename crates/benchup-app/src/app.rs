@@ -340,6 +340,7 @@ enum GestureKind {
     GrainDirection,
     WoodGlue,
     Router,
+    Clean,
     Solid,
     Measure,
     Paste,
@@ -1005,7 +1006,13 @@ impl BenchUpApp {
         if tool == Tool::Walk && self.main_section != MainSection::Design {
             return;
         }
-        if matches!(tool, Tool::Select | Tool::Orbit) {
+        if tool == Tool::Clean && self.main_section != MainSection::Shaping {
+            return;
+        }
+        if self.main_section == MainSection::Shaping {
+            self.router.shaping_clean = tool == Tool::Clean;
+        }
+        if matches!(tool, Tool::Select | Tool::Orbit | Tool::Clean) {
             match self.main_section {
                 MainSection::Joinery => self.joinery.orbit = tool == Tool::Orbit,
                 MainSection::Shaping => self.router.shaping_orbit = tool == Tool::Orbit,
@@ -5331,6 +5338,11 @@ impl BenchUpApp {
             self.snap = None;
             return;
         }
+        if self.tool == Tool::Clean && self.paste_preview.is_none() {
+            self.hover = self.shaped_edge_at(pos);
+            self.snap = None;
+            return;
+        }
         if self.tool == Tool::WoodGlue && self.paste_preview.is_none() {
             self.hover = self.wood_glue_face_at(pos);
             self.snap = None;
@@ -5888,6 +5900,7 @@ impl BenchUpApp {
                                 Tool::GrainDirection => GestureKind::GrainDirection,
                                 Tool::WoodGlue => GestureKind::WoodGlue,
                                 Tool::Router => GestureKind::Router,
+                                Tool::Clean => GestureKind::Clean,
                                 Tool::Flip
                                 | Tool::OuterShell
                                 | Tool::Union
@@ -6088,6 +6101,11 @@ impl BenchUpApp {
                                 if self.viewport.contains(pos) && gesture.start.distance(pos) < 5. =>
                             {
                                 self.router_click(pos, ctx);
+                            }
+                            GestureKind::Clean
+                                if self.viewport.contains(pos) && gesture.start.distance(pos) < 5. =>
+                            {
+                                self.clean_shaping_click(pos, ctx);
                             }
                             GestureKind::WoodGlue
                                 if self.viewport.contains(pos) && gesture.start.distance(pos) < 5. =>
@@ -6389,7 +6407,7 @@ impl BenchUpApp {
 
     fn add_drawing_preview(&self, mesh: &mut renderer::Mesh, camera: &Camera, ui: &egui::Ui) {
         let colors = Palette::for_ui(ui);
-        if self.tool == Tool::Router && self.history_preview.is_none()
+        if matches!(self.tool, Tool::Router | Tool::Clean) && self.history_preview.is_none()
             && let Some(edge) = self.hover.and_then(|id| self.doc.model.edges.get(&id))
         {
             let (a, b) = self.doc.model.points(edge);
@@ -6528,7 +6546,7 @@ impl BenchUpApp {
             && self.history_preview.is_none()
             && !self.outliner_hover.is_empty();
         let mut rendered_hover = model.routing_appearance.render_entities(&self.outliner_hover);
-        if self.history_preview.is_none() && self.tool != Tool::Router
+        if self.history_preview.is_none() && !matches!(self.tool, Tool::Router | Tool::Clean)
             && let Some(hover) = self.hover
             && !model.routing_appearance.edge_controls.contains_key(&hover)
             && let Some(derived) = model.routing_appearance.by_source.get(&hover)
@@ -7050,7 +7068,7 @@ impl BenchUpApp {
                     let muted = emphasize_group && !emphasized
                         && (!solid_hover || joinery_parts.is_some());
                     let hover = outliner_hover || hover.is_some() &&
-                        (hover == root || self.tool == Tool::Router && hover == Some(e.id));
+                        (hover == root || matches!(self.tool, Tool::Router | Tool::Clean) && hover == Some(e.id));
                     let pending =
                         erasing.is_some_and(|ids| root.is_some_and(|id| ids.contains(&id)));
                     let color = if muted {
@@ -7071,7 +7089,7 @@ impl BenchUpApp {
                         colors.ink
                     } else if selected {
                         ACCENT
-                    } else if hover && matches!(self.tool, Tool::Erase | Tool::Router) && !outliner_hover {
+                    } else if hover && matches!(self.tool, Tool::Erase | Tool::Router | Tool::Clean) && !outliner_hover {
                         ACCENT
                     } else if hover {
                         colors.green
@@ -8026,7 +8044,13 @@ impl BenchUpApp {
         match section {
             MainSection::Joinery => self.resume_joinery_view(ctx),
             MainSection::Shaping => {
-                self.set_tool(if self.router.shaping_orbit { Tool::Orbit } else { Tool::Select });
+                self.set_tool(if self.router.shaping_clean {
+                    Tool::Clean
+                } else if self.router.shaping_orbit {
+                    Tool::Orbit
+                } else {
+                    Tool::Select
+                });
                 self.inspector = true;
             }
             _ => {}
@@ -8058,6 +8082,9 @@ impl BenchUpApp {
         }
         self.component_library_open = false;
         self.main_section = section;
+        if self.tool == Tool::Clean {
+            self.tool = Tool::Select;
+        }
         self.section_selection_dirty = true;
         self.outliner_anchor = None;
         self.selection_click = None;

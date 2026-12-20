@@ -742,7 +742,7 @@ impl SceneCache {
                 face_hovered: rgba(face_palette.hovered),
                 face_inactive: rgba(face_palette.inactive),
                 edge_selected: rgba(crate::theme::ACCENT),
-                edge_hovered: rgba(if key.tool == benchup_core::Tool::Router && !key.solid_sidebar_hover {
+                edge_hovered: rgba(if matches!(key.tool, benchup_core::Tool::Router | benchup_core::Tool::Clean) && !key.solid_sidebar_hover {
                     palette.accent
                 } else {
                     palette.green

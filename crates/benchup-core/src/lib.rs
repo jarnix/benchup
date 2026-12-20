@@ -106,6 +106,7 @@ pub enum Tool {
     Walk,
     WoodGlue,
     Router,
+    Clean,
 }
 
 impl Tool {
@@ -165,7 +166,7 @@ impl Tool {
     pub fn is_advanced(self) -> bool {
         Self::ADVANCED_GROUPS.iter().any(|group| group.contains(&self))
     }
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Select,
         Self::Line,
         Self::Rectangle,
@@ -197,6 +198,7 @@ impl Tool {
         Self::WoodGlue,
         Self::Router,
         Self::Sketch,
+        Self::Clean,
     ];
     pub const RAIL: [Self; 8] = [
         Self::Select,
@@ -241,6 +243,7 @@ impl Tool {
             Self::Walk => "Walk",
             Self::WoodGlue => tr!("wood_glue.tool"),
             Self::Router => tr!("router.router"),
+            Self::Clean => tr!("shaping.clean"),
         }
     }
     pub fn shortcut(self) -> &'static str {
@@ -268,7 +271,7 @@ impl Tool {
             Self::TapeMeasure => "T",
             Self::Protractor => "A",
             Self::Dimensions => "I",
-            Self::Arc | Self::Text | Self::GrainDirection | Self::Walk | Self::WoodGlue | Self::Router => "",
+            Self::Arc | Self::Text | Self::GrainDirection | Self::Walk | Self::WoodGlue | Self::Router | Self::Clean => "",
             Self::Erase => "E",
             Self::Orbit => "O",
         }
@@ -331,6 +334,7 @@ impl Tool {
             Self::GrainDirection => tr!("tools.place_the_grain_anchor"),
             Self::WoodGlue => tr!("wood_glue.instructions"),
             Self::Router => tr!("router.click_edges"),
+            Self::Clean => tr!("shaping.clean_instructions"),
             Self::Walk => tr!("walk.walk_through_the_model_click_a_floor_face_to_place_yourself_at_eye_level"),
         }
     }

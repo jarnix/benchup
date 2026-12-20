@@ -1338,7 +1338,9 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
         let separators = rail_separator_positions(&output);
         let separators: Vec<_> = separators.into_iter().filter(|p| rail.contains(*p)).collect();
         assert_eq!(separators.len(), 1);
-        assert!(text_position(&output, Tool::Orbit.label()).x < separators[0].x);
+        let clean = text_position(&output, Tool::Clean.label());
+        assert!(text_position(&output, Tool::Orbit.label()).x < clean.x);
+        assert!(clean.x < separators[0].x);
         assert!(separators[0].x < text_position(&output, router::SHAPING_PROFILES[0].label()).x);
         h.click(button);
         assert_eq!(h.app.tool, Tool::Router);
@@ -1378,6 +1380,69 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
         assert_eq!(h.app.doc.history.position(), 1);
         assert_eq!(h.app.doc.model.routes.len(), 1);
     }
+}
+
+#[test]
+fn shaping_clean_removes_only_clicked_profiles_and_keeps_stock_undoable() {
+    use benchup_core::router::{Profile, Settings};
+
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Shaping;
+    let boards = [0., 1.25, 2.5].map(|x| {
+        ui_solid_box(
+            &mut h.app.doc.model,
+            DVec3::new(x, 0., 0.),
+            DVec3::new(x + 1., 1., 0.2),
+        )
+    });
+    h.app.doc.camera = Camera {
+        target: DVec3::new(1.75, 0.5, 0.1),
+        distance: 6.,
+        ..Default::default()
+    };
+    h.frame(vec![], egui::Modifiers::NONE);
+    let targets = [0.5, 1.75, 3.].map(|x| DVec3::new(x, 0., 0.2));
+    let edges = targets.map(|target| {
+        let point = h.at(target);
+        h.app.router_edge_at(point).unwrap()
+    });
+    assert_eq!(edges.map(|edge| h.app.doc.model.parent(edge)), boards.map(Some));
+    let settings = Settings { profile: Profile::Roundover, ..Settings::default() };
+    h.app.doc.model.routes.extend(edges.map(|edge| (edge, settings)));
+    h.app.doc.model.locked.insert(boards[2]);
+    let before = h.app.doc.model.clone();
+
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, Tool::Clean.label()));
+    assert_eq!(h.app.tool, Tool::Clean);
+    assert!(h.app.doc.history.is_empty());
+
+    h.click(h.at(targets[2]));
+    assert_eq!(h.app.doc.model, before);
+    assert!(h.app.doc.history.is_empty());
+
+    let mut expected = before.clone();
+    for (i, (edge, target)) in edges.into_iter().zip(targets).take(2).enumerate() {
+        let point = h.at(target);
+        h.frame(vec![egui::Event::PointerMoved(point)], egui::Modifiers::NONE);
+        assert_eq!(h.app.hover, Some(edge));
+        h.click(point);
+        expected.routes.remove(&edge);
+        assert_eq!(h.app.doc.model, expected);
+        assert_eq!(h.app.tool, Tool::Clean);
+        assert!(h.app.selected.is_empty());
+        assert_eq!(h.app.doc.history.position(), i + 1);
+        h.click(h.at(target));
+        assert!(h.app.hover.is_none());
+        assert_eq!(h.app.doc.history.position(), i + 1);
+    }
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model.routes.get(&edges[1]), Some(&settings));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+    h.app.undo(&h.ctx, true);
+    h.app.undo(&h.ctx, true);
+    assert_eq!(h.app.doc.model, expected);
 }
 
 #[test]

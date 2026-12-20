@@ -13,6 +13,7 @@ pub(super) struct Preferences {
     pub settings: Settings,
     pub brush: bool,
     pub shaping_orbit: bool,
+    pub shaping_clean: bool,
     brush_presets: Vec<Settings>,
 }
 
@@ -21,6 +22,7 @@ impl Default for Preferences {
         Self {
             brush: false,
             shaping_orbit: false,
+            shaping_clean: false,
             brush_presets: Vec::new(),
             settings: Settings {
                 profile: Profile::None,
@@ -978,6 +980,24 @@ impl BenchUpApp {
         (!model.is_hidden(edge)).then_some(edge)
     }
 
+    pub(super) fn shaped_edge_at(&mut self, pos: Pos2) -> Option<u64> {
+        if self.history_preview.is_some() {
+            return None;
+        }
+        self.router_edge_at(pos)
+            .filter(|edge| self.doc.model.routes.contains_key(edge))
+    }
+
+    pub(super) fn clean_shaping_click(&mut self, pos: Pos2, ctx: &egui::Context) {
+        if let Some(edge) = self.shaped_edge_at(pos)
+            && self.apply_shaping_profile(BTreeSet::from([edge]), ctx, |settings| {
+                settings.profile = Profile::None;
+            })
+        {
+            self.hover = None;
+        }
+    }
+
     pub(super) fn shaping_brush_profile(&self) -> Option<Profile> {
         let profile = self.router.settings.profile;
         (self.main_section == MainSection::Shaping
@@ -1830,7 +1850,7 @@ impl BenchUpApp {
             .values()
             .all(|settings| settings.profile == Profile::None)
         {
-            return self.commit_route_draft(ctx);
+            return self.commit_route_draft(tr!("router.removed"), ctx);
         }
         self.validate_router_draft(ctx);
         if let Some((id, error)) = self
@@ -1846,11 +1866,11 @@ impl BenchUpApp {
             self.say(ctx, tr!("router.edge_error", id = id, error = error));
             return false;
         }
-        self.commit_route_draft(ctx)
+        self.commit_route_draft(tr!("router.applied"), ctx)
     }
 
     // The caller checks the evaluated draft and editing permission before committing.
-    fn commit_route_draft(&mut self, ctx: &egui::Context) -> bool {
+    fn commit_route_draft(&mut self, label: &str, ctx: &egui::Context) -> bool {
         let before = self.doc.model.clone();
         apply_draft(&mut self.doc.model, &self.router_editor.draft);
         if self.doc.model == before {
@@ -1861,7 +1881,7 @@ impl BenchUpApp {
             self.say(ctx, error);
             return false;
         }
-        self.finish_edit(tr!("router.applied"), before, ctx);
+        self.finish_edit(label, before, ctx);
         for (id, original) in &mut self.router_editor.original {
             *original = self.doc.model.routes.get(id).copied();
         }

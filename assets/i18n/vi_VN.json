@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "Nhập đơn giá nhân công trong phần Định giá",
   "estimate_page.pricing": "Định giá",
   "estimate_page.round_price": "Làm tròn giá",
+  "estimate_page.routing_assumptions": "Giả định khi phay",
   "estimate_page.no_labour": "Không tính công",
   "estimate_page.solid_wood_waste": "Hao hụt gỗ nguyên khối",
   "estimate_page.sheet_waste": "Hao hụt ván tấm",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Tìm tờ bản vẽ",
   "plan.search": "Tìm bước",
   "outliner.untagged": "Chưa gắn thẻ",
-  "shaping.apply_profile": "Nhấp vào một cạnh để áp dụng biên dạng đã chọn."
+  "shaping.apply_profile": "Nhấp vào một cạnh để áp dụng biên dạng đã chọn.",
+  "shaping.clean": "Làm sạch",
+  "shaping.clean_instructions": "Nhấp vào một cạnh đã tạo hình để xóa biên dạng của cạnh đó."
 }

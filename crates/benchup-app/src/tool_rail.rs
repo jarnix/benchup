@@ -96,7 +96,7 @@ impl BenchUpApp {
         match self.main_section {
             MainSection::Joinery => Self::rail_width(NAVIGATION_TOOLS.len(), 0),
             MainSection::Shaping => Self::rail_width(
-                NAVIGATION_TOOLS.len() + router::SHAPING_PROFILES.len(),
+                NAVIGATION_TOOLS.len() + 1 + router::SHAPING_PROFILES.len(),
                 1,
             ),
             _ => Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len()),
@@ -569,6 +569,7 @@ impl BenchUpApp {
             button(ui, RailItem::Tool(tool));
         }
         if shaping {
+            button(ui, RailItem::Tool(Tool::Clean));
             let (_, rect) = ui.allocate_space(egui::vec2(SEPARATOR_WIDTH, BUTTON_SIZE.y));
             ui.painter().vline(
                 rect.center().x,

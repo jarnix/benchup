@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "Inserisci una tariffa oraria in Prezzi",
   "estimate_page.pricing": "Prezzi",
   "estimate_page.round_price": "Arrotonda prezzo",
+  "estimate_page.routing_assumptions": "Ipotesi per la fresatura",
   "estimate_page.no_labour": "Nessuna manodopera",
   "estimate_page.solid_wood_waste": "Scarto di legno massello",
   "estimate_page.sheet_waste": "Scarto di pannelli",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Cerca un foglio",
   "plan.search": "Cerca un passaggio",
   "outliner.untagged": "Senza etichetta",
-  "shaping.apply_profile": "Fai clic su uno spigolo per applicare il profilo selezionato."
+  "shaping.apply_profile": "Fai clic su uno spigolo per applicare il profilo selezionato.",
+  "shaping.clean": "Pulisci",
+  "shaping.clean_instructions": "Fai clic su uno spigolo profilato per rimuoverne il profilo."
 }

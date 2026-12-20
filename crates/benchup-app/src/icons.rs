@@ -345,6 +345,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
         Tool::Select => outline,
         Tool::TapeMeasure | Tool::Protractor => gold,
         Tool::Erase
+        | Tool::Clean
         | Tool::PushPull
         | Tool::Scale
         | Tool::Offset
@@ -423,7 +424,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                 stroke,
             ));
         }
-        Tool::Erase => {
+        Tool::Erase | Tool::Clean => {
             p.add(egui::Shape::convex_polygon(
                 vec![
                     xy(-0.9, 0.2),

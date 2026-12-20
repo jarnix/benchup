@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "Enter a labour rate in Pricing",
   "estimate_page.pricing": "Pricing",
   "estimate_page.round_price": "Round price",
+  "estimate_page.routing_assumptions": "Routing assumptions",
   "estimate_page.no_labour": "No labour",
   "estimate_page.solid_wood_waste": "Solid wood waste",
   "estimate_page.sheet_waste": "Sheet waste",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Find a sheet",
   "plan.search": "Find a step",
   "outliner.untagged": "Untagged",
-  "shaping.apply_profile": "Click an edge to apply the selected profile."
+  "shaping.apply_profile": "Click an edge to apply the selected profile.",
+  "shaping.clean": "Clean",
+  "shaping.clean_instructions": "Click a shaped edge to remove its profile."
 }

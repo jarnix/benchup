@@ -139,9 +139,8 @@ fn check_navigation_rail(section: MainSection) {
         .collect();
     let mut choices = vec![(Tool::Select, None), (Tool::Orbit, None)];
     if section == MainSection::Shaping {
+        choices.push((Tool::Clean, None));
         choices.extend(router::SHAPING_PROFILES.map(|profile| (Tool::Router, Some(profile))));
-        choices.extend([Tool::Router, Tool::Arc, Tool::Freehand, Tool::Circle, Tool::PushPull]
-            .map(|tool| (tool, None)));
     } else {
         assert!(rail.width() < design_rail.width());
     }
@@ -165,6 +164,20 @@ fn check_navigation_rail(section: MainSection) {
         assert_eq!(restored.main_section, section);
         assert_eq!(restored.tool, tool);
         assert_eq!(restored.shaping_brush_profile(), profile);
+        assert_eq!(restored.router.shaping_clean, tool == Tool::Clean);
+        if tool == Tool::Clean {
+            let ctx = egui::Context::default();
+            restored.switch_main_section(MainSection::Design, &ctx);
+            assert_eq!(restored.tool, Tool::Select);
+            restored.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let mut reopened = BenchUpApp::with_document(Document::default(), None, true);
+            reopened.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(reopened.main_section, MainSection::Design);
+            assert_eq!(reopened.tool, Tool::Select);
+            reopened.switch_main_section(MainSection::Shaping, &ctx);
+            assert_eq!(reopened.tool, Tool::Clean);
+            assert!(reopened.doc.history.is_empty());
+        }
         if matches!(tool, Tool::Select | Tool::Orbit) {
             assert_eq!(restored.joinery.orbit, section == MainSection::Joinery && tool == Tool::Orbit);
             assert_eq!(restored.router.shaping_orbit, section == MainSection::Shaping && tool == Tool::Orbit);

@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "Ingresa una tarifa de mano de obra en Precios",
   "estimate_page.pricing": "Precios",
   "estimate_page.round_price": "Redondear precio",
+  "estimate_page.routing_assumptions": "Supuestos para el fresado",
   "estimate_page.no_labour": "Sin mano de obra",
   "estimate_page.solid_wood_waste": "Merma de madera maciza",
   "estimate_page.sheet_waste": "Merma de tableros",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Buscar una hoja",
   "plan.search": "Buscar un paso",
   "outliner.untagged": "Sin etiqueta",
-  "shaping.apply_profile": "Haz clic en una arista para aplicar el perfil seleccionado."
+  "shaping.apply_profile": "Haz clic en una arista para aplicar el perfil seleccionado.",
+  "shaping.clean": "Limpiar",
+  "shaping.clean_instructions": "Haz clic en una arista perfilada para quitar su perfil."
 }

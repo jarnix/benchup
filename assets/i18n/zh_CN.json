@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "请在定价中输入人工费率",
   "estimate_page.pricing": "定价",
   "estimate_page.round_price": "价格取整",
+  "estimate_page.routing_assumptions": "铣削估算假设",
   "estimate_page.no_labour": "无人工",
   "estimate_page.solid_wood_waste": "实木余料",
   "estimate_page.sheet_waste": "板材余料",
@@ -2772,5 +2773,7 @@
   "drawings.search": "查找图纸",
   "plan.search": "查找步骤",
   "outliner.untagged": "未标记",
-  "shaping.apply_profile": "点击一条边以应用所选轮廓。"
+  "shaping.apply_profile": "点击一条边以应用所选轮廓。",
+  "shaping.clean": "清除",
+  "shaping.clean_instructions": "点击已成型的边以移除其轮廓。"
 }

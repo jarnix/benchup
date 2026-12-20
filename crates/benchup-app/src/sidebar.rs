@@ -1961,6 +1961,10 @@ mod preference_tests {
     fn router_preferences_save_without_model_edits_and_default_for_older_projects() {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.router, router::Preferences::default());
+        let legacy: InspectorPreferences =
+            serde_json::from_str(r#"{"router":{"shaping_orbit":true}}"#).unwrap();
+        assert!(legacy.router.shaping_orbit);
+        assert!(!legacy.router.shaping_clean);
         let old_display: DisplaySettings = serde_json::from_str("{}").unwrap();
         assert!(old_display.router_preview);
         let ctx = egui::Context::default();
@@ -3337,6 +3341,11 @@ mod preference_tests {
         // Select also needs to save after another tool, rather than only being
         // restored by the default for an empty preference store.
         for tool in Tool::ALL.into_iter().rev() {
+            app.main_section = if tool == Tool::Clean {
+                MainSection::Shaping
+            } else {
+                MainSection::Design
+            };
             storage.flushed = false;
             app.set_tool(tool);
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);

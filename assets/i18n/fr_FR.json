@@ -1025,6 +1025,7 @@
   "estimate_page.rate_needed": "Saisissez un taux horaire dans « Tarification »",
   "estimate_page.pricing": "Tarification",
   "estimate_page.round_price": "Arrondir le prix",
+  "estimate_page.routing_assumptions": "Hypothèses de défonçage",
   "estimate_page.no_labour": "Sans main-d’œuvre",
   "estimate_page.solid_wood_waste": "Chutes de bois massif",
   "estimate_page.sheet_waste": "Chutes de panneaux",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Rechercher une feuille",
   "plan.search": "Rechercher une étape",
   "outliner.untagged": "Sans étiquette",
-  "shaping.apply_profile": "Cliquez sur une arête pour appliquer le profil sélectionné."
+  "shaping.apply_profile": "Cliquez sur une arête pour appliquer le profil sélectionné.",
+  "shaping.clean": "Nettoyer",
+  "shaping.clean_instructions": "Cliquez sur une arête profilée pour supprimer son profil."
 }

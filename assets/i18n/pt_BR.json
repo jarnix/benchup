@@ -1021,6 +1021,7 @@
   "estimate_page.rate_needed": "Informe uma tarifa de mão de obra em Preços",
   "estimate_page.pricing": "Preços",
   "estimate_page.round_price": "Arredondar preço",
+  "estimate_page.routing_assumptions": "Premissas para o fresamento",
   "estimate_page.no_labour": "Sem mão de obra",
   "estimate_page.solid_wood_waste": "Sobra de madeira maciça",
   "estimate_page.sheet_waste": "Sobra de chapas",
@@ -2772,5 +2773,7 @@
   "drawings.search": "Buscar uma folha",
   "plan.search": "Buscar uma etapa",
   "outliner.untagged": "Sem etiqueta",
-  "shaping.apply_profile": "Clique em uma aresta para aplicar o perfil selecionado."
+  "shaping.apply_profile": "Clique em uma aresta para aplicar o perfil selecionado.",
+  "shaping.clean": "Limpar",
+  "shaping.clean_instructions": "Clique em uma aresta perfilada para remover seu perfil."
 }
