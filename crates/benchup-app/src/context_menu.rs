@@ -381,7 +381,7 @@ impl BenchUpApp {
         {
             item(ui, tr!("context_menu.edit_text"), editable, ContextAction::EditText);
         }
-        if self.selected.len() == 1 && objects {
+        if self.part_edit_mode_available() && self.selected.len() == 1 && objects {
             let object = &self.doc.model.objects[self.selected.first().unwrap()];
             let label = if object.kind == ObjectKind::Group {
                 tr!("context_menu.edit_group")

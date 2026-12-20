@@ -1130,6 +1130,9 @@ impl BenchUpApp {
             return;
         }
         if self.doc.model.parent(edge) != self.doc.model.edit_context {
+            if !self.part_edit_mode_available() {
+                return;
+            }
             if self.doc.model.is_locked(edge) {
                 self.say(ctx, tr!("app.unlock_the_object_before_opening_it"));
                 return;

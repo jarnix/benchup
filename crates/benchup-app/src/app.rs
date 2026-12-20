@@ -1051,7 +1051,13 @@ impl BenchUpApp {
         self.gesture = None;
         self.paste_preview = None;
     }
+    fn part_edit_mode_available(&self) -> bool {
+        self.main_section != MainSection::Joinery
+    }
     fn enter_object(&mut self, id: u64, ctx: &egui::Context) {
+        if !self.part_edit_mode_available() {
+            return;
+        }
         if self.doc.model.enter_object(id) {
             self.outliner_anchor = None;
             self.set_tool(Tool::Select);

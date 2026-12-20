@@ -5551,6 +5551,31 @@ fn double_click_object(h: &mut Harness, world: DVec3) {
 }
 
 #[test]
+fn joinery_keeps_a_double_clicked_part_selected_without_opening_it() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let edge = model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
+    let part = model.make_object(&BTreeSet::from([edge]), false, "Part").unwrap();
+    let child = *model.objects[&part].entities.first().unwrap();
+    h.app.changed(&h.ctx);
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    h.frame(vec![], egui::Modifiers::NONE);
+
+    double_click_object(&mut h, DVec3::X);
+    assert_eq!(h.app.selected, BTreeSet::from([part]));
+    assert_eq!(h.app.doc.model.edit_context, None);
+
+    h.app.context_action(&h.ctx, ContextAction::EditObject);
+    assert!(!h.app.prepare_outliner_selection(child, &h.ctx));
+    assert_eq!(h.app.doc.model.edit_context, None);
+
+    h.app.switch_main_section(MainSection::Design, &h.ctx);
+    h.frame(vec![], egui::Modifiers::NONE);
+    double_click_object(&mut h, DVec3::X);
+    assert_eq!(h.app.doc.model.edit_context, Some(part));
+}
+
+#[test]
 fn double_click_enters_nested_objects_and_escape_and_breadcrumb_leave_levels() {
     for component in [false, true] {
         let mut h = Harness::new();

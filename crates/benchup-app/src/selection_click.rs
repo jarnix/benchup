@@ -66,7 +66,7 @@ impl BenchUpApp {
                 self.begin_text_edit(hit, ctx);
                 return true;
             }
-            if self.doc.model.objects.contains_key(&hit) {
+            if self.part_edit_mode_available() && self.doc.model.objects.contains_key(&hit) {
                 self.enter_object(hit, ctx);
                 return true;
             }

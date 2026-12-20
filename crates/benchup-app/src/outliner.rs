@@ -3581,6 +3581,14 @@ impl BenchUpApp {
             return false;
         }
         let parent = self.doc.model.parent(id);
+        // Joinery can scope the viewport to an assembly to select its parts.
+        // Selecting raw geometry inside an object would open it for editing.
+        if !self.part_edit_mode_available()
+            && parent.is_some()
+            && !self.doc.model.objects.contains_key(&id)
+        {
+            return false;
+        }
         if parent.is_some_and(|parent| self.doc.model.is_locked(parent)) {
             self.say(
                 ctx,
