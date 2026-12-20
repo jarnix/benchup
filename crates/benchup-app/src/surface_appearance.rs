@@ -3,7 +3,7 @@
 use super::{finish_settings, stock_settings};
 use crate::renderer::EntityCache;
 use benchup_core::{
-    DVec3, MaterialId, Model, StockMaterial,
+    DVec3, FaceStyle, MaterialId, Model, StockMaterial,
     surface_treatment::{Appearance, Settings, Sheen, Step},
 };
 use eframe::egui;
@@ -419,17 +419,16 @@ impl<'a> Materials<'a> {
         &mut self, face: u64, display: &benchup_core::DisplaySettings,
         show_finish: bool,
     ) -> (Option<FaceMaterial>, Option<[u8; 3]>) {
+        if display.color_by_tag {
+            return (None, self.entities.get(face).tag_color);
+        }
+        if !matches!(display.face_style, FaceStyle::Shaded | FaceStyle::Materials) {
+            return (None, None);
+        }
         let finish = show_finish.then(|| self.for_face(face)).flatten();
-        let color = finish.map(|s| s.color).or_else(|| {
-            if display.color_by_tag {
-                self.entities.get(face).tag_color
-            } else if display.face_style == benchup_core::FaceStyle::Materials {
-                self.paint(face)
-            } else {
-                None
-            }
-        });
-        (finish, color)
+        let color = finish.map(|s| s.color).or_else(|| self.paint(face));
+        let texture = finish.filter(|_| display.face_style == FaceStyle::Materials);
+        (texture, color)
     }
 
     pub fn for_face(&mut self, face: u64) -> Option<FaceMaterial> {

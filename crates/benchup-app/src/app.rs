@@ -6645,7 +6645,10 @@ impl BenchUpApp {
             self.render_model.visible_bounds()
         };
         let routed = !model.routing_appearance.faces.is_empty();
-        let surface_catalog = (display.face_style == benchup_core::FaceStyle::Materials
+        let surface_catalog = (matches!(
+            display.face_style,
+            benchup_core::FaceStyle::Shaded | benchup_core::FaceStyle::Materials
+        )
             && !display.color_by_tag
             && (self.render_model.has_assigned_stock() || routed))
             .then(|| surface_appearance::Catalog::for_viewport(

@@ -10753,7 +10753,9 @@ fn shaping_profiles_document() -> Document {
 }
 
 #[test]
-fn design_and_shaping_render_legacy_stock_tints_with_wood_grain() {
+fn design_and_shaping_keep_colors_in_both_shaded_face_styles() {
+    use benchup_core::FaceStyle;
+
     let mut h = Harness::new();
     let model = &mut h.app.doc.model;
     let size = DVec3::new(0.46, 0.15, 0.1);
@@ -10792,19 +10794,27 @@ fn design_and_shaping_render_legacy_stock_tints_with_wood_grain() {
     for stage in [MainSection::Design, MainSection::Shaping] {
         h.app.switch_main_section(stage, &h.ctx);
         assert_eq!(h.app.main_section, stage);
-        let raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
-        let _ = h.ctx.run_test_ui(raw, |ui| h.app.paint_scene(ui, rect));
-        let model = h.app.render_model.shared();
-        let key = h.app.scene_cache.key.as_ref().unwrap();
-        let mut materials = surface_appearance::Materials::new(
-            &model,
-            &h.app.entity_cache,
-            key.surface_catalog.as_deref(),
-        );
-        for (face, expected_color, textured) in samples {
-            let (finish, color) = materials.appearance(face, &key.display, true);
-            assert_eq!(color, Some(expected_color));
-            assert_eq!(finish.is_some_and(|material| material.params[0] > 0), textured);
+        for face_style in [FaceStyle::Materials, FaceStyle::Shaded] {
+            h.app.doc.display.face_style = face_style;
+            let raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+            let _ = h.ctx.run_test_ui(raw, |ui| h.app.paint_scene(ui, rect));
+            let model = h.app.render_model.shared();
+            let key = h.app.scene_cache.key.as_ref().unwrap();
+            assert_eq!(key.display.face_style, face_style);
+            let mut materials = surface_appearance::Materials::new(
+                &model,
+                &h.app.entity_cache,
+                key.surface_catalog.as_deref(),
+            );
+            for (face, expected_color, textured) in samples {
+                let (finish, color) = materials.appearance(face, &key.display, true);
+                assert_eq!(color, Some(expected_color));
+                if textured && face_style == FaceStyle::Materials {
+                    assert!(finish.is_some_and(|material| material.params[0] > 0));
+                } else {
+                    assert!(finish.is_none());
+                }
+            }
         }
     }
 }

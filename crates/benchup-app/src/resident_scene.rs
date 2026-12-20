@@ -1769,6 +1769,16 @@ mod tests {
         render(&key, &mut cache);
         assert_eq!(cache.resident.builds, 1);
         assert!(Arc::ptr_eq(cache.resident.overlay.as_ref().unwrap(), &overlay));
+
+        let finished_color = overlay.faces[0].color;
+        key.display.face_style = benchup_core::FaceStyle::Shaded;
+        render(&key, &mut cache);
+        let geometry = cache.resident.geometry.as_ref().unwrap();
+        let slot = cache.resident.hierarchy.as_ref().unwrap().slot(face);
+        let board_vertices: Vec<_> = geometry.faces.iter().filter(|v| v.face_id == slot).collect();
+        assert_eq!(board_vertices.len(), 3);
+        assert!(board_vertices.iter().all(|vertex| vertex.color == finished_color));
+        assert!(geometry.materials.is_empty());
     }
 
     #[test]
