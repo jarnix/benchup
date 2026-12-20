@@ -2696,6 +2696,7 @@
   "plan.previous": "Étape précédente",
   "plan.missing_tools": "Étapes sans tous les outils : {count}",
   "shaping.below": "Dessous",
+  "shaping.routing": "Défonçage",
   "shaping.edge_profiles": "Profils de chant",
   "shaping.flat_left": "Plat restant",
   "shaping.place_duplicate": "Cliquez sur une autre arête pour copier ce profil.",

@@ -403,7 +403,7 @@ pub(super) enum ShapingMenuAction {
 
 fn shaping_profile_menu(ui: &mut egui::Ui, current: Option<Profile>) -> Option<Profile> {
     let mut chosen = None;
-    BenchUpApp::menu_submenu(ui, tr!("router.profile"), Some("router"), |ui| {
+    BenchUpApp::menu_submenu(ui, tr!("shaping.routing"), Some("router"), |ui| {
         for profile in SHAPING_PROFILES {
             let item = BenchUpApp::menu_item_button(ui, profile.label(), None)
                 .selected(current == Some(profile));

@@ -2686,6 +2686,7 @@
   "plan.previous": "Fase precedente",
   "plan.missing_tools": "Fasi senza attrezzi: {count}",
   "shaping.below": "Dal basso",
+  "shaping.routing": "Fresatura",
   "shaping.edge_profiles": "Profili dei bordi",
   "shaping.flat_left": "Parte piana residua",
   "shaping.place_duplicate": "Fai clic su un altro spigolo per copiare questo profilo.",

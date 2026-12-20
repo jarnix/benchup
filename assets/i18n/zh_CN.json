@@ -2696,6 +2696,7 @@
   "plan.previous": "上一步",
   "plan.missing_tools": "缺少工具的步骤：{count}",
   "shaping.below": "底视",
+  "shaping.routing": "铣削",
   "shaping.edge_profiles": "边缘轮廓",
   "shaping.flat_left": "剩余平面高度",
   "shaping.place_duplicate": "单击另一条边以复制此轮廓。",

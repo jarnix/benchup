@@ -2681,6 +2681,7 @@
   "plan.previous": "Paso anterior",
   "plan.missing_tools": "Pasos sin herramientas: {count}",
   "shaping.below": "Desde abajo",
+  "shaping.routing": "Fresado",
   "shaping.edge_profiles": "Perfiles de canto",
   "shaping.flat_left": "Plano restante",
   "shaping.place_duplicate": "Haz clic en otra arista para copiar este perfil.",

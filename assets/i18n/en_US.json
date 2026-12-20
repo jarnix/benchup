@@ -2696,6 +2696,7 @@
   "plan.previous": "Previous step",
   "plan.missing_tools": "Steps missing tools: {count}",
   "shaping.below": "Below",
+  "shaping.routing": "Routing",
   "shaping.edge_profiles": "Edge profiles",
   "shaping.flat_left": "Flat left",
   "shaping.place_duplicate": "Click another edge to copy this profile.",

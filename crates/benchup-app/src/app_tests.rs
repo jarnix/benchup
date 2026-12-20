@@ -1254,7 +1254,7 @@ fn shaping_viewport_context_menu_only_offers_shaping_actions() {
     assert!(find_text_position(&menu, tr!("context_menu.rename")).is_none());
     assert!(find_text_position(&menu, tr!("context_menu.duplicate")).is_none());
     menu_text_position(&menu, tr!("router.edit"));
-    menu_text_position(&menu, tr!("router.profile"));
+    menu_text_position(&menu, tr!("shaping.routing"));
     h.click(menu_text_position(&menu, tr!("router.removed")));
     assert!(!h.app.doc.model.routes.contains_key(&edge));
     assert!(h.app.doc.model.edges.contains_key(&edge));

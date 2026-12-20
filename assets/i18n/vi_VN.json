@@ -2681,6 +2681,7 @@
   "plan.previous": "Bước trước",
   "plan.missing_tools": "Số bước thiếu dụng cụ: {count}",
   "shaping.below": "Từ dưới",
+  "shaping.routing": "Phay",
   "shaping.edge_profiles": "Biên dạng cạnh",
   "shaping.flat_left": "Phần phẳng còn lại",
   "shaping.place_duplicate": "Nhấp vào cạnh khác để sao chép biên dạng này.",

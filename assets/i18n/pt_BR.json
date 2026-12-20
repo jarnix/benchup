@@ -2696,6 +2696,7 @@
   "plan.previous": "Etapa anterior",
   "plan.missing_tools": "Etapas sem ferramentas: {count}",
   "shaping.below": "Por baixo",
+  "shaping.routing": "Fresagem",
   "shaping.edge_profiles": "Perfis de borda",
   "shaping.flat_left": "Trecho plano restante",
   "shaping.place_duplicate": "Clique em outra aresta para copiar este perfil.",
