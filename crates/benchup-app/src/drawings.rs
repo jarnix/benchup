@@ -8,7 +8,10 @@ use crate::{
     project_files,
     screenshots::{self, Format, Paper, Settings},
 };
-use benchup_core::{DrawingMachining, DrawingSet, DrawingSheet, connections::ConnectionOperation};
+use benchup_core::{
+    DrawingMachining, DrawingSet, DrawingSheet, LengthFormat, LengthUnit,
+    connections::ConnectionOperation,
+};
 use eframe::wgpu;
 use screenshot_dialog::Capture;
 use sidebar::{DockSection, InspectorSide, SectionContents};
@@ -38,8 +41,8 @@ pub(super) struct Preferences {
     // Offset from the canvas center, as a fraction of the zoomed paper size.
     pan: Vec2,
     filter: String,
-    units: Option<benchup_core::LengthUnit>,
-    fraction: benchup_core::LengthFormat,
+    units: Option<LengthUnit>,
+    fraction: LengthFormat,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -85,10 +88,17 @@ pub(super) enum Section {
     Views,
     Set,
     TitleBlock,
+    Units,
 }
 impl DockSection for Section {
     type Visibility = ();
-    const SECTIONS: &'static [Self] = &[Self::Sheets, Self::Views, Self::Set, Self::TitleBlock];
+    const SECTIONS: &'static [Self] = &[
+        Self::Sheets,
+        Self::Views,
+        Self::Set,
+        Self::TitleBlock,
+        Self::Units,
+    ];
     const ID_SALT: &'static str = "drawings";
     fn index(self) -> usize {
         self as usize
@@ -99,6 +109,7 @@ impl DockSection for Section {
             Self::Views => "drawings_views",
             Self::Set => "drawings_set",
             Self::TitleBlock => "drawings_title_block",
+            Self::Units => "drawings_units",
         }
     }
     fn title(self) -> &'static str {
@@ -107,6 +118,7 @@ impl DockSection for Section {
             Self::Views => tr!("drawings.this_sheet"),
             Self::TitleBlock => tr!("drawings.title_block"),
             Self::Set => tr!("drawings.set"),
+            Self::Units => tr!("drawings.units"),
         }
     }
     fn default_open(self) -> bool {
@@ -790,45 +802,6 @@ impl SectionContents<Section> for Sections<'_> {
                         tr!("screenshot_dialog.portrait"),
                     );
                 });
-                crate::inspector_table::inspector_field(
-                    ui,
-                    "drawings/units",
-                    tr!("drawings.units"),
-                    |ui| {
-                        crate::theme::select_box("drawings/units")
-                            .width(ui.available_width())
-                            .selected_text(
-                                self.prefs
-                                    .units
-                                    .map_or(tr!("drawings.project_units"), |u| u.label()),
-                            )
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.prefs.units,
-                                    None,
-                                    tr!("drawings.project_units"),
-                                );
-                                for unit in benchup_core::LengthUnit::ALL {
-                                    ui.selectable_value(
-                                        &mut self.prefs.units,
-                                        Some(*unit),
-                                        unit.label(),
-                                    );
-                                }
-                            })
-                            .response
-                    },
-                );
-                if matches!(
-                    self.prefs.units,
-                    Some(benchup_core::LengthUnit::Inches | benchup_core::LengthUnit::Feet)
-                ) {
-                    workshop_controls::group(ui, |ui| {
-                        for format in benchup_core::LengthFormat::ALL {
-                            ui.selectable_value(&mut self.prefs.fraction, *format, format.label());
-                        }
-                    });
-                }
             }
             Section::TitleBlock => {
                 for (label, field) in [
@@ -851,8 +824,45 @@ impl SectionContents<Section> for Sections<'_> {
                     );
                 }
             }
+            Section::Units => drawing_unit_controls(ui, self.doc, self.prefs),
         }
     }
+}
+
+fn drawing_unit_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
+    let project_units = format!(
+        "{} · {}",
+        tr!("drawings.project_units"),
+        doc.display.units.length.symbol(),
+    );
+    if ui
+        .add(
+            egui::Button::selectable(prefs.units.is_none(), project_units)
+                .wrap()
+                .min_size(egui::vec2(ui.available_width(), 32.)),
+        )
+        .clicked()
+    {
+        prefs.units = None;
+    }
+    if let Some(unit) = sidebar::length_unit_choices(ui, LengthUnit::ALL, prefs.units) {
+        prefs.units = Some(unit);
+    }
+
+    if matches!(prefs.units, Some(LengthUnit::Inches | LengthUnit::Feet)) {
+        ui.label(RichText::new(tr!("sidebar.length_format")).small().weak());
+        workshop_controls::group(ui, |ui| {
+            for &format in LengthFormat::ALL {
+                ui.selectable_value(&mut prefs.fraction, format, format.label());
+            }
+        });
+    }
+
+    let example = drawing_units(doc, prefs).format_length(0.47625);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr!("drawings.dimension_example")).small().weak());
+        ui.label(RichText::new(example).strong());
+    });
 }
 
 fn drawing_units(doc: &Document, prefs: &Preferences) -> benchup_core::UnitSettings {

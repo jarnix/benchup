@@ -539,36 +539,20 @@ impl BenchUpApp {
             ui.label(weighted(ui, tr!("drawings.project_units"), 15., 700.));
             ui.label(RichText::new(tr!("start.project_units_help")).color(colors.muted));
             ui.add_space(4.);
-            crate::theme::segment_group_sized(ui, 3, 32., egui::vec2(8., 3.), |ui| {
-                let selected = self.general_settings.default_units.length;
-                let standard = [
-                    LengthUnit::Millimeters,
-                    LengthUnit::Inches,
-                    LengthUnit::Meters,
-                ];
-                let extra = (!standard.contains(&selected)).then_some(selected);
-                let count = (standard.len() + usize::from(extra.is_some())) as f32;
-                let button_width =
-                    ((ui.available_width() - (count - 1.) * ui.spacing().item_spacing.x) / count)
-                        .floor();
-                for unit in standard.into_iter().chain(extra) {
-                    let active = unit == selected;
-                    let response = ui
-                        .add(
-                            egui::Button::selectable(active, unit.symbol())
-                                .min_size(egui::vec2(button_width, 32.)),
-                        )
-                        .on_hover_text(unit.label());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, active, unit.label())
-                    });
-                    if response.clicked() {
-                        self.general_settings.default_units.length = unit;
-                        self.doc.display.units.length = unit;
-                        self.project.start_units_chosen = true;
-                    }
-                }
-            });
+            let selected = self.general_settings.default_units.length;
+            let mut units = vec![
+                LengthUnit::Millimeters,
+                LengthUnit::Inches,
+                LengthUnit::Meters,
+            ];
+            if !units.contains(&selected) {
+                units.push(selected);
+            }
+            if let Some(unit) = sidebar::length_unit_choices(ui, &units, Some(selected)) {
+                self.general_settings.default_units.length = unit;
+                self.doc.display.units.length = unit;
+                self.project.start_units_chosen = true;
+            }
         });
     }
 

@@ -1195,6 +1195,52 @@ fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
 }
 
 #[test]
+fn drawings_unit_controls_preview_overrides_and_return_to_project_units() {
+    use benchup_core::{LengthFormat, LengthUnit, UnitSettings};
+
+    let mut h = Harness::new();
+    h.size.y = 1150.;
+    h.app.inspector_width = MIN_INSPECTOR_WIDTH;
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    let project_units = UnitSettings {
+        length: LengthUnit::Millimeters,
+        ..Default::default()
+    };
+    h.app.doc.display.units = project_units;
+    let inherited = format!("{} · mm", tr!("drawings.project_units"));
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(text_position(&frame, tr!("drawings.units")).x > h.size.x / 2.);
+    assert!(find_text_position(&frame, "476.250 mm").is_some());
+    assert!(find_text_position(&frame, tr!("sidebar.length_format")).is_none());
+    let buttons = LengthUnit::ALL
+        .iter()
+        .map(|unit| text_position(&frame, unit.symbol()))
+        .collect::<Vec<_>>();
+    assert!(buttons.iter().all(|position| position.x > h.size.x / 2.));
+    assert!(buttons[0].y < buttons[4].y);
+
+    h.click(text_position(&frame, LengthUnit::Feet.symbol()));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let decimal_feet = UnitSettings {
+        length: LengthUnit::Feet,
+        ..project_units
+    };
+    assert!(find_text_position(&frame, &decimal_feet.format_length(0.47625)).is_some());
+    h.click(text_position(&frame, LengthFormat::Fractional.label()));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "1 ft 6 3/4 in").is_some());
+
+    h.click(text_position(&frame, &inherited));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "476.250 mm").is_some());
+    assert!(find_text_position(&frame, tr!("sidebar.length_format")).is_none());
+    assert_eq!(h.app.doc.display.units, project_units);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
 fn drawings_add_configure_and_remove_a_part_sheet() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO,DVec3::X).unwrap();

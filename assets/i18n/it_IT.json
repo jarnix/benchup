@@ -90,6 +90,7 @@
   "drawings.fit": "Adatta",
   "drawings.units": "Unità del disegno",
   "drawings.project_units": "Unità del progetto",
+  "drawings.dimension_example": "Esempio di quota",
   "sketch.tool": "Schizzo",
   "sketch.instructions": "Scegli un pezzo di legno e fai clic su due angoli opposti. Poi scegli da quale lato applicare lo spessore.",
   "sketch.thickness_status": "Sposta il puntatore per scegliere la direzione dello spessore, poi fai clic per creare la tavola.",

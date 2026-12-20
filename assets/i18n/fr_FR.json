@@ -90,6 +90,7 @@
   "drawings.fit": "Ajuster",
   "drawings.units": "Unités du dessin",
   "drawings.project_units": "Unités du projet",
+  "drawings.dimension_example": "Exemple de cote",
   "sketch.tool": "Esquisse",
   "sketch.instructions": "Choisissez une pièce de bois et cliquez sur deux coins opposés. Choisissez ensuite le côté où appliquer l’épaisseur.",
   "sketch.thickness_status": "Déplacez le pointeur pour choisir le sens de l’épaisseur, puis cliquez pour créer la planche.",

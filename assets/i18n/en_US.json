@@ -90,6 +90,7 @@
   "drawings.fit": "Fit",
   "drawings.units": "Drawing units",
   "drawings.project_units": "Project units",
+  "drawings.dimension_example": "Example dimension",
   "sketch.tool": "Sketch",
   "sketch.instructions": "Choose wood stock and click two opposite corners. Then choose a side for the thickness.",
   "sketch.thickness_status": "Move the pointer to choose the thickness direction, then click to create the board.",
