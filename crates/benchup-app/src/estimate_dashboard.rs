@@ -1308,7 +1308,7 @@ fn pricing_fields(
     ] {
         table.row(ui, id, |i, cell| {
             if i == 0 {
-                cell.label(RichText::new(label).weak())
+                cell.add(crate::natural_text::Label::new(RichText::new(label).weak()).wrap())
                     .on_hover_text(tr!("estimate_page.waste_hint"));
             } else {
                 let text = value.map_or_else(
