@@ -738,6 +738,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bookshelf_opens_toward_the_front_drawing_view() {
+        use benchup_core::{Projection, StandardView};
+
+        let template = project_cards()
+            .into_iter()
+            .find(|template| template.name == tr!("start.shelf"))
+            .unwrap();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.choose_template(&template, &egui::Context::default());
+
+        let model = &app.doc.model;
+        let back = model
+            .objects
+            .values()
+            .find(|part| part.name == "Back")
+            .unwrap();
+        let (min, max) = model.bounds().unwrap();
+        for face in back.entities.iter().filter_map(|id| model.faces.get(id)) {
+            for id in &face.vertices {
+                assert!(model.vertices[id].position.y >= max.y - 0.006 - f64::EPSILON);
+            }
+        }
+
+        // The welcome thumbnail shows the open front and the right side from above.
+        let camera = &app.doc.camera;
+        assert_eq!(camera.projection, Projection::Parallel);
+        assert!((camera.yaw - (-56_f64).to_radians()).abs() < 1e-10);
+        assert!((camera.pitch - 24_f64.to_radians()).abs() < 1e-10);
+        let mut drawing_camera = camera.clone();
+        for view in [StandardView::Front, StandardView::Iso] {
+            drawing_camera.set_standard_view(view);
+            assert!(drawing_camera.eye().y < min.y);
+        }
+        assert!(drawing_camera.eye().x > max.x);
+        let evaluation = model.evaluate_joinery();
+        assert!(evaluation.errors.is_empty(), "{:?}", evaluation.errors);
+    }
+
+    #[test]
     fn side_table_shelf_is_joined_to_the_leg_frame() {
         use benchup_core::{connections::ConnectionOperation, joinery::JointKind};
         use std::collections::BTreeSet;
