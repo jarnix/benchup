@@ -1591,7 +1591,7 @@ pub(super) fn paint_extents(
 
 fn preview_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
     let stacked = ui.available_width() < 450.;
-    egui::Panel::bottom("drawings_preview_controls")
+    egui::Panel::top("drawings_preview_controls")
         .exact_size(if stacked { 100. } else { 58. })
         .show_separator_line(true)
         .frame(
