@@ -244,7 +244,10 @@ impl BenchUpApp {
     ) -> Option<Action> {
         if self.tool != Tool::Select
             || self.selected.is_empty()
-            || !self.selected.iter().all(|id| self.doc.model.objects.contains_key(id))
+            || !self
+                .selected
+                .iter()
+                .all(|id| self.doc.model.objects.contains_key(id))
             || self.gesture.is_some()
             || self.section_drag.is_some()
             || self.paste_preview.is_some()
@@ -459,13 +462,6 @@ fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark:
         }
         .as_shape(card, 14),
     );
-    painter.rect(
-        card,
-        14,
-        colors.surface,
-        Stroke::new(1., colors.border),
-        egui::StrokeKind::Inside,
-    );
     let x = projected
         .intersect(ui.clip_rect())
         .center()
@@ -478,17 +474,53 @@ fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark:
     } else {
         None
     };
-    if let Some((y, tip)) = arrow {
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                egui::pos2(x - 6., y),
-                egui::pos2(x, y + tip),
-                egui::pos2(x + 6., y),
-            ],
-            colors.surface,
-            Stroke::NONE,
-        ));
+    let border = Stroke::new(1., colors.border);
+    let Some((y, tip)) = arrow else {
+        painter.rect(card, 14, colors.surface, border, egui::StrokeKind::Inside);
+        return;
+    };
+
+    painter.rect_filled(card, 14, colors.surface);
+    let edge = card.shrink(border.width / 2.);
+    let pointer_on_top = tip < 0.;
+    let base_y = if pointer_on_top {
+        edge.top()
+    } else {
+        edge.bottom()
+    };
+    let left = egui::pos2(x - 6., base_y);
+    let right = egui::pos2(x + 6., base_y);
+    let point = egui::pos2(x, y + tip);
+    painter.add(egui::Shape::convex_polygon(
+        vec![left, point, right],
+        colors.surface,
+        Stroke::NONE,
+    ));
+
+    // Stroke the rounded card and pointer as one closed outline.
+    let radius = 14. - border.width / 2.;
+    let mut outline = Vec::with_capacity(39);
+    for (corner, center) in [
+        edge.right_top() + egui::vec2(-radius, radius),
+        edge.right_bottom() + egui::vec2(-radius, -radius),
+        edge.left_bottom() + egui::vec2(radius, -radius),
+        edge.left_top() + egui::vec2(radius, radius),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for step in 0..=8 {
+            let angle = (corner as f32 - 1. + step as f32 / 8.) * std::f32::consts::FRAC_PI_2;
+            outline.push(center + radius * egui::vec2(angle.cos(), angle.sin()));
+        }
+        if corner == 1 && !pointer_on_top {
+            outline.extend([right, point, left]);
+        }
     }
+    if pointer_on_top {
+        outline.extend([left, point, right]);
+    }
+    painter.add(egui::Shape::closed_line(outline, border));
 }
 
 fn header(ui: &mut egui::Ui, content: Rect, summary: &Summary, colors: Palette) {
