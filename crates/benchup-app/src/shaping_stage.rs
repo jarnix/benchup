@@ -10,11 +10,30 @@ pub(super) const SHARP_EDGES_SEARCH_ID: &str = "shaping_stage/sharp_edges/search
 pub(super) struct ShapingLists {
     revision: Option<u64>,
     groups: Vec<BTreeSet<u64>>,
+    drill_revision: Option<u64>,
+    drill_geometry: benchup_core::drill::DrillGeometry,
     pub(super) drills: std::collections::BTreeMap<u64, benchup_core::drill::Drill>,
     sharp: Vec<u64>,
 }
 
 impl ShapingLists {
+    pub(super) fn update_drills(&mut self, model: &Model, revision: u64) {
+        if self.drill_revision == Some(revision) {
+            return;
+        }
+        // Bore ownership comes from the saved topology, including older projects.
+        (self.drills, self.drill_geometry) = model.drills_with_geometry();
+        self.drill_revision = Some(revision);
+    }
+
+    pub(super) fn owns_drill_geometry(&self, id: u64) -> bool {
+        self.drill_geometry.edges.contains(&id) || self.drill_geometry.faces.contains(&id)
+    }
+
+    pub(super) fn has_drill_geometry(&self) -> bool {
+        !self.drill_geometry.edges.is_empty()
+    }
+
     fn update(&mut self, model: &Model, entities: &renderer::EntityCache, revision: u64) {
         if self.revision == Some(revision) {
             return;
@@ -38,8 +57,7 @@ impl ShapingLists {
             groups.entry(key).or_insert_with(BTreeSet::new).insert(id);
         }
         self.groups = groups.into_values().collect();
-        self.drills = model.drills();
-        let drill_edges: BTreeSet<_> = self.drills.values().flat_map(|d| d.edges.iter().copied()).collect();
+        self.update_drills(model, revision);
         self.groups.extend(self.drills.keys().map(|&id| BTreeSet::from([id])));
 
         let mut sides = std::collections::BTreeMap::new();
@@ -64,7 +82,7 @@ impl ShapingLists {
         self.sharp = model
             .edges
             .values()
-            .filter(|edge| !entities.get(edge.id).hidden && !model.routes.contains_key(&edge.id) && !drill_edges.contains(&edge.id))
+            .filter(|edge| !entities.get(edge.id).hidden && !model.routes.contains_key(&edge.id) && !self.drill_geometry.edges.contains(&edge.id))
             .filter_map(|edge| {
                 let key = (
                     entities.parent(edge.id),

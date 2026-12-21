@@ -179,10 +179,33 @@ pub struct Drill {
     pub bottom: Vec<u64>,
 }
 
+#[derive(Default)]
+pub struct DrillGeometry {
+    pub edges: BTreeSet<u64>,
+    pub faces: BTreeSet<u64>,
+}
+
 impl Model {
     /// Recognize only intact Drill topology. Both openings share the same
     /// wall strip, but only the entry follows the first edge of each quad.
     pub fn drills(&self) -> BTreeMap<u64, Drill> {
+        self.inspect_drills(|_, _| {})
+    }
+
+    /// Find bore geometry even if a stock transform distorted its dimensions.
+    pub fn drills_with_geometry(&self) -> (BTreeMap<u64, Drill>, DrillGeometry) {
+        let mut geometry = DrillGeometry::default();
+        let drills = self.inspect_drills(|edges, faces| {
+            geometry.edges.extend(edges);
+            geometry.faces.extend(faces);
+        });
+        (drills, geometry)
+    }
+
+    fn inspect_drills(
+        &self,
+        mut record_geometry: impl FnMut(&BTreeSet<u64>, &BTreeSet<u64>),
+    ) -> BTreeMap<u64, Drill> {
         let mut result = BTreeMap::new();
         if self.hidden.len() < SIDES {
             return result;
@@ -224,7 +247,7 @@ impl Model {
         }
         let edge = |a: u64, b: u64| edges.get(&(a.min(b), a.max(b))).copied();
         for &(entry, top) in openings.values() {
-            let candidate = || {
+            let mut candidate = || {
                 let mut walls = BTreeSet::new();
                 let mut boundary = BTreeSet::new();
                 let mut bottom = vec![];
@@ -247,6 +270,21 @@ impl Model {
                 if next != Some(bottom[0]) {
                     return None;
                 }
+                let exit = if let Some(&(exit, ring)) = openings.get(&bottom[0]) {
+                    if ring != &bottom || entry == exit {
+                        return None;
+                    }
+                    Some(exit)
+                } else {
+                    let floor = floors.get(&bottom[0])?;
+                    if floor.vertices != bottom {
+                        return None;
+                    }
+                    walls.insert(floor.id);
+                    None
+                };
+                record_geometry(&boundary, &walls);
+
                 center /= SIDES as f64;
                 let p = faces::plane(self, top)?;
                 let radius = self.vertices[&top[0]].position.distance(center);
@@ -261,20 +299,13 @@ impl Model {
                     }
                     lengths.push(delta.length());
                 }
-                let (exit, depth) = if let Some(&(exit, ring)) = openings.get(&bottom[0]) {
-                    if ring != &bottom || entry == exit {
-                        return None;
-                    }
-                    (Some(exit), None)
+                let depth = if exit.is_some() {
+                    None
                 } else {
-                    let floor = floors.get(&bottom[0])?;
-                    if floor.vertices != bottom
-                        || lengths.iter().any(|d| (d - lengths[0]).abs() > TOL)
-                    {
+                    if lengths.iter().any(|d| (d - lengths[0]).abs() > TOL) {
                         return None;
                     }
-                    walls.insert(floor.id);
-                    (None, Some(lengths[0]))
+                    Some(lengths[0])
                 };
                 let id = quads[&(top[0], top[1])].id;
                 Some((
