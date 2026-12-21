@@ -53,9 +53,10 @@ struct ViewportMenus {
 }
 
 impl ViewportMenu {
-    fn available_in(self, section: MainSection) -> bool {
+    fn available(self, app: &BenchUpApp) -> bool {
         match self {
-            Self::Tags | Self::Paint | Self::Snap => section == MainSection::Design,
+            Self::Tags | Self::Paint => app.main_section == MainSection::Design,
+            Self::Snap => app.main_section == MainSection::Design || app.drilling(),
             Self::Fit | Self::Units | Self::Display => true,
         }
     }
@@ -123,7 +124,7 @@ impl ViewportMenus {
         // not reopen the menu until the pointer leaves and re-enters the trigger.
         let was_hovered = std::mem::replace(&mut self.hovered, hovered.map(|(menu, _)| *menu));
         let previous = active;
-        active = active.filter(|menu| menu.available_in(app.main_section));
+        active = active.filter(|menu| menu.available(app));
         let clicked = buttons
             .iter()
             .find(|(_, button)| button.enabled() && button.clicked());
@@ -197,13 +198,13 @@ impl ViewportMenus {
 
 impl BenchUpApp {
     pub(in crate::app) fn viewport_menu_open(&self, ctx: &egui::Context) -> bool {
-        (self.tags_menu_open && ViewportMenu::Tags.available_in(self.main_section))
+        (self.tags_menu_open && ViewportMenu::Tags.available(self))
             || self.display_menu_open
             || self.units_menu_open
             || ctx
                 .data(|d| d.get_temp::<ViewportMenus>(ViewportMenus::id()))
                 .and_then(|state| state.transient)
-                .is_some_and(|menu| menu.available_in(self.main_section))
+                .is_some_and(|menu| menu.available(self))
     }
 
     pub(in crate::app) fn viewport_menus(&mut self, ui: &mut egui::Ui) {
@@ -225,7 +226,7 @@ impl BenchUpApp {
         // Resolve all triggers before drawing a popup so switching in either direction
         // never paints the previous menu underneath the new one.
         let buttons = [Fit, Snap, Paint, Units, Display, Tags].map(|menu| {
-            let enabled = menu.available_in(self.main_section);
+            let enabled = menu.available(self);
             let selected =
                 enabled && (active == Some(menu) || (menu == Paint && self.tool == Tool::Paint));
             let response = menu.button(ui, enabled, selected);

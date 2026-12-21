@@ -51,7 +51,7 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
 }
 
 #[test]
-fn tags_paint_and_snapping_menus_only_open_in_design() {
+fn tags_paint_and_snapping_menus_are_disabled_in_joinery_and_shaping_select() {
     for (label, item) in [
         (tr!("sidebar.tags"), tr!("tag_menu.add_tag")),
         (tr!("view_controls.color"), tr!("view_controls.paint_by")),
@@ -80,6 +80,24 @@ fn tags_paint_and_snapping_menus_only_open_in_design() {
             assert!(!h.app.viewport_menu_open(&h.ctx));
         }
     }
+}
+
+#[test]
+fn snapping_menu_opens_with_drill_and_closes_when_leaving_the_tool() {
+    let mut h = Harness::new();
+    h.app.switch_main_section(MainSection::Shaping, &h.ctx);
+    h.app.arm_drill();
+
+    let button = accessible_control_position(&mut h, tr!("app.snapping"));
+    h.click(button);
+    let item = tr!("app.snap_to_edge");
+    menu_text_position(&h.frame(vec![], Modifiers::NONE), item);
+    assert!(h.app.viewport_menu_open(&h.ctx));
+
+    h.app.set_tool(Tool::Select);
+    let output = h.frame(vec![Event::PointerGone], Modifiers::NONE);
+    assert!(find_text_position(&output, item).is_none());
+    assert!(!h.app.viewport_menu_open(&h.ctx));
 }
 
 #[test]
