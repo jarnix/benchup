@@ -457,24 +457,19 @@ impl GeometryCache {
         size: benchup_core::DVec2,
         pixel: benchup_core::DVec2,
         include_faces: bool,
-    ) -> Option<u64> {
+        annotations: bool,
+    ) -> Option<crate::picking::PickHit> {
         let (model, faces, entities, picking) = self.evaluated_picking(source, scope, display);
-        picking
-            .pick(
-                model,
-                faces,
-                entities,
-                camera,
-                size,
-                pixel,
-                8.,
-                include_faces,
-            )
-            .and_then(|id| {
-                let id = if source.contains_entity(&id) { id }
-                    else { *model.routing_appearance.sources.get(&id)? };
-                source.entity_in_context(id)
-            })
+        let mut hit = picking.pick_hit(model, faces, entities, camera, size, pixel, 8., include_faces, annotations)?;
+        let sources = &model.routing_appearance.sources;
+        hit.primitive = sources.get(&hit.primitive).copied().unwrap_or(hit.primitive);
+        let target = if source.contains_entity(&hit.target) {
+            hit.target
+        } else {
+            *sources.get(&hit.target)?
+        };
+        hit.target = source.entity_in_context(target)?;
+        Some(hit)
     }
 
     pub(super) fn evaluated_picking(

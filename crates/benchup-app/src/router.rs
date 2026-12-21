@@ -1013,7 +1013,7 @@ impl BenchUpApp {
         )?;
         Target::for_edge(model, edge)?;
         model.entity_in_context(edge)?;
-        (!model.is_hidden(edge)).then_some(edge)
+        (!model.is_hidden(edge) && !self.design_machining_geometry(edge)).then_some(edge)
     }
 
     pub(super) fn shaped_edge_at(&mut self, pos: Pos2) -> Option<u64> {

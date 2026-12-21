@@ -8,6 +8,28 @@ mod snapping_index;
 #[path = "box_selection_regression.rs"]
 mod box_selection_regression;
 
+#[derive(Clone, Copy)]
+pub(crate) struct PickHit {
+    pub primitive: u64,
+    pub target: u64,
+    pub profile: bool,
+}
+
+impl PickHit {
+    pub(crate) fn entity(id: u64) -> Self {
+        Self { primitive: id, target: id, profile: false }
+    }
+
+    fn geometry(model: &Model, entities: &EntityCache, primitive: u64) -> Option<Self> {
+        Some(Self {
+            primitive,
+            target: entities.get(primitive).context?,
+            profile: model.routing_appearance.faces.contains(&primitive)
+                || model.routing_appearance.edges.contains(&primitive),
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Bounds {
     lo: DVec3,
@@ -631,6 +653,7 @@ impl PickingCache {
         }
         best
     }
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn pick(
         &mut self,
         model: &Model,
@@ -642,21 +665,37 @@ impl PickingCache {
         radius: f64,
         include_faces: bool,
     ) -> Option<u64> {
-        if include_faces {
+        self.pick_hit(model, faces, entities, camera, size, pixel, radius, include_faces, true)
+            .map(|hit| hit.target)
+    }
+
+    pub(crate) fn pick_hit(
+        &mut self,
+        model: &Model,
+        faces: &FaceCache,
+        entities: &EntityCache,
+        camera: &Camera,
+        size: DVec2,
+        pixel: DVec2,
+        radius: f64,
+        include_faces: bool,
+        annotations: bool,
+    ) -> Option<PickHit> {
+        if include_faces && annotations {
             if let Some(id) = selection::pick_text(model, camera, size, pixel, radius) {
-                return Some(id);
+                return Some(PickHit::entity(id));
             }
             if let Some(id) = selection::pick_dimension_with_visibility(model, camera, size, pixel, radius,
                 |position| self.visible(faces, entities, camera, size, position)) {
-                return Some(id);
+                return Some(PickHit::entity(id));
             }
         }
         if let Some((edge, _)) = self.pick_edge(model, faces, entities, camera, size, pixel, radius) {
-            return entities.get(edge).context;
+            return PickHit::geometry(model, entities, edge);
         }
         if include_faces {
             self.nearest(faces, entities, camera.ray(pixel, size), false)
-                .and_then(|(id, _, _)| entities.get(id).context)
+                .and_then(|(id, _, _)| PickHit::geometry(model, entities, id))
         } else {
             None
         }
@@ -710,6 +749,7 @@ impl PickingCache {
         from: DVec2,
         to: DVec2,
         radius: f64,
+        editable: impl Fn(u64) -> bool,
     ) -> std::collections::BTreeSet<u64> {
         self.prepare_view(model, faces, camera, size);
         let view = camera.view(size);
@@ -718,7 +758,7 @@ impl PickingCache {
             .into_iter()
             .filter_map(|(id, _)| {
                 let state = entities.get(id);
-                if state.locked {
+                if state.locked || !editable(id) {
                     return None;
                 }
                 let (a, b) = model.points(&model.edges[&id]);

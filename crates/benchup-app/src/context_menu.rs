@@ -46,6 +46,7 @@ impl BenchUpApp {
             ctx.request_repaint();
             return;
         }
+        self.prune_design_machining_selection(ctx);
         let locked = self.doc.model.selection_protected(&self.selected);
         if !matches!(action, ContextAction::Copy) {
             self.last_move_copy = None;

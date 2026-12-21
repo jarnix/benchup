@@ -3490,6 +3490,7 @@ impl BenchUpApp {
             Some(OutlinerAction::RootGeometry(ids)) => {
                 self.navigate_context(None, ui.ctx());
                 self.selected = ids.into_iter().collect();
+                self.prune_design_machining_selection(ui.ctx());
             }
             None => {}
         }
@@ -3652,6 +3653,7 @@ impl BenchUpApp {
             }
             self.outliner_anchor = Some(id);
         }
+        self.prune_design_machining_selection(ctx);
         self.hover = None;
         ctx.request_repaint();
     }
@@ -3717,6 +3719,13 @@ impl BenchUpApp {
     pub(crate) fn prepare_outliner_selection(&mut self, id: u64, ctx: &egui::Context) -> bool {
         if !self.doc.model.contains_entity(&id) {
             return false;
+        }
+        if self.main_section == MainSection::Design {
+            let revision = self.document_revision(ctx);
+            self.shaping_lists.update_drills(&self.doc.model, revision);
+            if self.design_machining_geometry(id) {
+                return false;
+            }
         }
         let parent = self.doc.model.parent(id);
         // Joinery can scope the viewport to an assembly to select its parts.

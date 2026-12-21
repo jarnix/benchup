@@ -2057,11 +2057,13 @@ impl BenchUpApp {
     }
 
     fn face_anchor_snap(&mut self, pos: Pos2) -> Option<(u64, Snap)> {
+        let pixel = dv(pos - self.viewport.min);
+        let size = dv(self.viewport.size());
+        if self.protected_machining_at(pixel, size) {
+            return None;
+        }
         self.prepare_picking();
-        let ray = self
-            .doc
-            .camera
-            .ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
+        let ray = self.doc.camera.ray(pixel, size);
         let selected = self.selected_modeling_face();
         let inferred = self.infer_snap(pos, None, None, self.doc.snap_to_axes);
         let hit = selected
@@ -2092,6 +2094,9 @@ impl BenchUpApp {
                 })?;
             Some((id, snap.point))
         })?;
+        if self.design_machining_geometry(id) {
+            return None;
+        }
         self.snap_on_face(id, point, inferred)
     }
 
@@ -2161,7 +2166,13 @@ impl BenchUpApp {
                 self.paint_stock_material(ray, ctx.input(|input| input.modifiers.shift), ctx);
                 return;
             }
+            if self.paint_target == PaintTarget::Face && self.protected_machining_at(pixel, size) {
+                return;
+            }
             if let Some((face, _, _)) = self.doc.model.nearest_context_face(ray) {
+                if self.paint_target == PaintTarget::Face && self.design_machining_geometry(face) {
+                    return;
+                }
                 let before = self.doc.model.clone();
                 let (result, label) = match self.paint_target {
                     PaintTarget::Face => (
@@ -2226,6 +2237,9 @@ impl BenchUpApp {
             }
             (point, direction)
         } else {
+            if anchor.is_none() && self.protected_machining_at(pixel, size) {
+                return;
+            }
             if self.selected.is_empty() {
                 if let Some(id) = self.pick_at(pixel, size, true) {
                     self.selected.insert(id);
@@ -3402,6 +3416,7 @@ impl BenchUpApp {
                             Key::Y => self.undo(ctx, true),
                             Key::A => {
                                 self.selected = self.doc.model.selectable_entities();
+                                self.prune_design_machining_selection(ctx);
                                 if !self.doc.display.guides {
                                     self.selected
                                         .retain(|id| !self.doc.model.guides.contains_key(id));
@@ -5620,9 +5635,29 @@ impl BenchUpApp {
         }
     }
 
+    fn design_machining_geometry(&self, id: u64) -> bool {
+        self.main_section == MainSection::Design
+            && (self.doc.model.routes.contains_key(&id) || self.shaping_lists.owns_drill_geometry(id))
+    }
+
+    fn prune_design_machining_selection(&mut self, ctx: &egui::Context) {
+        if self.main_section != MainSection::Design || self.selected.is_empty() {
+            return;
+        }
+        let revision = self.document_revision(ctx);
+        self.shaping_lists.update_drills(&self.doc.model, revision);
+        let routes = &self.doc.model.routes;
+        let shaping = &self.shaping_lists;
+        self.selected.retain(|id| !routes.contains_key(id) && !shaping.owns_drill_geometry(*id));
+    }
+
     fn erase_target(&mut self, pos: Pos2) -> Option<u64> {
         let pixel = dv(pos - self.viewport.min);
         let size = dv(self.viewport.size());
+        if self.main_section == MainSection::Design {
+            let id = self.pick_at(pixel, size, true)?;
+            return (!self.doc.model.is_locked(id)).then_some(id);
+        }
         let id = self.pick_at(pixel, size, false).or_else(|| {
             self.picking_cache
                 .nearest(
@@ -5636,10 +5671,16 @@ impl BenchUpApp {
         (!self.doc.model.is_locked(id)).then_some(id)
     }
     fn sweep_erase(&mut self, from: Pos2, to: Pos2) -> BTreeSet<u64> {
-        self.prepare_picking();
         let a = dv(from - self.viewport.min);
         let b = dv(to - self.viewport.min);
         let size = dv(self.viewport.size());
+        if from == to && self.protected_machining_at(a, size) {
+            return BTreeSet::new();
+        }
+        self.prepare_picking();
+        let design = self.main_section == MainSection::Design;
+        let routes = &self.doc.model.routes;
+        let shaping = &self.shaping_lists;
         let mut ids = self.picking_cache.sweep_edges(
             &self.doc.model,
             &self.face_cache,
@@ -5649,6 +5690,7 @@ impl BenchUpApp {
             a,
             b,
             9.,
+            |id| !design || (!routes.contains_key(&id) && !shaping.owns_drill_geometry(id)),
         );
         if self.doc.display.guides {
             ids.extend(self.doc.model.guides.iter().filter_map(|(id, guide)| {
@@ -5680,26 +5722,33 @@ impl BenchUpApp {
         }
         ids
     }
-    fn prepare_picking(&mut self) {
-        #[cfg(test)]
-        {
-            self.picking_preparations += 1;
-        }
+    fn picking_revision(&mut self) -> u64 {
         #[cfg(not(test))]
         let validated = self.ui_frame.is_some() && !self.document_model_dirty;
         #[cfg(test)]
         let validated = self.ui_frame.is_some()
             && self.ui_frame == self.document_model_frame
             && !self.document_model_dirty;
-        let revision = if validated {
+        if validated {
             self.document_model.revision()
         } else {
             self.refresh_document_snapshot(self.ui_frame)
-        };
+        }
+    }
+
+    fn prepare_picking(&mut self) {
+        #[cfg(test)]
+        {
+            self.picking_preparations += 1;
+        }
+        let revision = self.picking_revision();
         self.entity_cache
             .update_for_revision(&self.doc.model, revision);
         self.face_cache
             .update_for_revision(&self.doc.model, revision);
+        if self.main_section == MainSection::Design {
+            self.shaping_lists.update_drills(&self.doc.model, revision);
+        }
         self.picking_cache.set_display(&self.doc.display);
         self.picking_cache.update(&self.face_cache);
     }
@@ -5802,6 +5851,34 @@ impl BenchUpApp {
     }
 
     fn pick_at(&mut self, pixel: DVec2, size: DVec2, include_faces: bool) -> Option<u64> {
+        let hit = self.pick_viewport_hit(pixel, size, include_faces)?;
+        (!self.protected_machining_hit(hit)).then_some(hit.target)
+    }
+
+    fn protected_machining_hit(&self, hit: crate::picking::PickHit) -> bool {
+        self.main_section == MainSection::Design
+            && (hit.profile || self.design_machining_geometry(hit.primitive))
+    }
+
+    fn protected_machining_at(&mut self, pixel: DVec2, size: DVec2) -> bool {
+        if self.main_section != MainSection::Design {
+            return false;
+        }
+        let revision = self.picking_revision();
+        self.shaping_lists.update_drills(&self.doc.model, revision);
+        if self.doc.model.routes.is_empty() && !self.shaping_lists.has_drill_geometry() {
+            return false;
+        }
+        self.pick_viewport_hit(pixel, size, true)
+            .is_some_and(|hit| self.protected_machining_hit(hit))
+    }
+
+    fn pick_viewport_hit(
+        &mut self,
+        pixel: DVec2,
+        size: DVec2,
+        include_faces: bool,
+    ) -> Option<crate::picking::PickHit> {
         if let Some(pose) = self.rendered_joint_pose() {
             return self
                 .render_picking_cache
@@ -5811,7 +5888,7 @@ impl BenchUpApp {
                     self.doc.camera.ray(pixel, size),
                     pose,
                 )
-                .map(|(member, _)| member);
+                .map(|(member, _)| crate::picking::PickHit::entity(member));
         }
         if self.doc.display.guides
             && matches!(
@@ -5821,14 +5898,20 @@ impl BenchUpApp {
             && let Some(id) =
                 selection::pick_guide(&self.doc.model, &self.doc.camera, size, pixel, 8.)
         {
-            return Some(id);
+            return Some(crate::picking::PickHit::entity(id));
         }
         // Select and move the visible machined boards, retaining their source object IDs.
-        if matches!(
-            self.tool,
-            Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale
-        ) && self.doc.model.has_machining()
+        let design = self.main_section == MainSection::Design;
+        let annotations = !design
+            || !matches!(self.tool, Tool::Erase | Tool::PushPull | Tool::Offset | Tool::Paint);
+        if (matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale)
+            || (design && include_faces && !self.doc.model.routes.is_empty()))
+            && self.doc.model.has_machining()
         {
+            if design {
+                let revision = self.picking_revision();
+                self.shaping_lists.update_drills(&self.doc.model, revision);
+            }
             let scope = self.main_section.joinery_scope(&self.doc.model);
             return self.joinery_geometry.pick(
                 &self.doc.model,
@@ -5838,10 +5921,11 @@ impl BenchUpApp {
                 size,
                 pixel,
                 include_faces,
+                annotations,
             );
         }
         self.prepare_picking();
-        self.picking_cache.pick(
+        self.picking_cache.pick_hit(
             &self.doc.model,
             &self.face_cache,
             &self.entity_cache,
@@ -5850,6 +5934,7 @@ impl BenchUpApp {
             pixel,
             8.,
             include_faces,
+            annotations,
         )
     }
     fn modeling_face_hover(&mut self, pos: Pos2) -> Option<u64> {
@@ -5976,6 +6061,10 @@ impl BenchUpApp {
         self.hover = if self.tool == Tool::Erase {
             self.erase_target(pos)
         } else if self.tool == Tool::Paint {
+            if self.paint_target == PaintTarget::Face && self.protected_machining_at(local, size) {
+                self.hover = None;
+                return;
+            }
             self.prepare_picking();
             self.picking_cache
                 .nearest(
@@ -5991,7 +6080,7 @@ impl BenchUpApp {
                             .entity_in_context(id)
                             .filter(|id| self.doc.model.objects.contains_key(id))
                     } else {
-                        Some(id)
+                        (!self.design_machining_geometry(id)).then_some(id)
                     }
                 })
         } else if matches!(
@@ -6008,6 +6097,7 @@ impl BenchUpApp {
         {
             self.hover = Some(id);
         } else if self.tool == Tool::Select
+            && self.main_section != MainSection::Design
             && !self.doc.model.routes.is_empty()
             && let Some(edge) = self.selected_route_at(pos)
         {
@@ -6728,14 +6818,23 @@ impl BenchUpApp {
                                         },
                                     )
                                 } else {
-                                    self.pick_at(
+                                    let hit = self.pick_viewport_hit(
                                         dv(pos - self.viewport.min),
                                         dv(self.viewport.size()),
                                         true,
-                                    )
-                                    .into_iter()
-                                    .collect()
+                                    );
+                                    if hit.is_some_and(|hit| self.protected_machining_hit(hit)) {
+                                        // A feature hit leaves the current edit context open.
+                                        self.selection_click = None;
+                                        continue;
+                                    }
+                                    hit.into_iter().map(|hit| hit.target).collect()
                                 };
+                                if dragged && self.main_section == MainSection::Design {
+                                    let revision = self.document_revision(ctx);
+                                    self.shaping_lists.update_drills(&self.doc.model, revision);
+                                    hits.retain(|&id| !self.design_machining_geometry(id));
+                                }
                                 if !self.doc.display.guides {
                                     hits.retain(|id| !self.doc.model.guides.contains_key(id));
                                 }
@@ -9178,6 +9277,7 @@ impl BenchUpApp {
         if source == MainSection::Joinery || section == MainSection::Joinery {
             self.joinery_dialog = Default::default();
         }
+        self.prune_design_machining_selection(ctx);
         self.restore_section_view();
         true
     }
@@ -9497,6 +9597,7 @@ impl eframe::App for BenchUpApp {
         }
         self.ensure_section_available(&ctx);
         self.sync_material_tools();
+        self.prune_design_machining_selection(&ctx);
         self.keyboard(&ctx);
         if self.project.blocked() || self.screenshot.open {
             let opacity = ui.opacity();

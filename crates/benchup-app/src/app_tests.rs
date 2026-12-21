@@ -1500,6 +1500,89 @@ fn shaping_drill_select_edit_clean_and_undo() {
 }
 
 #[test]
+fn design_protects_drilled_edges_and_faces() {
+    for (depth, stretched) in [(None, false), (Some(0.01), false), (Some(0.01), true)] {
+        let mut h = Harness::new();
+        let model = &mut h.app.doc.model;
+        let board = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.2, 0.02));
+        let center = DVec3::new(0.15, 0.1, 0.02);
+        let face = model.faces.values()
+            .find(|face| model.face_contains(face, center, false)).unwrap().id;
+        model.drill(face, center, 0.04, depth).unwrap();
+        let drills = model.drills();
+        let drill = drills.values().next().unwrap();
+        let (a, b) = (drill.top[0], drill.top[1]);
+        let rim = model.edges.values()
+            .find(|edge| (edge.a, edge.b) == (a, b) || (edge.a, edge.b) == (b, a))
+            .unwrap();
+        let edge = rim.id;
+        let floor = depth.map(|_| *drill.walls.iter()
+            .find(|id| model.faces[id].vertices == drill.bottom)
+            .unwrap());
+        if stretched {
+            for vertex in model.vertices.values_mut() {
+                vertex.position.x *= 1.5;
+            }
+            assert!(model.drills().is_empty());
+        }
+        let (a, b) = model.points(&model.edges[&edge]);
+        let midpoint = (a + b) * 0.5;
+        let center = if stretched { center * DVec3::new(1.5, 1., 1.) } else { center };
+        h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+        h.app.doc.camera.target = center;
+        h.app.doc.camera.distance = 0.45;
+        h.app.set_tool(Tool::Select);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let position = h.at(midpoint);
+        h.click(position);
+        assert!(h.app.selected.is_empty());
+        h.click(h.at(center + DVec3::Y * 0.06));
+        assert_eq!(h.app.selected, BTreeSet::from([board]));
+
+        h.app.set_tool(Tool::Erase);
+        assert!(h.app.sweep_erase(position, position).is_empty());
+
+        h.app.enter_object(board, &h.ctx);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let position = h.at(midpoint);
+        let pixel = dv(position - h.app.viewport.min);
+        let size = dv(h.app.viewport.size());
+        assert_eq!(h.app.pick_at(pixel, size, true), None);
+        h.click(position);
+        assert_eq!(h.app.doc.model.edit_context, Some(board));
+        assert!(h.app.selected.is_empty());
+        let floor_point = depth.map(|depth| h.at(center - DVec3::Z * depth));
+        if let Some((floor, point)) = floor.zip(floor_point) {
+            let hit = h.app.pick_viewport_hit(dv(point - h.app.viewport.min), size, true).unwrap();
+            assert_eq!(hit.primitive, floor);
+            h.click(point);
+            assert!(h.app.selected.is_empty());
+            assert_eq!(h.app.doc.model.edit_context, Some(board));
+        }
+        for tool in [Tool::PushPull, Tool::Offset, Tool::Move, Tool::Rotate, Tool::Scale] {
+            h.app.set_tool(tool);
+            h.app.begin_modeling(position, &h.ctx);
+            assert!(h.app.modeling.is_none(), "{tool:?} acquired the drill rim");
+            if let Some(point) = floor_point {
+                h.app.begin_modeling(point, &h.ctx);
+                assert!(h.app.modeling.is_none(), "{tool:?} acquired the drill floor");
+            }
+        }
+        h.app.set_tool(Tool::Erase);
+        assert!(h.app.sweep_erase(position, position).is_empty());
+        if let Some(point) = floor_point {
+            assert!(h.app.sweep_erase(point, point).is_empty());
+        }
+        let stock = h.app.doc.model.clone();
+        h.app.selected = BTreeSet::from([edge]);
+        h.key(Key::Delete);
+        assert!(h.app.selected.is_empty());
+        assert_eq!(h.app.doc.model, stock);
+        assert!(h.app.doc.history.is_empty());
+    }
+}
+
+#[test]
 fn shaping_clean_removes_only_clicked_profiles_and_keeps_stock_undoable() {
     use benchup_core::router::{Profile, Settings};
 
@@ -10762,7 +10845,7 @@ fn selecting_loose_and_grouped_edges_preserves_collapsed_router_and_properties()
 
 
 #[test]
-fn applied_routing_keeps_visible_stock_and_cut_surfaces_selectable_and_highlighted() {
+fn design_routing_preserves_stock_selection_and_protects_the_profile() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -10775,6 +10858,11 @@ fn applied_routing_keeps_visible_stock_and_cut_surfaces_selectable_and_highlight
             .unwrap()
             .normal;
         model.push_pull(face, 0.2 / normal.z).unwrap();
+        let group = grouped.then(|| {
+            model
+                .make_object(&model.root_entities(), false, "Stock")
+                .unwrap()
+        });
         let edge = model
             .edges
             .values()
@@ -10794,11 +10882,6 @@ fn applied_routing_keeps_visible_stock_and_cut_surfaces_selectable_and_highlight
             })
             .unwrap()
             .id;
-        let group = grouped.then(|| {
-            model
-                .make_object(&model.root_entities(), false, "Stock")
-                .unwrap()
-        });
         model.routes.insert(
             edge,
             benchup_core::router::Settings {
@@ -10816,27 +10899,51 @@ fn applied_routing_keeps_visible_stock_and_cut_surfaces_selectable_and_highlight
         h.app.set_tool(Tool::Select);
         h.frame(vec![], egui::Modifiers::NONE);
         let stock = h.app.doc.model.clone();
-        let inset = 0.08 * (1. - std::f64::consts::FRAC_1_SQRT_2);
-        for (point, expected) in [
-            (DVec3::new(0.5, 0.5, 0.2), group.unwrap_or(top)),
-            (DVec3::new(0.5, inset, 0.2 - inset), group.unwrap_or(edge)),
-        ] {
-            h.app.selected.clear();
+        h.click(h.at(DVec3::new(0.5, 0.5, 0.2)));
+        assert_eq!(h.app.selected, BTreeSet::from([group.unwrap_or(top)]));
+        let rendered = h.app.render_model.shared();
+        let selected = rendered.routing_appearance.selection_entities(&h.app.selected);
+        let visible = rendered.expand_entities(&selected);
+        assert!(visible.iter().any(|id| rendered.faces.contains_key(id)));
+        assert_eq!(h.app.doc.model, stock);
+
+        let evaluation = h.app.doc.model.evaluate_joinery();
+        assert!(evaluation.errors.is_empty(), "{:?}", evaluation.errors);
+        let machined = &evaluation.model;
+        let cut = &machined.routing_appearance;
+        let point_and_normal = cut.faces.iter().filter_map(|id| {
+            let face = &machined.faces[id];
+            let triangle = machined.face_triangles(face).into_iter().next()?;
+            let point = triangle.into_iter().sum::<DVec3>() / 3.;
+            let normal = benchup_core::faces::plane(machined, &face.vertices)?.normal;
+            Some((point, normal))
+        }).max_by(|(_, a), (_, b)| {
+            let front_and_above = DVec3::new(0., -1., 1.);
+            a.dot(front_and_above).total_cmp(&b.dot(front_and_above))
+        }).unwrap();
+        let (profile, normal) = point_and_normal;
+        h.app.doc.camera = Camera {
+            target: profile,
+            distance: 0.15,
+            yaw: normal.y.atan2(normal.x),
+            pitch: normal.z.asin(),
+            ..Default::default()
+        };
+        h.app.selected.clear();
+        for context in std::iter::once(None).chain(group.map(Some)) {
+            if let Some(board) = context {
+                h.app.enter_object(board, &h.ctx);
+            }
             h.time += 1.;
             h.frame(vec![], egui::Modifiers::NONE);
-            h.click(h.at(point));
-            h.frame(vec![], egui::Modifiers::NONE);
-            assert_eq!(h.app.selected, BTreeSet::from([expected]));
-            let rendered = h.app.render_model.shared();
-            let selected = rendered.routing_appearance.selection_entities(&h.app.selected);
-            if rendered.routing_appearance.edge_controls.contains_key(&expected) {
-                assert_eq!(selected, BTreeSet::from([expected]));
-                assert!(!rendered.routing_appearance.faces.is_empty());
-            } else {
-                let visible = rendered.expand_entities(&selected);
-                assert!(visible.iter().any(|id| rendered.faces.contains_key(id)), "selection must reach visible faces");
-            }
-            assert_eq!(h.app.doc.model, stock);
+            let position = h.at(profile);
+            let pixel = dv(position - h.app.viewport.min);
+            let size = dv(h.app.viewport.size());
+            let hit = h.app.pick_viewport_hit(pixel, size, true).unwrap();
+            assert!(h.app.protected_machining_hit(hit), "profile hit resolved to {}", hit.primitive);
+            h.click(position);
+            assert_eq!(h.app.doc.model.edit_context, context);
+            assert!(h.app.selected.is_empty());
             assert!(h.app.doc.history.is_empty());
         }
     }
@@ -11239,6 +11346,7 @@ fn precision_routed_edge_selection_shows_only_original_endpoints() {
     h.app.doc.display.grid = false;
     h.app.doc.camera = Camera { target: DVec3::new(0.5, 0.5, 0.1), distance: 3., ..Default::default() };
     h.app.set_tool(Tool::Select);
+    h.app.main_section = MainSection::Shaping;
     h.app.selected = BTreeSet::from([edge]);
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
     h.app.viewport = rect;

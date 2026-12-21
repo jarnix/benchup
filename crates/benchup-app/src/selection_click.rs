@@ -81,7 +81,7 @@ impl BenchUpApp {
             .update_for_revision(&self.doc.model, revision);
         let hits = expand_click(&self.doc.model, hit, count, |id| {
             let state = self.entity_cache.get(id);
-            !state.hidden && state.context == Some(id)
+            !state.hidden && state.context == Some(id) && !self.design_machining_geometry(id)
         });
         self.selected = if additive {
             before.symmetric_difference(&hits).copied().collect()

@@ -676,7 +676,7 @@ fn indexed_eraser_sweeps_match_visible_unlocked_geometry_in_nested_scopes() {
                 })
                 .collect();
             assert_eq!(
-                picking.sweep_edges(&model, &faces, &entities, &camera, size, from, to, 9.),
+                picking.sweep_edges(&model, &faces, &entities, &camera, size, from, to, 9., |_| true),
                 expected
             );
         }
@@ -699,7 +699,7 @@ fn short_eraser_strokes_reuse_projection_and_prune_distant_edges() {
         let pixel = camera.project(point, size).unwrap();
         assert!(
             !picking
-                .sweep_edges(&model, &faces, &entities, &camera, size, pixel, pixel, 2.)
+                .sweep_edges(&model, &faces, &entities, &camera, size, pixel, pixel, 2., |_| true)
                 .is_empty()
         );
         assert!(picking.edges.tested_edges < 256);
