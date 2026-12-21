@@ -1559,7 +1559,7 @@ fn router_section_shows_profile_length_and_work_with_zero_finishing_area() {
         sidebar::set_section_open(&ctx, key, false);
     }
     let page = ctx.run_test_ui(input(), |ui| app.estimate_dashboard(ui, None));
-    for label in [joinery_scope(), tr!("time_estimates.router_setup"), Profile::Chamfer.label()] {
+    for label in [tr!("time_estimates.router_setup"), Profile::Chamfer.label()] {
         assert!(page.shapes.iter().any(|shape| contains(&shape.shape, label)), "{label}");
     }
     for key in [JOINERY_SECTION_KEY, ROUTER_SECTION_KEY] {

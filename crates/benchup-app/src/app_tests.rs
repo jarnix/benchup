@@ -10686,7 +10686,7 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
 }
 
 #[test]
-fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
+fn route_profiles_are_applied_and_removed_through_history() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -10780,13 +10780,10 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
             egui::Modifiers::NONE,
         );
         assert_eq!(h.app.doc.model.vertices, stock);
-        h.click(h.at(edge_midpoints[0]));
+        h.app.switch_main_section(MainSection::Shaping, &h.ctx);
+        h.app.set_tool(Tool::Clean);
         h.frame(vec![], egui::Modifiers::NONE);
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(
-            &output,
-            benchup_core::router::Profile::None.label(),
-        ));
+        h.click(h.at(edge_midpoints[0]));
         assert!(!h.app.doc.model.routes.contains_key(&edges[0]));
         assert!(h.app.doc.model.routes.contains_key(&edges[1]));
         assert_eq!(h.app.doc.history.position(), initial + 3);

@@ -484,6 +484,10 @@ impl SectionContents<Section> for Sections<'_> {
                         ui.spacing().interact_size.y,
                     )),
                 )
+                .config(
+                    egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
                 .ui(ui, |ui| {
                     let has_assembly = set
                         .sheets
