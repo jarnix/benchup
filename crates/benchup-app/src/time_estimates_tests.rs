@@ -1542,7 +1542,7 @@ fn router_section_shows_profile_length_and_work_with_zero_finishing_area() {
         }
     }
     for label in [
-        &tr!("time_estimates.router_whole_project").to_uppercase(),
+        tr!("time_estimates.router_whole_project").to_uppercase().as_str(),
         tr!("time_estimates.router_task"),
         Profile::Chamfer.label(),
         "0 h 7 min",

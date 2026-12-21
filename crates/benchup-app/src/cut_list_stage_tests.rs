@@ -356,7 +356,7 @@ fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
     let output = stage.frame(vec![]);
     let lead = find_text(&output, tr!("cutting_view.lead")).expect("cut table lead");
     for label in [
-        &tr!("cutting_view.parts").to_uppercase(),
+        tr!("cutting_view.parts").to_uppercase().as_str(),
         &tr!("cutting_view.stock_to_buy").to_uppercase(),
         &tr!("cutting_view.summary").to_uppercase(),
         &tr!("cutting_view.layout_options").to_uppercase(),
