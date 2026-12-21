@@ -2624,6 +2624,7 @@
     "other": "{count} chi tiết chưa có vật liệu nên không được tính trong dự toán và danh sách cắt."
   },
   "design.unused": "Chưa dùng",
+  "design.replace_material_with": "Thay vật liệu bằng",
   "design.use_as_brush": "Dùng làm cọ",
   "design.add": "+ Thêm",
   "design.stock_in_unit": "Phôi, {unit}",

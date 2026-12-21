@@ -3611,6 +3611,12 @@ fn gpu_renders_project_materials_warning() {
 }
 
 #[test]
+#[ignore = "Requires an offscreen GPU adapter; writes the material replacement submenu snapshot"]
+fn gpu_renders_project_materials_replacement() {
+    render_snapshots(gpu_test_state(), false, Some("materials-replacement"));
+}
+
+#[test]
 #[ignore = "Requires a GPU adapter and BENCHUP_SELECTION_QA_PROJECT"]
 fn gpu_restores_large_project_selection_across_sections() {
     render_snapshots(gpu_test_state(), false, Some("section-selection"));
@@ -4040,7 +4046,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 app.selected.insert(root);
             }
         }
-        if matches!(snapshot, "materials-warning-light" | "materials-warning-dark") {
+        if matches!(snapshot, "materials-warning-light" | "materials-warning-dark" | "materials-replacement") {
             ctx.set_theme(if snapshot == "materials-warning-dark" {
                 egui::Theme::Dark
             } else {
@@ -4058,6 +4064,15 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 ..Default::default()
             };
             app.doc.model.stock_materials.insert(stock.id, stock.definition());
+            if snapshot == "materials-replacement" {
+                let part = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(1., 0.3, 0.04));
+                app.doc.model.objects.get_mut(&part).unwrap().stock_material_id = Some(stock.id);
+                let ash = stock_settings::Stock { name: "White ash".into(), ..Default::default() };
+                app.doc.model.stock_materials.insert(ash.id, ash.definition());
+                app.general_settings.stock.wood = vec![stock, ash, stock_settings::Stock {
+                    name: "Black walnut".into(), ..Default::default()
+                }];
+            }
         }
         if snapshot == "joinery" {
             use benchup_core::connections::{Connection, ConnectionOperation};
@@ -4585,12 +4600,13 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
         let rail_menu = match snapshot {
             "drawing-menu" => Some(tr!("sketch.tool")),
             "solid-menu" | "measurement-menu" => Some(tr!("tools.advanced")),
+            "materials-replacement" => Some("Project oak"),
             _ => None,
         };
         let rail_menu_point = rail_menu.map(|label| {
             time += 0.1;
             app.dirty_since = None;
-            let output = ctx.run_test_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         Pos2::ZERO,
@@ -4601,9 +4617,19 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 },
                 |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
             );
-            text_position(&output, label)
+            let point = text_position(&output, label);
+            let mut renderer = state.renderer.write();
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    renderer.update_texture(device, queue, *id, delta);
+                }
+            }
+            output.textures_delta.clear();
+            point
         });
-        for frame in 0..4 {
+        let mut replacement_submenu = None;
+        let frame_count = if snapshot == "materials-replacement" { 6 } else { 4 };
+        for frame in 0..frame_count {
             time += 0.1;
             app.dirty_since = None; // Snapshot edits must not write a user's saved model.
             if snapshot == "section-selection" {
@@ -4618,11 +4644,17 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                     egui::Event::PointerMoved(point),
                     egui::Event::PointerButton {
                         pos: point,
-                        button: egui::PointerButton::Primary,
+                        button: if snapshot == "materials-replacement" {
+                            egui::PointerButton::Secondary
+                        } else {
+                            egui::PointerButton::Primary
+                        },
                         pressed: frame == 0,
                         modifiers: egui::Modifiers::NONE,
                     },
                 ]
+            } else if let Some(point) = replacement_submenu.take() {
+                vec![egui::Event::PointerMoved(point)]
             } else if matches!(snapshot, "solid-union" | "solid-split" | "flip-planes") {
                 vec![egui::Event::PointerMoved(egui::pos2(1100., 90.))]
             } else if snapshot == "context-menu" && frame < 2 {
@@ -4678,6 +4710,13 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
             if frame == 3 && snapshot.starts_with("materials-warning-") {
                 text_position(&output, tr!("design.materials_missing_from_settings"));
                 text_position(&output, tr!("design.add_materials_to_settings"));
+            }
+            if snapshot == "materials-replacement" {
+                if frame == 2 {
+                    replacement_submenu = Some(menu_text_position(&output, tr!("design.replace_material_with")));
+                } else if frame == frame_count - 1 {
+                    menu_text_position(&output, "Black walnut (19 × 89 × 2440 mm)");
+                }
             }
             if audit && frame == 3 {
                 eprintln!(
@@ -9401,6 +9440,153 @@ fn empty_selection_heading_keeps_the_selected_height_and_centers_its_label() {
     assert!((text.pos.y + text.galley.size().y / 2. - content_center).abs() < 2.,
         "label {:?}, size {:?}, empty {:?}, selected {:?}, center {}",
         text.pos, text.galley.size(), empty, selected, content_center);
+}
+
+#[test]
+fn project_materials_replacement_from_context_menu_is_atomic_and_saved() {
+    let mut h = Harness::new();
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Materials;
+    h.app.inspector_layout =
+        sidebar::InspectorLayout::right_only(&[sidebar::InspectorSection::Materials]);
+    h.size.y = 1400.;
+    let oak = stock_settings::Stock {
+        name: "Oak".into(),
+        ..Default::default()
+    };
+    let thick_oak = stock_settings::Stock {
+        id: benchup_core::MaterialId::new_v4(),
+        thickness_mm: 38.,
+        ..oak.clone()
+    };
+    let ash = stock_settings::Stock {
+        name: "Ash".into(),
+        ..Default::default()
+    };
+    let maple = stock_settings::Stock {
+        name: "Maple".into(),
+        ..Default::default()
+    };
+    let walnut = stock_settings::Stock {
+        name: "Walnut".into(),
+        ..Default::default()
+    };
+    h.app.general_settings.stock.wood =
+        vec![oak.clone(), thick_oak.clone(), ash.clone(), walnut.clone()];
+    let catalog = h.app.general_settings.stock.wood.clone();
+    let model = &mut h.app.doc.model;
+    for stock in [&oak, &thick_oak, &ash, &maple] {
+        model.stock_materials.insert(stock.id, stock.definition());
+    }
+    let board = ui_solid_box(model, DVec3::ZERO, DVec3::ONE);
+    let inherited = ui_solid_box(model, DVec3::X * 2., DVec3::X * 2. + DVec3::ONE);
+    let unrelated = ui_solid_box(model, DVec3::X * 4., DVec3::X * 4. + DVec3::ONE);
+    model.set_grain_direction(board, Some(DVec3::Y)).unwrap();
+    model.objects.get_mut(&inherited).unwrap().name = "Inherited".into();
+    model.objects.get_mut(&unrelated).unwrap().name = "Unrelated".into();
+    let group = model
+        .make_object(&BTreeSet::from([inherited, unrelated]), false, "Assembly")
+        .unwrap();
+    let member = |name| {
+        *model.objects[&group]
+            .entities
+            .iter()
+            .find(|&&id| {
+                model
+                    .objects
+                    .get(&id)
+                    .is_some_and(|object| object.name == name)
+            })
+            .unwrap()
+    };
+    let inherited = member("Inherited");
+    let unrelated = member("Unrelated");
+    for (id, material) in [(board, oak.id), (group, thick_oak.id), (unrelated, ash.id)] {
+        model.objects.get_mut(&id).unwrap().stock_material_id = Some(material);
+    }
+    h.app.selected = BTreeSet::from([group]);
+
+    let open_menu = |h: &mut Harness| {
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let oak = text_position(&output, "Oak");
+        h.frame(vec![egui::Event::PointerMoved(oak)], egui::Modifiers::NONE);
+        let output = open_context_menu(h, oak);
+        assert!(egui::Popup::is_any_open(&h.ctx), "The material row must open a context menu at {oak:?}");
+        let item = menu_text_position(&output, tr!("design.replace_material_with"));
+        h.frame(vec![egui::Event::PointerMoved(item)], egui::Modifiers::NONE);
+        h.frame(vec![], egui::Modifiers::NONE)
+    };
+    let walnut_label = selection_toolbar::material_label(&walnut.definition());
+    h.app.doc.model.locked.insert(inherited);
+    let locked = h.app.doc.model.clone();
+    let output = open_menu(&mut h);
+    assert!(find_text_position(&output, &walnut_label).is_none());
+    h.key(Key::Escape);
+    assert_eq!(h.app.doc.model, locked);
+
+    h.app.doc.model.locked.clear();
+    let before = h.app.doc.model.clone();
+    let history = h.app.doc.history.position();
+    let selected = h.app.selected.clone();
+    let output = open_menu(&mut h);
+    let ash_label = selection_toolbar::material_label(&ash.definition());
+    menu_text_position(&output, &ash_label);
+    assert_eq!(
+        output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == ash_label)
+            })
+            .count(),
+        1
+    );
+    menu_text_position(
+        &output,
+        &selection_toolbar::material_label(&maple.definition()),
+    );
+    menu_text_position(&output, &walnut_label);
+    for stock in [&oak, &thick_oak] {
+        assert!(
+            find_text_position(
+                &output,
+                &selection_toolbar::material_label(&stock.definition())
+            )
+            .is_none()
+        );
+    }
+    h.key(Key::Escape);
+    assert_eq!(h.app.doc.model, before);
+    assert_eq!(h.app.doc.history.position(), history);
+
+    let output = open_menu(&mut h);
+    h.click(menu_text_position(&output, &walnut_label));
+    let mut expected = before.clone();
+    for id in [board, group] {
+        expected.objects.get_mut(&id).unwrap().stock_material_id = Some(walnut.id);
+    }
+    expected
+        .stock_materials
+        .insert(walnut.id, walnut.definition());
+    assert_eq!(
+        materials_sidebar::inherited_material(&h.app.doc.model, inherited).0,
+        Some(walnut.id)
+    );
+    assert_eq!(h.app.doc.model, expected);
+    assert_eq!(h.app.selected, selected);
+    assert_eq!(h.app.general_settings.stock.wood, catalog);
+    assert_eq!(h.app.doc.history.position(), history + 1);
+    assert!(h.app.project.modified);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+    h.app.undo(&h.ctx, true);
+    assert_eq!(h.app.doc.model, expected);
+
+    let persisted =
+        crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
+    let mut reopened = crate::project_files::decode(&persisted).unwrap();
+    assert_eq!(reopened.model, expected);
+    assert!(reopened.history.seek(&mut reopened.model, history));
+    assert_eq!(reopened.model, before);
 }
 
 #[test]

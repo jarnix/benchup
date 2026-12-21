@@ -2639,6 +2639,7 @@
     "other": "{count} peças estão sem material e ficam fora da estimativa e da lista de corte."
   },
   "design.unused": "Sem uso",
+  "design.replace_material_with": "Substituir material por",
   "design.use_as_brush": "Usar como pincel",
   "design.add": "+ Adicionar",
   "design.stock_in_unit": "Bruto, {unit}",

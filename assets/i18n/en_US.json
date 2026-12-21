@@ -2639,6 +2639,7 @@
     "other": "{count} parts have no material and are left out of the estimate and cut list."
   },
   "design.unused": "Unused",
+  "design.replace_material_with": "Replace material with",
   "design.use_as_brush": "Use as brush",
   "design.add": "+ Add",
   "design.stock_in_unit": "Stock, {unit}",

@@ -575,6 +575,90 @@ impl BenchUpApp {
         )
     }
 
+    fn material_replacement_menu(
+        &self,
+        ui: &mut egui::Ui,
+        key: &(String, WoodType),
+        material: &MaterialRow,
+    ) -> Option<(Vec<u64>, MaterialId)> {
+        Self::configure_entity_menu(ui);
+        let model = &self.doc.model;
+        let catalog = &self.general_settings.stock;
+        let sources: BTreeSet<_> = material.variants.iter().map(|&(id, _)| id).collect();
+        // Replace the assignments that own the material so nested parts keep inheriting it.
+        let targets: BTreeSet<_> = model
+            .objects
+            .iter()
+            .filter(|(_, object)| match object.stock_material_id {
+                Some(id) => sources.contains(&id),
+                None => {
+                    key.1 == WoodType::default()
+                        && object
+                            .stock_material
+                            .as_ref()
+                            .is_some_and(|stock| stock.name == key.0)
+                }
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        let locked = model.selection_locked(&targets)
+            || self
+                .shared_lease()
+                .is_some_and(|lease| !targets.is_subset(&model.expand_entities(&lease)));
+        let mut definitions = model.stock_materials.clone();
+        for stock in &catalog.wood {
+            definitions
+                .entry(stock.id)
+                .or_insert_with(|| stock.definition());
+        }
+        let mut choices: Vec<_> = definitions
+            .iter()
+            .filter(|&(id, _)| !sources.contains(id))
+            .map(|(&id, stock)| (selection_toolbar::material_label(stock), id, stock))
+            .collect();
+        choices.sort_unstable_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+
+        let label = tr!("design.replace_material_with");
+        if targets.is_empty() || locked || choices.is_empty() {
+            let button = Self::menu_item_button(ui, label, None)
+                .right_text(egui::menu::SubMenuButton::arrow_atom(None));
+            let disabled = ui.add_enabled(false, button);
+            if locked {
+                disabled.on_disabled_hover_text(tr!("app.locked"));
+            }
+            return None;
+        }
+
+        let mut replacement = None;
+        Self::menu_submenu(ui, label, None, |ui| {
+            ui.set_min_width(230.);
+            ui.set_max_width(360.);
+            let key = "materials/replace_material";
+            let max_height = (ui.ctx().content_rect().height() * 0.5).min(320.);
+            let list = sidebar::restored_scroll_area(
+                ui,
+                key,
+                egui::ScrollArea::vertical()
+                    .id_salt(key)
+                    .max_height(max_height),
+            )
+            .show(ui, |ui| {
+                for (label, id, stock) in choices {
+                    let swatch = stock_settings::wood_swatch(catalog.wood_color(Some(id), stock));
+                    if ui
+                        .add(egui::Button::new((swatch, label)).wrap())
+                        .menu_activated()
+                    {
+                        replacement = Some(id);
+                        ui.close();
+                    }
+                }
+            });
+            sidebar::remember_scroll(ui.ctx(), key, list.state.clamped_offset());
+        });
+        replacement.map(|id| (targets.into_iter().collect(), id))
+    }
+
     fn material_palette(
         &mut self,
         ui: &mut egui::Ui,
@@ -675,7 +759,7 @@ impl BenchUpApp {
             let response = ui.interact(
                 row,
                 ui.make_persistent_id(("material_brush", key)),
-                if editable && id.is_some() {
+                if editable {
                     Sense::click()
                 } else {
                     Sense::hover()
@@ -702,6 +786,15 @@ impl BenchUpApp {
                         },
                     ),
                 );
+            }
+            if editable {
+                let mut replacement = None;
+                response.context_menu(|ui| {
+                    replacement = self.material_replacement_menu(ui, key, material);
+                });
+                if let Some((targets, replacement)) = replacement {
+                    self.assign_design_material(&targets, Some(replacement), ui.ctx());
+                }
             }
             if let Some(id) = id
                 && response.on_hover_text(tr!("design.use_as_brush")).clicked()

@@ -2639,6 +2639,7 @@
     "other": "{count} 个零件未分配材料，未计入估算和切割清单。"
   },
   "design.unused": "未使用",
+  "design.replace_material_with": "将材料替换为",
   "design.use_as_brush": "用作画笔",
   "design.add": "+ 添加",
   "design.stock_in_unit": "毛坯，{unit}",

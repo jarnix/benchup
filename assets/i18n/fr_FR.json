@@ -2639,6 +2639,7 @@
     "other": "{count} pièces sans matériau sont exclues de l’estimation et de la liste de débit."
   },
   "design.unused": "Inutilisé",
+  "design.replace_material_with": "Remplacer le matériau par",
   "design.use_as_brush": "Utiliser comme pinceau",
   "design.add": "+ Ajouter",
   "design.stock_in_unit": "Brut, {unit}",

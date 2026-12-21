@@ -2624,6 +2624,7 @@
     "other": "{count} piezas no tienen material y se excluyen de la estimación y de la lista de cortes."
   },
   "design.unused": "Sin usar",
+  "design.replace_material_with": "Reemplazar material por",
   "design.use_as_brush": "Usar como pincel",
   "design.add": "+ Agregar",
   "design.stock_in_unit": "Stock, {unit}",

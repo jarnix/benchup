@@ -2629,6 +2629,7 @@
     "other": "{count} pezzi senza materiale sono esclusi dalla stima e dall’elenco di taglio."
   },
   "design.unused": "Inutilizzato",
+  "design.replace_material_with": "Sostituisci il materiale con",
   "design.use_as_brush": "Usa come pennello",
   "design.add": "+ Aggiungi",
   "design.stock_in_unit": "Grezzo, {unit}",
