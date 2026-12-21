@@ -90,7 +90,7 @@ fn label(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
-fn decimals(value: &str) -> usize {
+pub(super) fn decimals(value: &str) -> usize {
     match code(value) {
         "JPY" | "KRW" | "VND" | "CLP" => 0,
         _ => 2,
@@ -99,7 +99,12 @@ fn decimals(value: &str) -> usize {
 
 pub(super) fn format_value(currency: &str, amount: f64) -> String {
     let precision = decimals(currency);
-    format!("{amount:.precision$}")
+    let text = format!("{amount:.precision$}");
+    // An empty sum or a tiny negative amount would otherwise read "-0.00".
+    match text.strip_prefix('-') {
+        Some(digits) if digits.chars().all(|ch| ch == '0' || ch == '.') => digits.to_owned(),
+        _ => text,
+    }
 }
 
 pub(super) fn price_input<'a>(currency: &str, value: &'a mut f64) -> egui::DragValue<'a> {
@@ -116,6 +121,15 @@ pub(super) fn selector(
     currency: &mut String,
     filter: &mut String,
 ) -> egui::Response {
+    selector_with_width(ui, currency, filter, 220.)
+}
+
+pub(super) fn selector_with_width(
+    ui: &mut egui::Ui,
+    currency: &mut String,
+    filter: &mut String,
+    width: f32,
+) -> egui::Response {
     let current = code(currency).to_owned();
     let mut choices = Vec::new();
     if !currencies().iter().any(|(code, _)| *code == current) {
@@ -129,8 +143,8 @@ pub(super) fn selector(
     SearchableSelector {
         id_salt: egui::IdSalt::new("settings_material_currency"),
         scroll_key: RESULTS_SCROLL_KEY,
-        selected_label: &label(currency),
-        width: 220.,
+        selected: egui::Atoms::new(label(currency)),
+        width,
         popup_width: 220.,
         hint: tr!("currency.search_code_or_name"),
         empty_text: tr!("currency.no_currencies_match_your_search"),

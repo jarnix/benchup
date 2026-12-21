@@ -143,12 +143,31 @@ fn indexed(
                 }
             }
             splits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            ring.extend(splits.into_iter().map(|(_, id)| id));
+            for (_, id) in splits {
+                // A point within tolerance of two edges can make the stitched
+                // ring walk out and back along the same segment.
+                if ring.len() >= 2 && ring[ring.len() - 2] == id {
+                    ring.pop();
+                } else if ring.last() != Some(&id) {
+                    ring.push(id);
+                }
+            }
         }
-        ring.dedup();
-        if ring.first() == ring.last() {
-            ring.pop();
+        // Remove the same retracing when it straddles the ring's start.
+        let (mut start, mut end) = (0, ring.len());
+        while end - start >= 2 {
+            if ring[start] == ring[end - 1] {
+                end -= 1;
+            } else if end - start >= 3 && ring[start] == ring[end - 2] {
+                end -= 2;
+            } else if end - start >= 3 && ring[start + 1] == ring[end - 1] {
+                start += 2;
+            } else {
+                break;
+            }
         }
+        ring.truncate(end);
+        ring.drain(..start);
     }
     rings.retain(|(r, _)| r.len() >= 3);
     Ok(Indexed {
@@ -208,7 +227,20 @@ fn components(mesh: &Indexed) -> Result<Vec<Vec<usize>>, &'static str> {
     }
     Ok(result)
 }
-fn inside(point: DVec3, surfaces: &[Polygon]) -> bool {
+/// Connected material shells from an imported solid. Negative shells bound
+/// enclosed voids, not loose pieces of wood.
+pub(crate) fn material_shells(surfaces: &[Polygon], frame: Frame) -> Result<Vec<Vec<Polygon>>, &'static str> {
+    let mesh = indexed(surfaces, [], frame.epsilon)?;
+    let surfaces = polygons(&mesh, frame.epsilon)?;
+    let mut shells = components(&mesh)?.into_iter().map(|indices| {
+        let shell: Vec<_> = indices.into_iter().map(|i| surfaces[i].clone()).collect();
+        (csg::volume(&shell), shell)
+    }).filter(|(volume, _)| *volume > 1e-15).collect::<Vec<_>>();
+    shells.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(shells.into_iter().map(|(_, shell)| shell).collect())
+}
+
+pub(crate) fn inside(point: DVec3, surfaces: &[Polygon]) -> bool {
     let mut angle = 0.;
     for p in surfaces {
         for i in 1..p.vertices.len() - 1 {
@@ -256,8 +288,16 @@ fn import_surfaces(model: &Model, frame: Frame) -> Result<Vec<Polygon>, &'static
         .values()
         .flat_map(|f| {
             model.face_triangles(f).into_iter().filter_map(move |t| {
+                let vertices = t.map(|p| frame.local(p));
+                // Triangulating a clipped face can leave a sliver whose tip
+                // falls on its opposite edge at the stitching tolerance.
+                // Keep its boundary points for stitching, without importing
+                // a triangle that would traverse the same edge twice.
+                if faces::min_altitude(vertices[0], vertices[1], vertices[2]) <= frame.epsilon {
+                    return None;
+                }
                 Polygon::new(
-                    t.into_iter().map(|p| frame.local(p)).collect(),
+                    vertices.to_vec(),
                     model.face_colors.get(&f.id).copied(),
                     frame.epsilon,
                 )

@@ -3,7 +3,7 @@
 use super::{finish_settings, stock_settings};
 use crate::renderer::EntityCache;
 use benchup_core::{
-    DVec3, MaterialId, Model, StockMaterial,
+    DVec3, FaceStyle, MaterialId, Model, StockMaterial,
     surface_treatment::{Appearance, Settings, Sheen, Step},
 };
 use eframe::egui;
@@ -55,12 +55,26 @@ impl Default for Wood {
     }
 }
 
+impl Wood {
+    fn for_material(material: Option<&StockMaterial>) -> Self {
+        let mut wood = Self::default();
+        if let Some(material) = material {
+            wood.color = stock_settings::default_wood_color(
+                &material.name,
+                stock_settings::WoodType::default(),
+            );
+        }
+        wood
+    }
+}
+
 #[derive(PartialEq)]
 pub(crate) struct Catalog {
     wood: BTreeMap<MaterialId, Wood>,
     legacy_wood: BTreeMap<StockMaterial, Wood>,
     products: BTreeMap<MaterialId, Layer>,
     defaults: Recipe,
+    stock_tints: Option<Arc<BTreeMap<u64, [u8; 3]>>>,
 }
 
 impl Catalog {
@@ -70,12 +84,9 @@ impl Catalog {
     }
 
     pub(super) fn new(stock: &stock_settings::Settings, defaults: &Settings) -> Self {
-        let wood = |stock: &stock_settings::Stock| {
-            let (color, grain) = stock.wood_type.appearance();
-            Wood {
-                color: stock.appearance_color.unwrap_or(color),
-                grain,
-            }
+        let wood = |stock: &stock_settings::Stock| Wood {
+            color: stock.rgb(),
+            grain: stock.wood_type.appearance().1,
         };
         Self {
             wood: stock.wood.iter().map(|s| (s.id, wood(s))).collect(),
@@ -100,6 +111,7 @@ impl Catalog {
                 })
                 .collect(),
             defaults: Recipe::from_settings(defaults),
+            stock_tints: None,
         }
     }
 
@@ -107,8 +119,29 @@ impl Catalog {
         ctx: &egui::Context,
         stock: &stock_settings::Settings,
         defaults: &Settings,
+        revision: u64,
+        source: &Model,
     ) -> Arc<Self> {
-        let candidate = Self::new(stock, defaults);
+        // Legacy projects paint every face of a board. Read only uniform tints
+        // from uncut stock, before CSG can create faces or copy a tool's color.
+        let stock_tints = (!source.face_colors.is_empty()).then(|| {
+            type Tints = (u64, Arc<BTreeMap<u64, [u8; 3]>>);
+            let id = egui::Id::unique("viewport stock colors");
+            if let Some((_, tints)) = ctx.data(|d| d.get_temp::<Tints>(id)).filter(|t| t.0 == revision) {
+                return tints;
+            }
+            let tints = Arc::new(source.objects.iter().filter_map(|(&id, board)| {
+                let mut faces = board.entities.iter().filter(|f| source.faces.contains_key(f));
+                let tint = *source.face_colors.get(faces.next()?)?;
+                faces.all(|f| source.face_colors.get(f) == Some(&tint)).then_some((id, tint))
+            }).collect::<BTreeMap<_,_>>());
+            ctx.data_mut(|d| d.insert_temp(id, (revision, tints.clone())));
+            tints
+        });
+        let candidate = Self {
+            stock_tints,
+            ..Self::new(stock, defaults)
+        };
         ctx.data_mut(|data| {
             let key = egui::Id::unique("viewport surface appearance catalog");
             if let Some(current) = data.get_temp::<Arc<Self>>(key)
@@ -372,24 +405,57 @@ impl<'a> Materials<'a> {
         }
     }
 
+    // The evaluated solid stores the router marker as face paint. Use the
+    // board's uniform paint or normal stock material on machined faces.
+    fn paint(&self, face: u64) -> Option<[u8; 3]> {
+        if !self.model.routing_appearance.faces.contains(&face) {
+            return self.model.face_colors.get(&face).copied();
+        }
+        let owner = self.entities.parent(face)?;
+        self.catalog?.stock_tints.as_ref()?.get(&owner).copied()
+    }
+
+    pub fn appearance(
+        &mut self, face: u64, display: &benchup_core::DisplaySettings,
+        show_finish: bool,
+    ) -> (Option<FaceMaterial>, Option<[u8; 3]>) {
+        if display.color_by_tag {
+            return (None, self.entities.get(face).tag_color);
+        }
+        if !matches!(display.face_style, FaceStyle::Shaded | FaceStyle::Materials) {
+            return (None, None);
+        }
+        let finish = show_finish.then(|| self.for_face(face)).flatten();
+        let color = finish.map(|s| s.color).or_else(|| self.paint(face));
+        let texture = finish.filter(|_| display.face_style == FaceStyle::Materials);
+        (texture, color)
+    }
+
     pub fn for_face(&mut self, face: u64) -> Option<FaceMaterial> {
         let catalog = self.catalog?;
         let owner = self.entities.parent(face)?;
+        let tint = catalog.stock_tints.as_ref()
+            .and_then(|colors| colors.get(&owner));
+        if tint.is_none() && self.paint(face).is_some() { return None; }
         *self.objects.entry(owner).or_insert_with(|| {
             let object = self.model.objects.get(&owner)?;
             let mut stock_owner = object;
-            let wood = loop {
+            let mut wood = loop {
                 if let Some(id) = stock_owner.stock_material_id {
-                    break catalog.wood.get(&id).copied().unwrap_or_default();
+                    break catalog.wood.get(&id).copied().unwrap_or_else(|| {
+                        Wood::for_material(self.model.stock_materials.get(&id))
+                    });
                 }
                 if let Some(legacy) = &stock_owner.stock_material {
-                    break catalog.legacy_wood.get(legacy).copied().unwrap_or_default();
+                    break catalog.legacy_wood.get(legacy).copied()
+                        .unwrap_or_else(|| Wood::for_material(Some(legacy)));
                 }
                 stock_owner = self
                     .model
                     .objects
                     .get(&self.entities.parent(stock_owner.id)?)?;
             };
+            if let Some(&color) = tint { wood.color = color; }
             let recipe = object
                 .surface_treatment_override()
                 .map(Recipe::from_settings);

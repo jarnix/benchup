@@ -1,4 +1,4 @@
-//! Tests for the tools in `ops_more.rs` (regenova/benchup#42).
+//! Tests for the tools in `ops_more.rs` (zerobuck3d/benchup#42).
 use super::*;
 use benchup_core::router::Profile;
 use serde_json::{Value, json};
@@ -168,6 +168,78 @@ fn add_profile_routes_edges_between_named_faces() {
     assert_eq!(removed["removed_profiles"].as_array().unwrap().len(), 4);
     assert!(model.routes.is_empty());
     err(&mut model, &mut env, "remove_profile", json!({"id": top}));
+}
+
+#[test]
+fn roundover_reaches_the_sloped_end_of_the_wine_rack_side() {
+    let mut model = crate::files::decode(include_bytes!("../../../assets/start/wine-rack.bup"))
+        .unwrap()
+        .model;
+    let mut env = ToolEnv::default();
+    let (side, edge) = (97, 88);
+    let joined = model.evaluate_joinery();
+    assert!(joined.errors.is_empty(), "{:?}", joined.errors);
+    let volume = joined.model.solid_volume(side).unwrap();
+
+    let result = ok(
+        &mut model,
+        &mut env,
+        "add_profile",
+        json!({"id": side, "edges": [edge], "profile": "roundover", "width_mm": 5}),
+    );
+    assert_eq!(result["edges"], json!([edge]));
+    let machined = model.evaluate_joinery();
+    assert!(machined.errors.is_empty(), "{:?}", machined.errors);
+    machined.model.validate().unwrap();
+    assert_eq!(
+        machined.model.connections.len(),
+        joined.model.connections.len()
+    );
+    let finished = machined.model.solid_volume(side).unwrap();
+    assert!(finished > 0. && finished < volume);
+    // The selected edge starts at y = 22 mm. The curved surface should meet the
+    // sloped end face below that mark, where the panel extends farther forward.
+    assert!(
+        machined
+            .model
+            .routing_appearance
+            .faces
+            .iter()
+            .flat_map(|id| &machined.model.faces[id].vertices)
+            .map(|id| machined.model.vertices[id].position)
+            .any(|p| p.y < 0.021 && (p.z - p.y - 0.228).abs() < 1e-7)
+    );
+}
+
+#[test]
+fn cove_routes_around_wine_rack_corner_in_either_order() {
+    let stock = crate::files::decode(include_bytes!("../../../assets/start/wine-rack.bup"))
+        .unwrap()
+        .model;
+    let side = 163;
+    let mut evaluation = benchup_core::joinery::EvaluationCache::default();
+    let joined = evaluation.evaluate(&stock);
+    assert!(joined.errors.is_empty(), "{:?}", joined.errors);
+    let joined_volume = joined.model.solid_volume(side).unwrap();
+    let cove = benchup_core::router::Settings {
+        profile: Profile::Cove,
+        ..Default::default()
+    };
+
+    // The top, diagonal and upright edges meet around the angled corner.
+    for edges in [[143, 144, 145], [145, 144, 143]] {
+        let mut source = stock.clone();
+        let mut previous_volume = joined_volume;
+        for edge in edges {
+            source.routes.insert(edge, cove);
+            let machined = evaluation.evaluate(&source);
+            assert!(machined.errors.is_empty(), "Edge {edge}: {:?}", machined.errors);
+            machined.model.validate().unwrap();
+            let volume = machined.model.solid_volume(side).unwrap();
+            assert!(volume > 0. && volume < previous_volume, "Edge {edge}: {volume}");
+            previous_volume = volume;
+        }
+    }
 }
 
 #[test]
@@ -491,12 +563,11 @@ fn round_five_fixes() {
     let left = board(&mut model, &mut env, "Left", [0., 0., 0.], [18., 300., 600.]);
     let divider = board(&mut model, &mut env, "Divider", [491., 0., 0.], [18., 300., 600.]);
     let shelf = board(&mut model, &mut env, "Shelf", [9., 0., 300.], [482., 300., 18.]);
-    // Reversed on purpose: the side is a, the shelf b.
-    model.add_connection(benchup_core::connections::Connection {
-        members: [left, shelf],
-        entry_face: None,
-        operation: ConnectionOperation::Joinery(JointSettings { kind: JointKind::TongueGroove, depth_axis: 0, width_axis: 2, ..Default::default() }),
-    }).unwrap();
+    let joint = ok(&mut model, &mut env, "add_joint", json!({"a": shelf, "b": left, "kind": "tongue_groove"}))["joint_id"].as_u64().unwrap();
+    // Simulate a reversed joint loaded from an older project.
+    let connection = model.connections.get_mut(&joint).unwrap();
+    connection.members.swap(0, 1);
+    connection.entry_face = None;
     let right = board(&mut model, &mut env, "Right", [982., 0., 0.], [18., 300., 600.]);
     let result = ok(&mut model, &mut env, "change_thickness", json!({"ids": [left, divider, right], "thickness_mm": 19}));
     assert_eq!(result["joint_adjustments"].as_array().unwrap().len(), 1, "{result}");
