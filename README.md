@@ -1,5 +1,7 @@
 # BenchUp
 
+![BenchUp editor screenshot](assets/screenshots/benchup.jpg)
+
 [![Try BenchUp in your browser](https://img.shields.io/badge/Try_BenchUp_in_your_browser-d63b32?style=for-the-badge)](https://zerobuck3d.github.io/benchup/play/)
 
 ## Download for desktop
@@ -21,8 +23,6 @@ The workspace opens to an empty model. It includes a geometry clipboard, undo/re
 Model shelves, tables, cabinets, workbenches, and other furniture with precisely sized parts. Sketch lines and shapes, turn faces into solids with Extrude, and use snapping and dimensions to control the fit. Organize the assembly with groups, reusable components, and tags. Measure three points with Protractor to place an angle dimension that follows the attached geometry.
 
 Assign wood stock, set grain direction, and preview procedural grain and the appearance of sanding and finishing steps on the full model. Set wood colors and product appearance in the material catalog, then adjust the recipe for each part.
-
-![BenchUp editor screenshot](assets/screenshots/benchup.jpg)
 
 ### Joinery
 
