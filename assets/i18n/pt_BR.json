@@ -81,6 +81,7 @@
   "drawings.missing": "Peça ausente",
   "drawings.include": "Incluir no PDF",
   "drawings.add": "Adicionar folha",
+  "drawings.add_all": "Adicionar todas as folhas",
   "drawings.exploded": "Vista explodida",
   "drawings.explode_needs_parts": "A vista explodida requer pelo menos duas peças visíveis.",
   "drawings.no_parts": "Agrupe uma peça em Design para adicionar a folha dela.",

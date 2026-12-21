@@ -81,6 +81,7 @@
   "drawings.missing": "Không tìm thấy chi tiết",
   "drawings.include": "Đưa vào PDF",
   "drawings.add": "Thêm bản vẽ",
+  "drawings.add_all": "Thêm tất cả bản vẽ",
   "drawings.exploded": "Hình chiếu phân rã",
   "drawings.explode_needs_parts": "Hình chiếu phân rã cần ít nhất hai chi tiết hiển thị.",
   "drawings.no_parts": "Nhóm một chi tiết trong phần Thiết kế để thêm bản vẽ chi tiết đó.",

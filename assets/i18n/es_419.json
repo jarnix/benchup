@@ -81,6 +81,7 @@
   "drawings.missing": "Pieza no encontrada",
   "drawings.include": "Incluir en el PDF",
   "drawings.add": "Agregar hoja",
+  "drawings.add_all": "Agregar todas las hojas",
   "drawings.exploded": "Vista explotada",
   "drawings.explode_needs_parts": "La vista explotada requiere al menos dos piezas visibles.",
   "drawings.no_parts": "Agrupa una pieza en Diseño para agregar su hoja.",

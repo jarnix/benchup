@@ -1274,7 +1274,11 @@ fn drawings_add_menu_disables_existing_sheet_sources() {
         .make_object(&BTreeSet::from([edge]), false, "Spare rail")
         .unwrap();
     let edge = h.app.doc.model.add_edge(DVec3::Y, DVec3::Y + 2. * DVec3::X).unwrap();
-    h.app.doc.model.make_object(&BTreeSet::from([edge]), false, "Long rail").unwrap();
+    let long_rail = h.app
+        .doc
+        .model
+        .make_object(&BTreeSet::from([edge]), false, "Long rail")
+        .unwrap();
     h.app.doc.drawings.sheets.extend([
         benchup_core::DrawingSheet {
             exploded: true,
@@ -1293,7 +1297,7 @@ fn drawings_add_menu_disables_existing_sheet_sources() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, tr!("drawings.add")));
     let menu = h.frame(vec![], egui::Modifiers::NONE);
-    let nodes = menu.platform_output.accesskit_update.unwrap().nodes;
+    let nodes = &menu.platform_output.accesskit_update.as_ref().unwrap().nodes;
     let rail = format!("Rail · {}", tr!("common.pieces", count = 2));
     for label in [tr!("drawings.assembly"), tr!("drawings.exploded"), rail.as_str()] {
         assert!(
@@ -1309,6 +1313,28 @@ fn drawings_add_menu_disables_existing_sheet_sources() {
             .any(|(_, node)| node.label() == Some("Long rail") && !node.is_disabled())
     );
     assert!(!nodes.iter().any(|(_, node)| node.label() == Some("Spare rail")));
+
+    h.click(menu_text_position(&menu, tr!("outliner.search_objects")));
+    h.frame(
+        vec![egui::Event::Text("Spare".into())],
+        egui::Modifiers::NONE,
+    );
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&menu, "Long rail").is_none());
+    h.click(menu_text_position(&menu, tr!("drawings.add_all")));
+    let sheets = &h.app.doc.drawings.sheets;
+    assert_eq!(sheets.len(), 4);
+    assert_eq!(sheets[2].title, "Detail");
+    assert!(!sheets[2].included);
+    assert_eq!(sheets[3].object, Some(long_rail));
+
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("drawings.add")));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let nodes = menu.platform_output.accesskit_update.unwrap().nodes;
+    assert!(nodes.iter().any(|(_, node)| {
+        node.label() == Some(tr!("drawings.add_all")) && node.is_disabled()
+    }));
 }
 
 #[test]

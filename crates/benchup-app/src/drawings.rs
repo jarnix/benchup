@@ -460,7 +460,14 @@ impl SectionContents<Section> for Sections<'_> {
                         .sheets
                         .iter()
                         .any(|sheet| !sheet.exploded && sheet.object.is_none());
-                    let has_exploded = set.sheets.iter().any(|sheet| sheet.exploded);
+                    let can_add_exploded = model.objects.len() >= 2
+                        && !set.sheets.iter().any(|sheet| sheet.exploded);
+                    let exploded_sheet = || DrawingSheet {
+                        exploded: true,
+                        views: [false, false, false, true],
+                        dimensions: false,
+                        ..Default::default()
+                    };
                     if ui
                         .add_enabled(!has_assembly, egui::Button::new(tr!("drawings.assembly")))
                         .clicked()
@@ -471,17 +478,12 @@ impl SectionContents<Section> for Sections<'_> {
                     }
                     if ui
                         .add_enabled(
-                            !has_exploded && model.objects.len() >= 2,
+                            can_add_exploded,
                             egui::Button::new(tr!("drawings.exploded")),
                         )
                         .clicked()
                     {
-                        set.sheets.push(DrawingSheet {
-                            exploded: true,
-                            views: [false, false, false, true],
-                            dimensions: false,
-                            ..Default::default()
-                        });
+                        set.sheets.push(exploded_sheet());
                         self.prefs.current = set.sheets.len() - 1;
                         ui.close();
                     }
@@ -492,6 +494,11 @@ impl SectionContents<Section> for Sections<'_> {
                     let groups = self.geometry.part_groups();
                     let existing = part_sheet_representatives(set, groups);
                     let marks = self.geometry.cut_list_marks(self.cut_layout);
+                    let part_title = |representative, name: &str| {
+                        marks
+                            .get(&representative)
+                            .map(|mark| marked_part_name(mark, name))
+                    };
                     sidebar::ListSearch::new(
                         "drawings/add/search", tr!("outliner.search_objects"), &mut self.prefs.filter,
                     ).show(ui);
@@ -508,8 +515,7 @@ impl SectionContents<Section> for Sections<'_> {
                             let mut listed = BTreeSet::new();
                             for obj in model.objects.values().filter(|o| !model.is_hidden(o.id)) {
                                 let representative = groups.representative(obj.id);
-                                let title = marks.get(&representative)
-                                    .map(|mark| marked_part_name(mark, &obj.name));
+                                let title = part_title(representative, &obj.name);
                                 let name = title.as_deref().unwrap_or(&obj.name);
                                 if !term.is_empty() && !name.to_lowercase().contains(&term) {
                                     continue;
@@ -545,6 +551,40 @@ impl SectionContents<Section> for Sections<'_> {
                         "drawings/parts",
                         output.state.clamped_offset(),
                     );
+                    let mut missing_parts = model
+                        .objects
+                        .values()
+                        .filter(|obj| !model.is_hidden(obj.id))
+                        .map(|obj| (groups.representative(obj.id), obj))
+                        .filter(|(representative, _)| !existing.contains(representative))
+                        .peekable();
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            !has_assembly || can_add_exploded || missing_parts.peek().is_some(),
+                            egui::Button::new(tr!("drawings.add_all")),
+                        )
+                        .clicked()
+                    {
+                        if !has_assembly {
+                            set.sheets.push(DrawingSheet::default());
+                        }
+                        if can_add_exploded {
+                            set.sheets.push(exploded_sheet());
+                        }
+                        let mut added = BTreeSet::new();
+                        set.sheets.extend(
+                            missing_parts
+                                .filter(|(representative, _)| added.insert(*representative))
+                                .map(|(representative, obj)| DrawingSheet {
+                                    title: part_title(representative, &obj.name).unwrap_or_default(),
+                                    object: Some(obj.id),
+                                    ..Default::default()
+                                }),
+                        );
+                        self.prefs.current = set.sheets.len() - 1;
+                        ui.close();
+                    }
                 });
             }
             InspectorSide::Right => {

@@ -81,6 +81,7 @@
   "drawings.missing": "Pezzo mancante",
   "drawings.include": "Includi nel PDF",
   "drawings.add": "Aggiungi tavola",
+  "drawings.add_all": "Aggiungi tutte le tavole",
   "drawings.exploded": "Vista esplosa",
   "drawings.explode_needs_parts": "La vista esplosa richiede almeno due pezzi visibili.",
   "drawings.no_parts": "Raggruppa un pezzo in Progettazione per aggiungere la sua tavola.",

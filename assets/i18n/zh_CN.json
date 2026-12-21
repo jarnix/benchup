@@ -81,6 +81,7 @@
   "drawings.missing": "零件缺失",
   "drawings.include": "包含在 PDF 中",
   "drawings.add": "添加图纸",
+  "drawings.add_all": "添加所有图纸",
   "drawings.exploded": "爆炸视图",
   "drawings.explode_needs_parts": "爆炸视图至少需要两个可见零件。",
   "drawings.no_parts": "在设计阶段将零件编组后即可添加其图纸。",

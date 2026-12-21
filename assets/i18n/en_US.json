@@ -81,6 +81,7 @@
   "drawings.missing": "Missing part",
   "drawings.include": "Include in PDF",
   "drawings.add": "Add sheet",
+  "drawings.add_all": "Add all sheets",
   "drawings.exploded": "Exploded view",
   "drawings.explode_needs_parts": "An exploded view needs at least two visible parts.",
   "drawings.no_parts": "Group a part in Design to add its sheet.",
