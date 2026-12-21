@@ -1,12 +1,14 @@
 //! Controls anchored to the current selection's projected bounds.
 use super::*;
-use benchup_core::{MaterialId, StockMaterial, tr};
+use benchup_core::{CameraView, DisplaySettings, MaterialId, StockMaterial, tr};
 use glam::DMat3;
 
 const WIDTH: f32 = 300.;
 const HEIGHT: f32 = 128.;
 const INSET: f32 = 11.;
 const GAP: f32 = 6.;
+const ANCHOR_GAP: f32 = 9.;
+const POINTER_SIZE: f32 = 6.;
 const BUTTON_SIZE: f32 = 24.;
 const DIMENSION_DRAFT: &str = "selection-toolbar-dimension-draft";
 const MIN_EXTENT: f64 = 1e-7;
@@ -26,7 +28,12 @@ pub(super) struct SelectionToolbar {
     selected: BTreeSet<u64>,
     summary: Option<Summary>,
     materials: Vec<MaterialId>,
+    part_bounds: Vec<(u64, Bounds)>,
+    bounds_key: Option<(u64, bool, bool)>,
+    placement: Option<(PlacementFrame, Option<Placement>)>,
 }
+
+type Bounds = (DVec3, DVec3);
 
 struct Summary {
     name: String,
@@ -194,44 +201,185 @@ impl Summary {
             )),
         })
     }
+}
 
-    fn projected_bounds(&self, camera: &Camera, viewport: Rect) -> Rect {
-        // Only the eight cached bounds corners are projected for interactive egui
-        // layout. Scene geometry and the selection highlight stay on the GPU.
-        let view = camera.view(dv(viewport.size()));
-        let (lo, hi) = self.bounds;
-        let mut bounds = Rect::NOTHING;
-        for x in [lo.x, hi.x] {
-            for y in [lo.y, hi.y] {
-                for z in [lo.z, hi.z] {
-                    let point = self.basis * DVec3::new(x, y, z);
-                    if let Some(point) = view.project(point) {
-                        bounds.extend_with(viewport.min + pv(point));
-                    }
+fn projected_bounds((lo, hi): Bounds, basis: DMat3, view: &CameraView, viewport: Rect) -> Rect {
+    // Project only cached bounds corners for egui layout. Scene geometry and
+    // the selection highlight stay on the GPU.
+    let mut bounds = Rect::NOTHING;
+    for x in [lo.x, hi.x] {
+        for y in [lo.y, hi.y] {
+            for z in [lo.z, hi.z] {
+                if let Some(point) = view.project(basis * DVec3::new(x, y, z)) {
+                    bounds.extend_with(viewport.min + pv(point));
                 }
             }
         }
-        bounds
     }
+    bounds.intersect(viewport)
 }
 
-fn card_position(selection: Rect, viewport: Rect, available: Rect, width: f32) -> Option<Pos2> {
-    if !viewport.intersects(selection) || available.height() < HEIGHT {
+fn visible_part_bounds(
+    model: &Model,
+    entities: &renderer::EntityCache,
+    display: &DisplaySettings,
+) -> Vec<(u64, Bounds)> {
+    model
+        .objects
+        .values()
+        .filter_map(|object| {
+            // Bound each object's own geometry so a sparse assembly does not fill
+            // the empty space between its children.
+            let mut points = object
+                .entities
+                .iter()
+                .filter(|&&id| entities.get(id).displayed(display))
+                .flat_map(|id| {
+                    let edge = model
+                        .edges
+                        .get(id)
+                        .into_iter()
+                        .flat_map(|edge| [edge.a, edge.b]);
+                    let face = model
+                        .faces
+                        .get(id)
+                        .into_iter()
+                        .flat_map(|face| face.vertices.iter().copied());
+                    edge.chain(face)
+                })
+                .map(|id| model.vertices[&id].position);
+            let first = points.next()?;
+            let bounds = points.fold((first, first), |(lo, hi), point| {
+                (lo.min(point), hi.max(point))
+            });
+            Some((object.id, bounds))
+        })
+        .collect()
+}
+
+#[derive(PartialEq)]
+struct PlacementFrame {
+    camera: Camera,
+    viewport: Rect,
+    available: Rect,
+    compass: Option<Rect>,
+    section_limits: [Option<f64>; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    position: Pos2,
+    side: Side,
+    selection: Rect,
+}
+
+fn overlap(a: Rect, b: Rect) -> f32 {
+    let intersection = a.intersect(b);
+    intersection.width().max(0.) * intersection.height().max(0.)
+}
+
+fn card_position(
+    selection: Rect,
+    available: Rect,
+    width: f32,
+    compass: Option<Rect>,
+    obstacles: &[Rect],
+) -> Option<Placement> {
+    if selection.is_negative() || !selection.is_finite() || available.height() < HEIGHT {
         return None;
     }
-    let selection = selection.intersect(viewport);
-    let x = (selection.center().x - width * 0.5).clamp(available.left(), available.right() - width);
-    let above = selection.top() - HEIGHT - 9.;
-    let below = selection.bottom() + 9.;
-    let bottom = available.bottom() - HEIGHT;
-    let y = if above >= available.top() {
-        above.min(bottom)
-    } else if below <= bottom {
-        below.max(available.top())
-    } else {
-        bottom
-    };
-    Some(egui::pos2(x, y))
+    let size = egui::vec2(width, HEIGHT);
+    let mut best = None;
+    let mut blocked_depths = Vec::new();
+    for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
+        let (tangent, outward) = match side {
+            Side::Top => (Vec2::X, Vec2::Y),
+            Side::Right => (Vec2::Y, -Vec2::X),
+            Side::Bottom => (Vec2::X, -Vec2::Y),
+            Side::Left => (Vec2::Y, Vec2::X),
+        };
+        let orient = |rect: Rect| {
+            let point = |p: Pos2| egui::pos2(p.to_vec2().dot(tangent), p.to_vec2().dot(outward));
+            Rect::from_two_pos(point(rect.min), point(rect.max))
+        };
+        let half_size = orient(Rect::from_min_size(Pos2::ZERO, size)).size() * 0.5;
+        let limits = orient(available).shrink2(half_size);
+        let target = orient(selection);
+        let aligned = target.center().x;
+        let along = aligned.clamp(limits.left(), limits.right().max(limits.left()));
+        let ideal_depth = target.bottom() + ANCHOR_GAP + half_size.y;
+        let max_depth = limits.bottom().max(limits.top());
+        let near_depth = ideal_depth.clamp(limits.top(), max_depth);
+        let card_at = |depth| {
+            let center = tangent * along + outward * depth;
+            Rect::from_min_size(center.to_pos2() - size * 0.5, size)
+        };
+        let near_card = card_at(near_depth);
+        let covers_part = obstacles.iter().any(|&part| overlap(near_card, part) > 0.);
+        let covers_compass = compass.is_some_and(|compass| overlap(near_card, compass) > 0.);
+
+        // Keep the pointer aligned and move only outward. Each obstacle
+        // that crosses this path blocks an interval of card-center depths.
+        let mut farther_depth = None;
+        if (covers_part || covers_compass) && near_depth < max_depth {
+            blocked_depths.clear();
+            blocked_depths.extend(obstacles.iter().copied().chain(compass).filter_map(|part| {
+                let part = orient(part).expand2(half_size);
+                (part.left() < along
+                    && along < part.right()
+                    && part.bottom() > near_depth
+                    && part.top() < max_depth)
+                    .then_some((part.top(), part.bottom()))
+            }));
+            blocked_depths.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            let mut depth = near_depth;
+            for &(start, end) in &blocked_depths {
+                if start >= depth {
+                    break;
+                }
+                depth = depth.max(end);
+            }
+            if depth <= max_depth {
+                farther_depth = Some(depth);
+            }
+        }
+
+        // If the path never clears, the nearby aligned position remains
+        // available even when it covers another part.
+        for (depth, covers_part) in [(near_depth, covers_part)]
+            .into_iter()
+            .chain(farther_depth.map(|depth| (depth, false)))
+        {
+            let card = card_at(depth);
+            let score = [
+                compass.map_or(0., |compass| overlap(card, compass)),
+                overlap(card, selection),
+                (along - aligned).abs(),
+                if covers_part { 1. } else { 0. },
+                (depth - ideal_depth).abs(),
+            ];
+            let placement = Placement {
+                position: card.min,
+                side,
+                selection,
+            };
+            if score == [0.; 5] {
+                return Some(placement);
+            }
+            if best.is_none_or(|(previous, _)| score < previous) {
+                best = Some((score, placement));
+            }
+        }
+    }
+    best.map(|(_, placement)| placement)
 }
 
 impl BenchUpApp {
@@ -276,13 +424,17 @@ impl BenchUpApp {
             available.max.y = available.bottom().min(rail.top() - GAP);
         }
         let width = available.width().min(WIDTH);
-        if width < 216. {
+        if width < 216. || available.height() < HEIGHT {
             return None;
         }
+        let compass = self
+            .compass_center()
+            .map(|center| Rect::from_center_size(center, Vec2::splat(2. * (COMPASS_RADIUS + GAP))));
 
         let ctx = ui.ctx();
         let revision = self.document_revision(ctx);
         let model = &self.doc.model;
+        let display = &self.doc.display;
         let language = Some(benchup_core::i18n::current_language());
         let toolbar = &mut self.selection_toolbar;
         if toolbar.revision != Some(revision) {
@@ -298,21 +450,51 @@ impl BenchUpApp {
             toolbar.context = model.edit_context;
             toolbar.language = language;
             toolbar.selected.clone_from(&self.selected);
+            toolbar.placement = None;
         }
+        let summary = toolbar.summary.as_ref()?;
+        let bounds_key = (revision, display.hidden_objects, display.hidden_geometry);
+        if toolbar.bounds_key != Some(bounds_key) {
+            toolbar.part_bounds = visible_part_bounds(model, &self.entity_cache, display);
+            toolbar.bounds_key = Some(bounds_key);
+            toolbar.placement = None;
+        }
+        let frame = PlacementFrame {
+            camera: self.doc.camera.clone(),
+            viewport,
+            available,
+            compass,
+            section_limits: display.section_limits(),
+        };
+        if toolbar
+            .placement
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != frame)
+        {
+            let view = frame.camera.view(dv(viewport.size()));
+            let selection = projected_bounds(summary.bounds, summary.basis, &view, viewport);
+            let obstacles: Vec<_> = toolbar
+                .part_bounds
+                .iter()
+                .filter(|(id, _)| !self.entity_cache.in_set(*id, &self.selected))
+                .filter_map(|&(_, (lo, mut hi))| {
+                    for (axis, limit) in frame.section_limits.into_iter().enumerate() {
+                        if let Some(limit) = limit {
+                            hi[axis] = hi[axis].min(limit);
+                        }
+                    }
+                    if lo.cmpgt(hi).any() {
+                        return None;
+                    }
+                    let rect = projected_bounds((lo, hi), DMat3::IDENTITY, &view, viewport);
+                    (!rect.is_negative() && rect.is_finite()).then(|| rect.expand(3.))
+                })
+                .collect();
+            let placement = card_position(selection, available, width, compass, &obstacles);
+            toolbar.placement = Some((frame, placement));
+        }
+        let placement = toolbar.placement.as_ref()?.1?;
         let summary = self.selection_toolbar.summary.as_ref()?;
-        let projected = summary.projected_bounds(&self.doc.camera, viewport);
-        let mut position = card_position(projected, viewport, available, width)?;
-        if let Some(center) = self.compass_center() {
-            let compass = Rect::from_center_size(center, Vec2::splat(2. * (COMPASS_RADIUS + GAP)));
-            let card = Rect::from_min_size(position, egui::vec2(width, HEIGHT));
-            if compass.intersects(card) {
-                if compass.left() - width >= available.left() {
-                    position.x = compass.left() - width;
-                } else if compass.top() - HEIGHT >= available.top() {
-                    position.y = compass.top() - HEIGHT;
-                }
-            }
-        }
         let writable = self.shared_edit_allowed(ctx);
         let units = self.doc.display.units;
         let colors = Palette::for_ui(ui);
@@ -321,7 +503,7 @@ impl BenchUpApp {
         let layer = layer_id();
         egui::Area::new(layer.id)
             .order(layer.order)
-            .fixed_pos(position)
+            .fixed_pos(placement.position)
             .default_size(egui::vec2(width, HEIGHT))
             .constrain(false)
             .movable(false)
@@ -329,7 +511,7 @@ impl BenchUpApp {
             .show(ctx, |ui| {
                 ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
                 let (card, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), Sense::hover());
-                paint_card(ui, card, projected, colors, dark);
+                paint_card(ui, card, placement, colors, dark);
                 let content = card.shrink(INSET);
                 header(ui, content, summary, colors);
                 let mut action = None;
@@ -451,7 +633,41 @@ impl BenchUpApp {
     }
 }
 
-fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark: bool) {
+impl Placement {
+    fn pointer(self, card: Rect, stroke_width: f32) -> Option<[Pos2; 3]> {
+        let (base, outward, clearance) = match self.side {
+            Side::Top => (
+                card.center_top(),
+                -Vec2::Y,
+                card.top() - self.selection.bottom(),
+            ),
+            Side::Right => (
+                card.right_center(),
+                Vec2::X,
+                self.selection.left() - card.right(),
+            ),
+            Side::Bottom => (
+                card.center_bottom(),
+                Vec2::Y,
+                self.selection.top() - card.bottom(),
+            ),
+            Side::Left => (
+                card.left_center(),
+                -Vec2::X,
+                card.left() - self.selection.right(),
+            ),
+        };
+        let tangent = egui::vec2(-outward.y, outward.x) * POINTER_SIZE;
+        let root = base - outward * (stroke_width * 0.5);
+        (clearance >= POINTER_SIZE).then_some([
+            root - tangent,
+            base + outward * POINTER_SIZE,
+            root + tangent,
+        ])
+    }
+}
+
+fn paint_card(ui: &egui::Ui, card: Rect, placement: Placement, colors: Palette, dark: bool) {
     let painter = ui.painter();
     painter.add(
         egui::epaint::Shadow {
@@ -462,37 +678,16 @@ fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark:
         }
         .as_shape(card, 14),
     );
-    let x = projected
-        .intersect(ui.clip_rect())
-        .center()
-        .x
-        .clamp(card.left() + 20., card.right() - 20.);
-    let arrow = if card.bottom() < projected.top() {
-        Some((card.bottom(), 6.))
-    } else if card.top() > projected.bottom() {
-        Some((card.top(), -6.))
-    } else {
-        None
-    };
     let border = Stroke::new(1., colors.border);
-    let Some((y, tip)) = arrow else {
+    let Some(pointer) = placement.pointer(card, border.width) else {
         painter.rect(card, 14, colors.surface, border, egui::StrokeKind::Inside);
         return;
     };
 
     painter.rect_filled(card, 14, colors.surface);
     let edge = card.shrink(border.width / 2.);
-    let pointer_on_top = tip < 0.;
-    let base_y = if pointer_on_top {
-        edge.top()
-    } else {
-        edge.bottom()
-    };
-    let left = egui::pos2(x - 6., base_y);
-    let right = egui::pos2(x + 6., base_y);
-    let point = egui::pos2(x, y + tip);
     painter.add(egui::Shape::convex_polygon(
-        vec![left, point, right],
+        pointer.to_vec(),
         colors.surface,
         Stroke::NONE,
     ));
@@ -500,11 +695,14 @@ fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark:
     // Stroke the rounded card and pointer as one closed outline.
     let radius = 14. - border.width / 2.;
     let mut outline = Vec::with_capacity(39);
-    for (corner, center) in [
-        edge.right_top() + egui::vec2(-radius, radius),
-        edge.right_bottom() + egui::vec2(-radius, -radius),
-        edge.left_bottom() + egui::vec2(radius, -radius),
-        edge.left_top() + egui::vec2(radius, radius),
+    for (corner, (center, next_side)) in [
+        (edge.right_top() + egui::vec2(-radius, radius), Side::Right),
+        (
+            edge.right_bottom() + egui::vec2(-radius, -radius),
+            Side::Bottom,
+        ),
+        (edge.left_bottom() + egui::vec2(radius, -radius), Side::Left),
+        (edge.left_top() + egui::vec2(radius, radius), Side::Top),
     ]
     .into_iter()
     .enumerate()
@@ -513,12 +711,9 @@ fn paint_card(ui: &egui::Ui, card: Rect, projected: Rect, colors: Palette, dark:
             let angle = (corner as f32 - 1. + step as f32 / 8.) * std::f32::consts::FRAC_PI_2;
             outline.push(center + radius * egui::vec2(angle.cos(), angle.sin()));
         }
-        if corner == 1 && !pointer_on_top {
-            outline.extend([right, point, left]);
+        if next_side == placement.side {
+            outline.extend(pointer);
         }
-    }
-    if pointer_on_top {
-        outline.extend([left, point, right]);
     }
     painter.add(egui::Shape::closed_line(outline, border));
 }
@@ -1041,15 +1236,88 @@ mod tests {
 
     #[test]
     fn selection_toolbar_places_the_card_above_or_below_within_the_viewport() {
-        let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(650., 500.));
-        let available = Rect::from_min_max(egui::pos2(8., 45.), egui::pos2(642., 435.));
-        let bottom_right = Rect::from_min_size(egui::pos2(610., 300.), egui::vec2(30., 50.));
-        let position = card_position(bottom_right, viewport, available, WIDTH).unwrap();
-        assert_eq!(position.x + WIDTH, available.right());
-        assert!(position.y + HEIGHT < bottom_right.top());
+        let available = Rect::from_min_max(egui::pos2(8., 45.), egui::pos2(318., 435.));
+        let bottom_right = Rect::from_min_size(egui::pos2(286., 300.), egui::vec2(30., 50.));
+        let above = card_position(bottom_right, available, WIDTH, None, &[]).unwrap();
+        assert_eq!(above.position.x + WIDTH, available.right());
+        assert!(above.position.y + HEIGHT < bottom_right.top());
+        assert_eq!(above.side, Side::Bottom);
+        let card = Rect::from_min_size(above.position, egui::vec2(WIDTH, HEIGHT));
+        assert_eq!(above.pointer(card, 1.).unwrap()[1].x, card.center().x);
         let top_left = Rect::from_min_size(egui::pos2(5., 60.), egui::vec2(30., 50.));
-        let position = card_position(top_left, viewport, available, WIDTH).unwrap();
-        assert_eq!(position.x, available.left());
-        assert!(position.y > top_left.bottom());
+        let below = card_position(top_left, available, WIDTH, None, &[]).unwrap();
+        assert_eq!(below.position.x, available.left());
+        assert!(below.position.y > top_left.bottom());
+        assert_eq!(below.side, Side::Top);
+        let card = Rect::from_min_size(below.position, egui::vec2(WIDTH, HEIGHT));
+        assert_eq!(below.pointer(card, 1.).unwrap()[1].x, card.center().x);
+    }
+
+    #[test]
+    fn selection_toolbar_uses_either_side_when_parts_block_above_and_below() {
+        let rect = |left, top, right, bottom| {
+            Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+        };
+        let available = rect(8., 45., 1092., 455.);
+        let selection = rect(510., 210., 590., 290.);
+        let above = rect(510., 45., 590., 205.);
+        let below = rect(510., 295., 590., 455.);
+        for (blocking_side, pointer_side, tip_x) in [
+            (
+                rect(8., 45., 500., 455.),
+                Side::Left,
+                selection.right() + 3.,
+            ),
+            (
+                rect(600., 45., 1092., 455.),
+                Side::Right,
+                selection.left() - 3.,
+            ),
+        ] {
+            let obstacles = [above, below, blocking_side];
+            let placement = card_position(selection, available, WIDTH, None, &obstacles).unwrap();
+            let card = Rect::from_min_size(placement.position, egui::vec2(WIDTH, HEIGHT));
+            assert_eq!(placement.side, pointer_side);
+            assert!(available.contains_rect(card));
+            assert!(
+                obstacles
+                    .iter()
+                    .all(|obstacle| overlap(card, *obstacle) == 0.)
+            );
+            assert_eq!(
+                placement.pointer(card, 1.).unwrap()[1],
+                egui::pos2(tip_x, card.center().y)
+            );
+        }
+    }
+
+    #[test]
+    fn selection_toolbar_moves_straight_outward_past_overlapping_obstacles() {
+        let available = Rect::from_min_size(Pos2::ZERO, egui::vec2(650., 440.));
+        let selection = Rect::from_min_max(egui::pos2(280., 320.), egui::pos2(370., 410.));
+        let obstacles = [
+            Rect::from_min_max(egui::pos2(150., 170.), egui::pos2(205., 310.)),
+            Rect::from_min_max(egui::pos2(300., 140.), egui::pos2(380., 180.)),
+        ];
+        let placement = card_position(selection, available, WIDTH, None, &obstacles).unwrap();
+        let card = Rect::from_min_size(placement.position, egui::vec2(WIDTH, HEIGHT));
+        assert_eq!(placement.side, Side::Bottom);
+        assert_eq!(card.bottom(), obstacles[1].top());
+        let tip_x = placement.pointer(card, 1.).unwrap()[1].x;
+        assert_eq!(tip_x, card.center().x);
+        assert_eq!(tip_x, selection.center().x);
+    }
+
+    #[test]
+    fn selection_toolbar_stays_near_the_part_when_no_aligned_position_is_clear() {
+        let available = Rect::from_min_size(Pos2::ZERO, egui::vec2(650., 440.));
+        let selection = Rect::from_min_max(egui::pos2(280., 320.), egui::pos2(370., 410.));
+        let obstacle = Rect::from_min_max(egui::pos2(150., 0.), egui::pos2(205., 310.));
+        let placement = card_position(selection, available, WIDTH, None, &[obstacle]).unwrap();
+        let card = Rect::from_min_size(placement.position, egui::vec2(WIDTH, HEIGHT));
+        assert_eq!(placement.side, Side::Bottom);
+        assert_eq!(card.bottom(), selection.top() - ANCHOR_GAP);
+        assert_eq!(card.center().x, selection.center().x);
+        assert!(overlap(card, obstacle) > 0.);
     }
 }
