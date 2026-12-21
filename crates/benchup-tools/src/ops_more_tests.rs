@@ -563,12 +563,11 @@ fn round_five_fixes() {
     let left = board(&mut model, &mut env, "Left", [0., 0., 0.], [18., 300., 600.]);
     let divider = board(&mut model, &mut env, "Divider", [491., 0., 0.], [18., 300., 600.]);
     let shelf = board(&mut model, &mut env, "Shelf", [9., 0., 300.], [482., 300., 18.]);
-    // Reversed on purpose: the side is a, the shelf b.
-    model.add_connection(benchup_core::connections::Connection {
-        members: [left, shelf],
-        entry_face: None,
-        operation: ConnectionOperation::Joinery(JointSettings { kind: JointKind::TongueGroove, depth_axis: 0, width_axis: 2, ..Default::default() }),
-    }).unwrap();
+    let joint = ok(&mut model, &mut env, "add_joint", json!({"a": shelf, "b": left, "kind": "tongue_groove"}))["joint_id"].as_u64().unwrap();
+    // Simulate a reversed joint loaded from an older project.
+    let connection = model.connections.get_mut(&joint).unwrap();
+    connection.members.swap(0, 1);
+    connection.entry_face = None;
     let right = board(&mut model, &mut env, "Right", [982., 0., 0.], [18., 300., 600.]);
     let result = ok(&mut model, &mut env, "change_thickness", json!({"ids": [left, divider, right], "thickness_mm": 19}));
     assert_eq!(result["joint_adjustments"].as_array().unwrap().len(), 1, "{result}");

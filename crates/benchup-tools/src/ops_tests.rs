@@ -581,8 +581,15 @@ fn lease_rolls_back_calls_that_alter_foreign_loose_geometry() {
 fn joined_pair(model: &mut Model, env: &mut ToolEnv) -> (u64, u64, u64) {
     let side = board(model, env, "Side", [0., 0., 0.], [18., 300., 900.]);
     let shelf = board(model, env, "Shelf", [9., 0., 400.], [500., 300., 18.]);
-    let joint = ok(model, env, "add_joint", json!({"a": side, "b": shelf, "kind": "tongue_groove"})).joints[0];
+    let joint = ok(model, env, "add_joint", json!({"a": shelf, "b": side, "kind": "tongue_groove"})).joints[0];
     (side, shelf, joint)
+}
+
+// Older project files can contain joints with the stem as the second member.
+fn reverse_saved_joint(model: &mut Model, joint: u64) {
+    let connection = model.connections.get_mut(&joint).unwrap();
+    connection.members.swap(0, 1);
+    connection.entry_face = None;
 }
 
 #[test]
@@ -591,7 +598,7 @@ fn erasing_a_board_removes_its_joints() {
     let (side, shelf, joint) = joined_pair(&mut model, &mut env);
     let other = board(&mut model, &mut env, "Other", [0., 500., 0.], [18., 300., 900.]);
     let second = board(&mut model, &mut env, "Second", [9., 500., 400.], [500., 300., 18.]);
-    let kept = ok(&mut model, &mut env, "add_joint", json!({"a": other, "b": second, "kind": "tongue_groove"})).joints[0];
+    let kept = ok(&mut model, &mut env, "add_joint", json!({"a": second, "b": other, "kind": "tongue_groove"})).joints[0];
     let outcome = ok(&mut model, &mut env, "erase", json!({"ids": [shelf]}));
     assert_eq!(outcome.result["removed_joints"], json!([joint]));
     assert!(!model.connections.contains_key(&joint));
@@ -825,12 +832,11 @@ fn the_scene_lists_annotations_axes_and_component_definitions() {
 #[test]
 fn check_model_flags_reversed_roles_and_trusts_real_geometry() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
-    let side = board(&mut model, &mut env, "Side", [0., 0., 0.], [18., 300., 900.]);
-    let shelf = board(&mut model, &mut env, "Shelf", [9., 0., 400.], [500., 300., 18.]);
-    // Side as a: the side would carry the tongue.
-    ok(&mut model, &mut env, "add_joint", json!({"a": side, "b": shelf, "kind": "tongue_groove"}));
+    let (_, _, joint) = joined_pair(&mut model, &mut env);
+    reverse_saved_joint(&mut model, joint);
     let check = ok(&mut model, &mut env, "check_model", json!({})).result;
-    assert_eq!(check["issues"][0]["kind"], "joint_roles_reversed", "{check}");
+    assert!(check["issues"].as_array().unwrap().iter().any(|issue| issue["kind"] == "joint_roles_reversed"), "{check}");
+    assert_eq!(check["joints"]["failing"], json!([joint]), "{check}");
     // A notched board around a post: the boxes overlap, the solids do not.
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
     board(&mut model, &mut env, "Post", [0., 0., 0.], [50., 50., 800.]);
@@ -957,7 +963,8 @@ fn flip_joint_swaps_roles_and_keeps_settings() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
     let side = board(&mut model, &mut env, "Side", [0., 0., 0.], [18., 300., 900.]);
     let shelf = board(&mut model, &mut env, "Shelf", [9., 0., 400.], [500., 300., 18.]);
-    let joint = ok(&mut model, &mut env, "add_joint", json!({"a": side, "b": shelf, "kind": "tongue_groove", "params": {"width_ratio": 0.4}})).joints[0];
+    let joint = ok(&mut model, &mut env, "add_joint", json!({"a": shelf, "b": side, "kind": "tongue_groove", "params": {"width_ratio": 0.4}})).joints[0];
+    reverse_saved_joint(&mut model, joint);
     let flipped = ok(&mut model, &mut env, "flip_joint", json!({"ids": [joint]}));
     assert!(flipped.mutated);
     assert_eq!(model.connections[&joint].members, [shelf, side]);
@@ -1050,9 +1057,8 @@ fn the_scene_shows_materials_inherited_from_groups() {
 #[test]
 fn small_conveniences_from_the_last_round() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());
-    let side = board(&mut model, &mut env, "Side", [0., 0., 0.], [18., 300., 900.]);
-    let shelf = board(&mut model, &mut env, "Shelf", [9., 0., 400.], [500., 300., 18.]);
-    let joint = ok(&mut model, &mut env, "add_joint", json!({"a": side, "b": shelf, "kind": "tongue_groove"})).joints[0];
+    let (_, _, joint) = joined_pair(&mut model, &mut env);
+    reverse_saved_joint(&mut model, joint);
     // A single "id" works where a list of ids is expected.
     ok(&mut model, &mut env, "flip_joint", json!({"id": joint}));
     let check = ok(&mut model, &mut env, "check_model", json!({})).result;
