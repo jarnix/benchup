@@ -142,7 +142,7 @@ struct PreviewKey {
     name: String,
     language: benchup_core::i18n::Language,
     units: benchup_core::UnitSettings,
-    exploded: Option<ExplodedSheet>,
+    sheet_info: Option<DrawingSheetInfo>,
 }
 
 #[derive(Default)]
@@ -383,7 +383,8 @@ fn caption(
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) struct ExplodedSheet {
+pub(super) struct DrawingSheetInfo {
+    pub(super) exploded: bool,
     title: String,
     sequence: String,
     designer: String,
@@ -394,15 +395,16 @@ pub(super) struct ExplodedSheet {
 
 #[derive(Default)]
 pub(super) struct SheetDetails {
-    pub(super) exploded: Option<ExplodedSheet>,
+    pub(super) sheet_info: Option<DrawingSheetInfo>,
     pub(super) machining: MachiningNotes,
     pub(super) quantity: Option<usize>,
 }
 
-impl ExplodedSheet {
-    fn for_sheet(set: &DrawingSet, index: usize, model: &Model) -> Option<Self> {
+impl DrawingSheetInfo {
+    fn for_sheet(set: &DrawingSet, index: usize, model: &Model) -> Self {
         let sheet = &set.sheets[index];
-        sheet.exploded.then(|| Self {
+        Self {
+            exploded: sheet.exploded,
             title: title(sheet, model).to_owned(),
             sequence: sheet.assembly_sequence.clone(),
             designer: set.designer.clone(),
@@ -415,7 +417,7 @@ impl ExplodedSheet {
             } else {
                 String::new()
             },
-        })
+        }
     }
 }
 
@@ -1028,7 +1030,7 @@ impl Scene {
         let document = source(self, model, sheet, units)?;
         let machining = MachiningNotes::for_sheet(&self.geometry.stock, &document.model, sheet, units, errors);
         let details = SheetDetails {
-            exploded: ExplodedSheet::for_sheet(set, index, model),
+            sheet_info: Some(DrawingSheetInfo::for_sheet(set, index, &self.geometry.stock)),
             machining,
             quantity: self.geometry.quantity(sheet),
         };
@@ -1275,16 +1277,13 @@ pub(super) struct ExplodedDetailsLayout {
     pub(super) listed: usize,
 }
 
-impl ExplodedSheet {
+impl DrawingSheetInfo {
     fn steps(&self) -> impl Iterator<Item = &str> {
         self.sequence.lines().map(str::trim).filter(|line| !line.is_empty())
     }
 
     pub(super) fn layout(&self, size: Vec2, part_count: usize) -> ExplodedDetailsLayout {
-        let title = Rect::from_min_max(
-            egui::pos2(16., size.y - 112.),
-            egui::pos2(size.x - 16., size.y - 16.),
-        );
+        let title = Self::title_rect(size);
         let steps = self.steps().count();
         let reserve = if steps == 0 {
             0.
@@ -1298,7 +1297,7 @@ impl ExplodedSheet {
         let listed = listed_parts(bom, part_count);
         let rows = 1 + listed + usize::from(listed < part_count);
         let sequence = Rect::from_min_max(
-            egui::pos2(title.left(), bom.top() + PARTS_HEADING + PARTS_ROW * rows as f32 + 16.),
+            egui::pos2(16., bom.top() + PARTS_HEADING + PARTS_ROW * rows as f32 + 16.),
             egui::pos2(title.right(), title.top() - 12.),
         );
         ExplodedDetailsLayout { bom, sequence, title, listed }
@@ -1365,7 +1364,17 @@ impl ExplodedSheet {
         }
     }
 
-    fn paint_title_block(
+    pub(super) const TITLE_BAND_HEIGHT: f32 = 112.;
+
+    pub(super) fn title_rect(size: Vec2) -> Rect {
+        let right = size.x - 16.;
+        Rect::from_min_max(
+            egui::pos2((right - 310.).max(16.), size.y - Self::TITLE_BAND_HEIGHT),
+            egui::pos2(right, size.y - 16.),
+        )
+    }
+
+    pub(super) fn paint_title_block(
         &self,
         ui: &egui::Ui,
         rect: Rect,
@@ -1850,7 +1859,7 @@ impl BenchUpApp {
         let sheet = &self.doc.drawings.sheets[index];
         let settings = settings(sheet, prefs);
         let units = drawing_units(&self.doc, prefs);
-        let exploded = ExplodedSheet::for_sheet(&self.doc.drawings, index, &scene.geometry.stock);
+        let sheet_info = Some(DrawingSheetInfo::for_sheet(&self.doc.drawings, index, &scene.geometry.stock));
         let key = PreviewKey {
             revision,
             settings: settings.clone(),
@@ -1862,7 +1871,7 @@ impl BenchUpApp {
             name: self.doc.name.clone(),
             language,
             units,
-            exploded,
+            sheet_info,
         };
         if self.drawings.key.as_ref() != Some(&key) {
             self.drawings.clear_preview();
@@ -2278,7 +2287,16 @@ mod tests {
             revision: "B".into(),
             ..Default::default()
         };
-        let details = ExplodedSheet::for_sheet(&set, 2, &Model::default()).unwrap();
+        let regular = DrawingSheetInfo::for_sheet(&set, 1, &Model::default());
+        assert!(!regular.exploded);
+        assert_eq!(regular.page, "1 / 2");
+        assert_eq!(regular.revision, "B");
+        let page = egui::vec2(900., 600.);
+        let block = DrawingSheetInfo::title_rect(page);
+        assert_eq!(block.right_bottom(), egui::pos2(884., 584.));
+        assert_eq!(block.size(), egui::vec2(310., 96.));
+
+        let details = DrawingSheetInfo::for_sheet(&set, 2, &Model::default());
         assert_eq!(details.page, "2 / 2");
         assert_eq!(details.title, "Frame assembly");
         assert_eq!(details.designer, "Léa");

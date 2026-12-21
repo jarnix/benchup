@@ -684,7 +684,8 @@ impl Capture {
         let current = doc.camera.clone();
         let units = doc.display.units;
         let selected = settings.selected();
-        let exploded = details.exploded.as_ref();
+        let sheet_info = details.sheet_info.as_ref();
+        let exploded = sheet_info.filter(|info| info.exploded);
         let machining = !details.machining.is_empty();
         let view_directions: Vec<_> = if machining {
             selected.iter().map(|&view| {
@@ -725,13 +726,22 @@ impl Capture {
             let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
             screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
         });
-        let panel = (exploded.is_some() || machining).then(|| {
+        let title_band = sheet_info.filter(|info| !info.exploded).map_or(0, |_| {
+            (drawings::DrawingSheetInfo::TITLE_BAND_HEIGHT * scale).ceil() as u32
+        });
+        let panel = (exploded.is_some() || machining || title_band > 0).then(|| {
             let [w, h] = page_size;
             if exploded.is_some() && settings.landscape {
                 let split = w * 67 / 100;
                 ([split, 0], [w - split, h])
             } else {
-                let split = if machining { h * 65 / 100 } else { h / 2 };
+                let split = if machining {
+                    (h - title_band) * 65 / 100
+                } else if title_band > 0 {
+                    h - title_band
+                } else {
+                    h / 2
+                };
                 ([0, split], [w, h - split])
             }
         });
@@ -757,7 +767,7 @@ impl Capture {
             .chain(panel.map(|_| None))
             .enumerate()
         {
-            let size = if let Some((offset, panel_size)) = panel {
+            let size = if let Some((offset, panel_size)) = panel.filter(|_| !shop_sheet || view.is_none()) {
                 let (offset, size) = if view.is_some() {
                     let w = if offset[0] > 0 { offset[0] } else { page_size[0] };
                     let h = if offset[1] > 0 { offset[1] } else { page_size[1] };
@@ -769,7 +779,8 @@ impl Capture {
                 sheet_offsets.push(offset);
                 size
             } else if shop_sheet {
-                let [w, h] = page_size;
+                let [w, page_height] = page_size;
+                let h = page_height - title_band;
                 let column = w * 55 / 100;
                 let split = column * 65 / 100;
                 let middle = h / 2;
@@ -847,8 +858,20 @@ impl Capture {
                     let Some((view, camera)) = view.zip(camera.as_ref()) else {
                         if let Some((details, layout)) = exploded.zip(exploded_layout.as_ref()) {
                             details.paint(ui, layout, &parts, &project_name, units, denominator);
-                        } else if machining {
-                            details.machining.paint(ui, rect);
+                        } else {
+                            if machining {
+                                let mut notes = rect;
+                                if sheet_info.is_some() {
+                                    notes.max.y = drawings::DrawingSheetInfo::title_rect(logical).top();
+                                }
+                                details.machining.paint(ui, notes);
+                            }
+                            if let Some(info) = sheet_info {
+                                info.paint_title_block(
+                                    ui, drawings::DrawingSheetInfo::title_rect(logical),
+                                    &project_name, units, denominator,
+                                );
+                            }
                         }
                         return;
                     };
