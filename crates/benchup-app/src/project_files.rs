@@ -546,11 +546,9 @@ pub fn import(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn import_path(path: PathBuf, model: benchup_core::Model, extension: &str) -> Result<Outcome, String> {
-    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len()
-        > crate::interchange::MAX_SKP_BYTES as u64
-    {
-        return Err(tr!("project_files.geometry_import_is_limited_to_64_mib_per").into());
-    }
+    crate::interchange::check_import_size(
+        std::fs::metadata(&path).map_err(|e| e.to_string())?.len(),
+    )?;
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let name = path
         .file_stem()
@@ -589,8 +587,8 @@ pub fn import(
             .pick_file()
             .await
         {
-            if file.inner().size() > crate::interchange::MAX_SKP_BYTES as f64 {
-                Err(tr!("project_files.geometry_import_is_limited_to_64_mib_per").into())
+            if let Err(error) = crate::interchange::check_import_size(file.inner().size() as u64) {
+                Err(error)
             } else {
                 match wasm_bindgen_futures::JsFuture::from(file.inner().array_buffer()).await {
                     Ok(buffer) => {
@@ -638,9 +636,7 @@ pub fn open_start_drop(ctx: &eframe::egui::Context, file: eframe::egui::DroppedF
                 let identity = format!("{}:{}:{}", name, web.size(), web.last_modified());
                 return Ok(Outcome::BrowserOpened(Box::new(doc), name.into_owned(), identity, thumbnail(&bytes)));
             }
-            if web.size() > crate::interchange::MAX_SKP_BYTES as f64 {
-                return Err(tr!("project_files.geometry_import_is_limited_to_64_mib_per").into());
-            }
+            crate::interchange::check_import_size(web.size() as u64)?;
             let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
             import_browser_bytes(&file.bytes_async().await?, &name, &extension, model).await
         }.await;
