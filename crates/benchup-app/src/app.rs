@@ -4431,7 +4431,6 @@ impl BenchUpApp {
                         }
                         ui.add(egui::Separator::default().vertical().spacing(12.));
                     }
-                    self.agent_status_chip(ui);
                     #[cfg(not(target_arch = "wasm32"))]
                     if self.project.start_open {
                         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -4503,6 +4502,7 @@ impl BenchUpApp {
                             ctx.request_repaint();
                         }
                     });
+                    self.agent_status_chip(ui);
                     let mut section_gap = ui.available_rect_before_wrap();
                     let section_padding = ui.spacing().item_spacing.x;
                     let left_end = ui

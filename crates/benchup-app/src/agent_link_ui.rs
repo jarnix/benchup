@@ -212,6 +212,7 @@ impl BenchUpApp {
         if !self.general_settings.agent.enabled || !self.agent_link.connected() {
             return;
         }
+        ui.add_space(8.);
         let colors = Palette::for_ui(ui);
         let now = super::clock();
         let client = self.agent_link.client_name().map(str::to_owned);
