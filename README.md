@@ -58,11 +58,9 @@ Cutting plans and labels can cover selected parts or all visible parts in the pr
 
 ## Create with your AI agent
 
-Ask your AI coding agent to build a model in BenchUp: “Use benchup to create a small bookshelf.” With the BenchUp command-line tool installed, agents such as Codex, Claude Code, and Cursor can create and edit `.bup` projects, add boards and joints, check the model, and generate previews. Open the result in BenchUp to inspect it and keep editing.
+Ask your AI coding agent to create or edit a model in BenchUp. With the BenchUp command-line tool installed, agents such as Codex, Claude Code, and Cursor can edit `.bup` files or work live in the project open in BenchUp.
 
-![An AI agent using the BenchUp CLI to create a small bookshelf, shown in the editor with dimensions and joints alongside the agent's completion message](assets/screenshots/ai-agent-bookshelf.jpg)
-
-The example above is a 600 × 300 × 900 mm birch plywood bookshelf with three compartments and a recessed base. The agent reports that all 12 joints passed validation.
+![Codex connected to the BenchUp editor, inspecting a loft-bed model before adding a desk underneath](assets/screenshots/ai-agent-loft-bed.jpg)
 
 Start with the [CLI installation and setup](docs/cli.md), then have your agent read `benchup guide` for modeling conventions and woodworking recipes. The same tools are also available through the CLI's MCP server for agents that support MCP.
 
