@@ -232,21 +232,21 @@ fn material_color(input: FaceOutput) -> @location(0) vec4<f32> {
 }
 // Offset depth only across the actual incident face, never its extension past
 // a silhouette. Using homogeneous planes also works at near-plane crossings.
-fn face_depth_offset(a: vec3<f32>, normal: vec3<f32>, inward: vec3<f32>, clip: vec4<f32>, offset: vec2<f32>, face: u32) -> vec2<f32> {
-    if dot(normal,normal) == 0.0 { return vec2<f32>(0.0,0.0); }
-    if (camera.interaction.w&2u)!=0u && (camera.interaction.w&4u)==0u && (slot_state(face)&64u)!=0u {return vec2<f32>(0.0,0.0);}
+fn face_depth_offset(a: vec3<f32>, normal: vec3<f32>, inward: vec3<f32>, clip: vec4<f32>, offset: vec2<f32>, face: u32) -> f32 {
+    if dot(normal,normal) == 0.0 { return 0.0; }
+    if (camera.interaction.w&2u)!=0u && (camera.interaction.w&4u)==0u && (slot_state(face)&64u)!=0u {return 0.0;}
     let delta = camera.matrix * vec4<f32>(inward,0.0);
     let direction = delta.xy * clip.w - clip.xy * delta.w;
-    if dot(direction,offset) < -0.0000001 { return vec2<f32>(0.0,0.0); }
+    if dot(direction,offset) < -0.0000001 { return 0.0; }
     let plane = camera.plane_matrix * vec4<f32>(normal,-dot(normal,a));
-    if abs(plane.z) < 0.0000000001 { return vec2<f32>(0.0,0.0); }
+    if abs(plane.z) < 0.0000000001 { return 0.0; }
     let depth_offset = -dot(plane.xy, offset) / plane.z;
     // The face and its ink strip snap independently to the rasterizer's
     // subpixel grid. Account for that screen-space error on the incident
     // plane; hidden_center still tests the original, unbiased centerline.
     let ndc_per_pixel = 2.0 / (camera.viewport.xy * camera.viewport.z);
     let raster_error = dot(abs(plane.xy / plane.z), ndc_per_pixel) / 128.0;
-    return vec2<f32>(depth_offset - raster_error, 1.0);
+    return min(0.0, depth_offset - raster_error);
 }
 @vertex
 fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
@@ -323,22 +323,11 @@ fn edge_vertex(@location(0) world_a: vec3<f32>, @location(1) world_b: vec3<f32>,
     let offset = normal * radius * selector.y * vec2<f32>(2.0,-2.0) / camera.viewport.xy;
     let first = face_depth_offset(transformed_a,normal0/factors,inward0*factors,clip,offset,faces.x);
     let second = face_depth_offset(transformed_a,normal1/factors,inward1*factors,clip,offset,faces.y);
-    var depth_offset = 0.0;
-    if first.y > 0.0 { depth_offset = first.x; }
-    if second.y > 0.0 {
-        depth_offset = second.x;
-        if first.y > 0.0 { depth_offset = min(first.x,second.x); }
-    }
     let third = face_depth_offset(transformed_a,normal2/factors,inward2*factors,clip,offset,faces.z);
     let fourth = face_depth_offset(transformed_a,normal3/factors,inward3*factors,clip,offset,faces.w);
-    var bounded = first.y + second.y > 0.0;
-    for(var i = 0u; i < 2u; i++) {
-        let candidate = select(third,fourth,i == 1u);
-        if candidate.y > 0.0 {
-            depth_offset = select(candidate.x,min(depth_offset,candidate.x),bounded);
-            bounded = true;
-        }
-    }
+    // Keep each half of the stroke at least as near as the centerline.
+    // Receding incident planes can otherwise push ink behind visible geometry.
+    let depth_offset = min(min(first, second), min(third, fourth));
     let depth = clamp(clip.z/clip.w + depth_offset,0.0,1.0);
     let biased = bitcast<f32>(bitcast<u32>(depth) - min(1u,bitcast<u32>(depth)));
     output.position = vec4<f32>(clip.xy + offset * clip.w,biased * clip.w,clip.w);
