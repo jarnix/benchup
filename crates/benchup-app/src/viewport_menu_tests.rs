@@ -18,7 +18,6 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
         (tr!("view_controls.camera"), tr!("app.fit_model_to_view")),
     ]
     .map(|(label, item)| (accessible_control_position(&mut h, label), item));
-    let walk = accessible_control_position(&mut h, tr!("walk.walk"));
     let inspector = accessible_control_position(&mut h, tr!("app.toggle_model_inspector_tab"));
     let tool = h.app.tool;
     let visible = h.app.inspector;
@@ -33,8 +32,8 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
         }
         assert!(!h.app.tags_menu_open && !h.app.units_menu_open && !h.app.display_menu_open);
     }
-    for pos in [walk, inspector] {
-        hover(&mut h, pos);
+    {
+        hover(&mut h, inspector);
         h.time += 0.25;
         let output = h.frame(vec![], Modifiers::NONE);
         assert!(

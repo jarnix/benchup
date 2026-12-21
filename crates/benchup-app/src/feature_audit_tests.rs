@@ -44,6 +44,7 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
                 "grid_infinite" => "grid_infinite",
                 "guides" => "guides",
                 "dimensions" => "dimensions",
+                "drawing_part_indicators" => "drawing_part_indicators",
                 "hidden_geometry" => "hidden_geometry",
                 "hidden_objects" => "hidden_objects",
                 "group_emphasis" => "group_emphasis",
@@ -230,6 +231,7 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             app.doc.display.section_cuts = true
         }
         "profile_width" => app.doc.display.profiles = true,
+        "drawing_part_indicators" => app.main_section = MainSection::Drawings,
         "shadow_antialiasing" | "shadow_darkness" | "sun_angle" | "sun_elevation" => {
             app.doc.display.shadows = true;
             // Shadows only fall on model faces. A receiving floor makes sun

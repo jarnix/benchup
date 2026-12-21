@@ -247,7 +247,7 @@ fn section_views_open_legacy_joinery_with_a_separate_starting_view_for_shaping()
 }
 
 #[test]
-fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
+fn workspace_selections_restore_except_in_the_project_wide_estimate() {
     let ctx = egui::Context::default();
     let mut doc = Document::default();
     crate::test_ui::add_part(&mut doc.model);
@@ -263,7 +263,8 @@ fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
     }
     for &(section, id) in sections.iter().rev() {
         app.switch_main_section(section, &ctx);
-        assert_eq!(app.selected, BTreeSet::from([id]), "{section:?}");
+        let expected = if section == MainSection::Estimate { BTreeSet::new() } else { BTreeSet::from([id]) };
+        assert_eq!(app.selected, expected, "{section:?}");
     }
     app.selected.clear();
     app.doc.model.hidden.insert(sections[1].1);
@@ -272,7 +273,7 @@ fn every_section_remembers_its_own_selection_and_discards_stale_parts() {
         app.switch_main_section(section, &ctx);
         assert!(app.selected.is_empty(), "{section:?}");
     }
-    let &(report, id) = sections.last().unwrap();
+    let &(report, id) = sections.iter().find(|(section, _)| *section == MainSection::Drawings).unwrap();
     app.switch_main_section(report, &ctx);
     assert_eq!(app.selected, BTreeSet::from([id]));
     app.replace_project(Document::default(), None, &ctx);

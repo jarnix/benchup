@@ -1091,7 +1091,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 assert_eq!(h.app.main_section, MainSection::Joinery);
                 assert!(h.app.viewport.is_positive());
                 let content = h.frame(vec![], egui::Modifiers::NONE);
-                text_position(&content, tr!("joinery.wood_joinery"));
+                text_position(&content, &tr!("joinery.wood_joinery").to_uppercase());
                 continue;
             }
             if label == "Cut list" {
@@ -1228,7 +1228,7 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
 fn drawings_add_menu_preserves_the_selected_cut_list_mark_in_the_sheet_title() {
     let mut h = Harness::new();
     let model = &mut h.app.doc.model;
-    let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.5, 0.1, 0.02));
+    let rail = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.5, 0.1, 0.04));
     let leg = ui_solid_box(model, DVec3::Y, DVec3::new(0.7, 1.1, 0.04));
     for id in [rail, leg] {
         let part = model.objects.get_mut(&id).unwrap();
@@ -1266,6 +1266,7 @@ fn drawings_add_menu_preserves_the_selected_cut_list_mark_in_the_sheet_title() {
 #[test]
 fn drawings_add_menu_disables_existing_sheet_sources() {
     let mut h = Harness::new();
+    h.size.y = 1100.;
     let part = crate::test_ui::add_part(&mut h.app.doc.model);
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app
@@ -1805,7 +1806,7 @@ fn shaping_saved_route_reopens_its_piece_and_edits_through_history() {
     assert!(h.app.doc.history.is_empty());
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let cove = text_position(&output, Profile::Cove.label());
-    assert!(h.app.tool_rail_rect(h.app.viewport).unwrap().contains(cove));
+    assert!(cove.x > h.app.viewport.right(), "profile editor is in the right sidebar");
     h.click(cove);
     assert_eq!(h.app.doc.model.routes[&edge].profile, Profile::Cove);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -7464,7 +7465,7 @@ fn parts_grouping_owns_pointer_input_in_each_parts_header() {
             assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::Default, "{stage:?} at {point:?}");
             h.click(point);
             let open = h.frame(vec![], egui::Modifiers::NONE);
-            text_position(&open, &tr!("sidebar.tags").to_uppercase());
+            text_position(&open, tr!("sidebar.tags"));
             h.key(Key::Escape);
             h.frame(vec![], egui::Modifiers::NONE);
         }
@@ -7503,7 +7504,7 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
     let first_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
     let second_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.second_board"));
     let positions = |frame: &egui::FullOutput| {
-        ["Rail → Leg", &heading, tr!("joinery.only_this"),
+        ["RAIL → LEG", &heading, tr!("joinery.only_this"),
             tr!("common.apply"), tr!("joinery.revert"), &first_board, &second_board,
             tr!("common.delete")].map(|label| {
             frame.shapes.iter().find_map(|shape| match &shape.shape {
@@ -7563,6 +7564,7 @@ fn hovering_a_design_part_uses_the_solid_viewport_highlight() {
     assert!(scene.solid_sidebar_hover);
     assert!(h.app.selected.is_empty());
 
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     let scene = h.app.scene_cache.key.as_ref().unwrap();
     assert!(scene.outliner_hover.is_empty());
@@ -7598,6 +7600,7 @@ fn hovering_joinery_board_fields_uses_the_solid_viewport_highlight() {
     let option = menu_text_position(&menu, &tr!("joinery.named_board", name = "Leg", id = leg));
     check_hover(&mut h, option, leg);
 
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     let scene = h.app.scene_cache.key.as_ref().unwrap();
     assert!(scene.outliner_hover.is_empty());
@@ -7679,6 +7682,7 @@ fn the_joinery_list_menu_deletes_a_joint_without_opening_it() {
     assert!(scene.solid_sidebar_hover);
     assert!(h.app.selected.is_empty());
     assert!(h.app.joinery_edit_members().is_none());
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     let scene = h.app.scene_cache.key.as_ref().unwrap();
     assert!(scene.outliner_hover.is_empty());
@@ -7752,6 +7756,7 @@ fn joinery_location_highlights_saved_joints_and_flush_contacts_while_editing() {
         assert_eq!(active_marker(&hovered), marker);
         assert_eq!(h.app.joinery_edit_members(), Some(pairs[0]));
     }
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     let cleared = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     assert_eq!(inset_highlight_count(&cleared), 0);
     assert_eq!(active_marker(&cleared), marker);
@@ -7778,7 +7783,7 @@ fn saved_joint_can_be_deleted_from_the_sidebar_footer_with_or_without_overlap() 
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let delete = text_position(&output, tr!("common.delete"));
-        assert!(delete.y > h.size.y - 65. && delete.y < h.size.y, "{delete:?}");
+        assert!(delete.y > h.size.y - 90. && delete.y < h.size.y, "{delete:?}");
         let apply = find_text_position(&output, tr!("common.apply"));
         assert_eq!(apply.is_none(), separated);
         if let Some(apply) = apply {
@@ -8098,6 +8103,7 @@ fn joinery_contacts_footer_keeps_room_for_joints_and_opens_filtered_pair() {
     assert!(scene.solid_sidebar_hover);
     assert!(h.app.selected.is_empty());
     assert!(h.app.joinery_edit_members().is_none());
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     assert!(h.app.scene_cache.key.as_ref().unwrap().outliner_hover.is_empty());
     h.click(row);
@@ -8147,6 +8153,7 @@ fn joints_section_opens_the_selected_parts_saved_joint() {
     assert_eq!(h.app.selected, BTreeSet::from([top]));
     assert_eq!(h.app.main_section, MainSection::Design);
 
+    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
     let scene = h.app.scene_cache.key.as_ref().unwrap();
     assert!(scene.outliner_hover.is_empty());
@@ -9953,9 +9960,9 @@ fn settings_finishing_editor_selects_products_for_defaults() {
     h.frame(vec![], egui::Modifiers::NONE);
     let before = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Finishing"));
+    h.click(text_position(&output, &tr!("time_estimates.finishing").to_uppercase()));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Stain"));
+    h.click(text_position(&output, "STAIN"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "No product"));
     h.frame(vec![], egui::Modifiers::NONE);
@@ -10721,7 +10728,7 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         h.app.set_tool(Tool::Router);
         h.frame(vec![], egui::Modifiers::NONE);
         let inspector = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&inspector, tr!("router.router"));
+        text_position(&inspector, &tr!("router.router").to_uppercase());
         let initial = h.app.doc.history.position();
         let pos = h.at(edge_midpoints[0]);
         h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);

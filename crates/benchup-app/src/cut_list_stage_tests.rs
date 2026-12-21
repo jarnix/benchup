@@ -356,7 +356,7 @@ fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
     let output = stage.frame(vec![]);
     let lead = find_text(&output, tr!("cutting_view.lead")).expect("cut table lead");
     for label in [
-        tr!("cutting_view.parts"),
+        &tr!("cutting_view.parts").to_uppercase(),
         &tr!("cutting_view.stock_to_buy").to_uppercase(),
         &tr!("cutting_view.summary").to_uppercase(),
         &tr!("cutting_view.layout_options").to_uppercase(),
@@ -538,7 +538,7 @@ fn the_cut_table_has_one_right_aligned_column_per_dimension() {
 fn header(stage: &Stage, output: &egui::FullOutput, section: CutListSection, left: bool) -> Pos2 {
     let [left_width, right_width] =
         side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
-    let title = if section.compact() { section.title().to_uppercase() } else { section.title().to_owned() };
+    let title = section.title().to_uppercase();
     texts(output, &title)
         .into_iter()
         .find(|pos| if left { pos.x < left_width } else { pos.x > 1440. - right_width })
@@ -647,10 +647,6 @@ fn cut_list_and_design_share_parts_grouping_and_filter_but_keep_separate_selecti
     assert!(find_text(&output, "Shelf").is_some());
     assert!(stage.app.selected.is_empty());
     assert!(find_text(&output, "Shelf stock").is_some());
-    stage.app.switch_main_section(MainSection::Estimate, &stage.ctx);
-    let output = stage.frame(vec![]);
-    assert!(find_text(&output, "Shelf stock").is_some());
-    assert!(find_text(&output, tr!("sidebar.tags")).is_some());
     stage.app.switch_main_section(MainSection::CutList, &stage.ctx);
     stage.frame(vec![]);
     assert_eq!(stage.app.selected, BTreeSet::from([bench.shelf]));

@@ -1994,6 +1994,7 @@ mod tests {
             .routes
             .insert(edge, benchup_core::router::Settings::default());
         let mut app = BenchUpApp::with_document(doc, None, true);
+        app.project.modified = false;
         app.estimate_quote = true;
         let frame = |app: &mut BenchUpApp, events| {
             ctx.run_test_ui(

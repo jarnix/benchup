@@ -2416,6 +2416,8 @@ mod tests {
         app.open_saved_joint(id, &ctx);
         render_editor(&mut app);
         assert!(app.joinery_dialog.preview.is_none());
+        let revision = app.document_revision(&ctx);
+        app.inspect_joint(revision);
         assert_eq!(app.active_defect(members).map(|defect| defect.fault),
             Some(benchup_core::joinery::JointFault::InvalidCut));
         assert_eq!(app.doc.model.evaluate_joinery().errors,
