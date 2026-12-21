@@ -266,59 +266,11 @@ impl BenchUpApp {
         } else {
             self.joinery_dialog.preview = None;
         }
-        let valid = self
-            .joinery_dialog
-            .preview
-            .as_ref()
-            .is_some_and(|p| p.result.is_ok());
         palette::group_separator(ui);
         ui.control_checkbox(
             &mut self.doc.display.joinery_preview,
             tr!("joinery.preview_cuts"),
         );
-        palette::group_separator(ui);
-        ui.label(
-            RichText::new(tr!("joinery.checks").to_uppercase())
-                .small()
-                .weak()
-                .strong(),
-        );
-        let fault = self.inspect_joint(revision);
-        if fault.is_some() {
-            warning(ui, self.defect_message());
-        } else if valid {
-            ui.text_weak(tr!("joinery.geometry_valid"));
-        }
-        if let Some(Preview {
-            result: Err(error), ..
-        }) = &self.joinery_dialog.preview
-        {
-            warning(ui, error);
-        } else if !dirty {
-            self.joinery_dialog.diagnostics.update_for_revision(
-                &self.doc.model,
-                Some(&mut self.joinery_geometry),
-                revision,
-            );
-            if fault.is_none() && !self
-                .joinery_dialog
-                .diagnostics
-                .errors
-                .iter()
-                .any(|(key, _)| *key == id)
-            {
-                ui.text_weak(tr!("joinery.geometry_valid"));
-            }
-            for (_, error) in self
-                .joinery_dialog
-                .diagnostics
-                .errors
-                .iter()
-                .filter(|(key, _)| *key == id)
-            {
-                warning(ui, error);
-            }
-        }
         if let Some(stock) = self
             .joinery_dialog
             .orientations
