@@ -1,7 +1,5 @@
 # BenchUp
 
-![BenchUp editor screenshot](assets/screenshots/benchup.jpg?v=2026-11-15)
-
 [![Try BenchUp in your browser](https://img.shields.io/badge/Try_BenchUp_in_your_browser-d63b32?style=for-the-badge)](https://zerobuck3d.github.io/benchup/play/)
 
 ## Download for desktop
@@ -14,47 +12,45 @@
 
 A free, open-source 3D modeling app for woodworking and furniture design, written in Rust. Plan individual boards, wood joints, and complete assemblies with exact measurements before heading to the workshop. The same editor runs as a native Windows, macOS, or Linux application and in a desktop browser through WebAssembly.
 
-The workspace includes Select, Line, Rectangle, Circle, Polygon, Freehand, Extrude, Scale, Offset, Move, Rotate, Paint, Measure, Protractor, Dimensions, a Union flyout, Router, Erase, and Orbit, automatic geometry snapping, filled planar faces, measured lines, full-enclosure box selection, groups and components, a right-click object menu, geometry clipboard, undo/redo, local autosave, and portable `.bup` project files, with support for legacy `.k3d` and `.ketchup` projects. It starts with an empty model. File → Import/Export adds SketchUp `.skp` import and Wavefront `.obj` export. Mobile and cloud storage are outside this version.
+The workspace opens to an empty model. It includes a geometry clipboard, undo/redo, local autosave, and portable `.bup` project files, with support for legacy `.k3d` and `.ketchup` projects. File → Import/Export adds SketchUp `.skp` import and Wavefront `.obj` export. Mobile and cloud storage are outside this version.
 
-## Woodworking features
+## Design, Joinery, and Shaping
 
-Model shelves, tables, cabinets, workbenches, and other furniture with precisely sized parts. Use groups, reusable components, and tags to keep the assembly organized, then inspect dimensions and fit from any angle. Measure three points with Protractor to place a persistent angle dimension automatically. The arc and label are saved in the project and follow attached geometry.
+### Design
 
-### Wood joinery
+Model shelves, tables, cabinets, workbenches, and other furniture with precisely sized parts. Sketch lines and shapes, turn faces into solids with Extrude, and use snapping and dimensions to control the fit. Organize the assembly with groups, reusable components, and tags. Measure three points with Protractor to place an angle dimension that follows the attached geometry.
 
-Create mortise-and-tenon, half-lap, tongue-and-groove, rabbet, dovetail, finger, Lamello/biscuit, Domino/loose-tenon, groove, and groove-and-loose-tongue joints between boards, including angled connections. Adjust joint dimensions and clearance with live previews. Dynamic joints update automatically when either board moves. Inspect machining diagnostics and cut guides, and trim excess material past a joint while keeping the original boards editable. Biscuit and Domino pockets have adjustable width, thickness, insertion depth, and count; continuous grooves have adjustable thickness and depth. Position boards with a shared volume: the new pocket joints meet halfway through it. Loose inserts are separate parts and are not generated.
+Assign wood stock, set grain direction, and preview procedural grain and the appearance of sanding and finishing steps on the full model. Set wood colors and product appearance in the material catalog, then adjust the recipe for each part.
 
-![Dovetail joint between two selected boards, with joint types, tail width, pin width, angle, and clearance controls](assets/screenshots/wood-joinery-dovetail.jpg)
+![BenchUp editor screenshot](assets/screenshots/benchup.jpg)
 
-### Procedural wood material
+### Joinery
 
-Set the grain direction on groups and components and show grain-direction guides directly on the model. Review how the grain runs across each board and through the full assembly before building. Grain orientation is saved with the project and follows the parts when they rotate.
+Create mortise-and-tenon, half-lap, dovetail, finger, dowel, pocket screw, biscuit, and loose-tenon joints, along with rabbets, grooves, and tongue-and-groove joints. Inspect an exploded view of the connection, adjust dimensions with live previews, and apply changes to one joint or to matching joints. Dynamic joints update automatically when either board moves.
 
-In the Materials face style, parts with assigned wood stock show procedural grain and the result of their sanding and finishing steps. Set the wood color and product appearance in the material catalog, then adjust the recipe and appearance overrides in the part's inspector. Work rates and drying times affect estimates only. Explicit face colors and Color by Tag take precedence over the finish preview.
+![Joinery showing an exploded mortise-and-tenon joint between the armchair’s seat rail and front leg](assets/screenshots/joinery.jpg)
 
-![Shelving with procedural wood grain visible across the horizontal shelves and vertical boards](assets/screenshots/procedural-wood.jpg)
+### Shaping
 
-### Router tool
+Apply chamfers, roundovers, bevels, coves, rabbets, grooves, Roman ogees, and beads to edges, or add holes with Drill. Use the cross-section preview to check an edge profile while adjusting its dimensions. Saved routing operations contribute their length and work time to project estimates.
 
-Select an edge with Router, then choose a profile in the Router section to apply it immediately. Shape edges with chamfer, bevel, roundover, cove, rabbet, groove, Roman ogee, and bead profiles. Adjust the profile dimensions, change it later, or choose None to remove routing while preserving the original stock. Lines drawn on a solid face can also define routing paths. Saved routes contribute their length and work time to project estimates.
+![Shaping showing a 5 mm chamfer on an armchair seat slat, with an edge cross-section preview](assets/screenshots/shaping.jpg)
 
-![Close-up of a routed bead along a board edge, with the Bead profile selected](assets/screenshots/router-tool.jpg)
+## Prepare for the workshop
 
-### Plan materials and workshop work
+[![The armchair project in Cut list, Estimate, and Drawings, from left to right](assets/screenshots/workshop.jpg)](assets/screenshots/workshop.jpg)
 
-Assign stock materials and wood types to parts, configure sanding and finishing products, and prepare cut lists, cutting plans, and workshop labels. Export cutting plans and time and cost estimates to PDF to take the design into the workshop.
+### Cut list
 
-### PDF exports
+Group matching parts by material and size, review finished dimensions and quantities, and see how pieces fit on stock. Export the cutting plan and print workshop labels with matching part marks.
 
-Use the Tools menu to turn the model into printable workshop documents. Each report includes the BenchUp header, project name, and generation date.
+### Estimate
 
-![BenchUp PDF exports, from left to right: Time & Cost Estimates with material costs and work times, Cutting Plan with a color-coded stock layout, and Workshop Labels with part marks and dimensions](assets/screenshots/pdf-exports.jpg)
+Review materials, labor, hands-on work, and drying time. Inspect the breakdown by task, adjust rates and markup, and export a PDF.
 
-- **Time & Cost Estimates** summarizes material costs, hands-on work, drying and waiting time, and the sequential total. Detailed tables break down stock and finishing supplies, workshop tasks, and joinery allowances. Use it to plan purchases and time; labor is not included in the material price.
-- **Cutting Plan** groups matching parts by material and size, lists quantities and finished cutting dimensions, and lays out marked parts on the selected stock. Color-coded diagrams show part placement, saw kerf, and offcuts, with grain direction and rotation settings taken into account. Parts that do not fit the stock are flagged separately.
-- **Workshop Labels** creates one printable label per piece, with the part mark, group or component name, and dimensions. Cut along the dotted borders and attach the labels to keep similar boards identifiable during assembly. The marks match those in the cutting plan.
+### Drawings
 
-Cutting plans and labels can cover selected parts or all visible parts in the project. Assign stock materials to the parts first, and verify dimensions before cutting.
+Create dimensioned assembly and exploded views with numbered part callouts and a bill of materials. Choose the paper size, scale, and views, then export the drawing set as a PDF.
 
 ## Create with your AI agent
 
