@@ -125,6 +125,15 @@ impl MachiningNotes {
         self.joints.is_empty() && self.routes.is_empty()
     }
 
+    pub(super) fn preferred_height(&self) -> f32 {
+        let column_height = |rows: &[Note]| {
+            rows.iter()
+                .map(|note| (note.label.lines().count() as f32 * 16.).max(25.) + 4.)
+                .sum::<f32>()
+        };
+        40. + column_height(&self.joints).max(column_height(&self.routes))
+    }
+
     /// Lay out small paper-space indicators once per capture, using a view
     /// that faces the cut when possible. The legend uses the same row numbers.
     pub(in crate::app) fn paint_indicators(

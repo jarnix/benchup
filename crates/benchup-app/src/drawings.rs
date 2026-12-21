@@ -348,6 +348,11 @@ fn settings(sheet: &DrawingSheet, prefs: &Preferences) -> Settings {
         dpi: 150,
     }
 }
+
+pub(super) fn selected_views(settings: &Settings) -> Vec<usize> {
+    VIEWS.into_iter().filter(|&view| settings.views[view]).collect()
+}
+
 fn caption(
     sheet: &DrawingSheet,
     model: &Model,
@@ -398,6 +403,30 @@ pub(super) struct SheetDetails {
     pub(super) sheet_info: Option<DrawingSheetInfo>,
     pub(super) machining: MachiningNotes,
     pub(super) quantity: Option<usize>,
+}
+
+/// Divide the drawing area into one or two 2×2 blocks in reading order.
+pub(super) fn sheet_view_tile(
+    size: [u32; 2],
+    landscape: bool,
+    count: usize,
+    index: usize,
+) -> ([u32; 2], [u32; 2]) {
+    // A single row of views can span the height of its grid.
+    let block = (index / 4) as u32;
+    let cell = (index % 4) as u32;
+    let [cols, rows] = match (count, landscape) {
+        (0..=1, _) => [1, 1],
+        (2, _) => [2, 1],
+        (3..=4, _) => [2, 2],
+        (_, true) => [4, 2],
+        (_, false) => [2, 4],
+    };
+    let col = cell % 2 + if landscape { 2 * block } else { 0 };
+    let row = cell / 2 + if landscape { 0 } else { 2 * block };
+    let offset = [col * size[0] / cols, row * size[1] / rows];
+    let end = [(col + 1) * size[0] / cols, (row + 1) * size[1] / rows];
+    (offset, [end[0] - offset[0], end[1] - offset[1]])
 }
 
 impl DrawingSheetInfo {
@@ -1310,51 +1339,86 @@ pub(super) fn sheet_scale(denominator: Option<u16>) -> String {
     )
 }
 
-pub(super) struct ExplodedDetailsLayout {
-    bom: Rect,
-    sequence: Rect,
+pub(super) struct SheetFooter {
+    pub(super) height: f32,
+    parts: Option<Rect>,
+    notes: Option<Rect>,
     title: Rect,
     pub(super) listed: usize,
+}
+
+impl SheetDetails {
+    pub(super) fn footer(&self, size: Vec2, part_count: usize) -> Option<SheetFooter> {
+        let info = self.sheet_info.as_ref()?;
+        const GAP: f32 = 12.;
+        let parts_height = if part_count == 0 {
+            0.
+        } else {
+            PARTS_HEADING + PARTS_ROW * (1. + part_count as f32) + GAP
+        };
+        let notes_height = if info.exploded {
+            let steps = info.steps().count();
+            if steps == 0 { 0. } else { 32. + 16. * steps as f32 + GAP }
+        } else if self.machining.is_empty() {
+            0.
+        } else {
+            self.machining.preferred_height() + GAP
+        };
+
+        // Leave at least half the space above the title block for the views.
+        // Notes and the schedule share the remaining height when both are present.
+        let budget = (size.y - DrawingSheetInfo::TITLE_BAND_HEIGHT).max(0.) * 0.5;
+        let notes_limit = budget - parts_height.min(budget * 0.45);
+        let notes_height = notes_height.min(notes_limit);
+        let parts_height = parts_height.min(budget - notes_height);
+        let parts = (part_count > 0).then(|| {
+            Rect::from_min_max(egui::pos2(0., GAP), egui::pos2(size.x, parts_height))
+        });
+        let notes = (notes_height > 0.).then(|| {
+            let inset = if info.exploded { 16. } else { 0. };
+            Rect::from_min_max(
+                egui::pos2(inset, parts_height + GAP),
+                egui::pos2(size.x - inset, parts_height + notes_height),
+            )
+        });
+        let height = parts_height + notes_height + DrawingSheetInfo::TITLE_BAND_HEIGHT;
+        Some(SheetFooter {
+            height,
+            parts,
+            notes,
+            title: DrawingSheetInfo::title_rect(egui::vec2(size.x, height)),
+            listed: parts.map_or(0, |rect| listed_parts(rect, part_count)),
+        })
+    }
+
+    pub(super) fn paint_footer(
+        &self,
+        ui: &egui::Ui,
+        footer: &SheetFooter,
+        parts: &[SheetPart],
+        numbered: bool,
+        project: &str,
+        units: benchup_core::UnitSettings,
+        denominator: Option<u16>,
+    ) {
+        let Some(info) = &self.sheet_info else { return };
+        if let Some(rect) = footer.parts {
+            paint_parts(ui, rect, parts, numbered);
+        }
+        if let Some(rect) = footer.notes {
+            if info.exploded {
+                info.paint_sequence(ui, rect);
+            } else {
+                self.machining.paint(ui, rect);
+            }
+        }
+        info.paint_title_block(ui, footer.title, project, units, denominator);
+    }
 }
 
 impl DrawingSheetInfo {
     fn steps(&self) -> impl Iterator<Item = &str> {
         self.sequence.lines().map(str::trim).filter(|line| !line.is_empty())
-    }
-
-    pub(super) fn layout(&self, size: Vec2, part_count: usize) -> ExplodedDetailsLayout {
-        let title = Self::title_rect(size);
-        let steps = self.steps().count();
-        let reserve = if steps == 0 {
-            0.
-        } else {
-            (32. + 16. * steps as f32).min(title.top() * 0.40)
-        };
-        let bom = Rect::from_min_max(
-            egui::pos2(0., 16.),
-            egui::pos2(size.x, title.top() - 12. - reserve),
-        );
-        let listed = listed_parts(bom, part_count);
-        let rows = 1 + listed + usize::from(listed < part_count);
-        let sequence = Rect::from_min_max(
-            egui::pos2(16., bom.top() + PARTS_HEADING + PARTS_ROW * rows as f32 + 16.),
-            egui::pos2(title.right(), title.top() - 12.),
-        );
-        ExplodedDetailsLayout { bom, sequence, title, listed }
-    }
-
-    pub(super) fn paint(
-        &self,
-        ui: &egui::Ui,
-        layout: &ExplodedDetailsLayout,
-        parts: &[SheetPart],
-        project: &str,
-        units: benchup_core::UnitSettings,
-        denominator: Option<u16>,
-    ) {
-        paint_parts(ui, layout.bom, parts, true);
-        self.paint_sequence(ui, layout.sequence);
-        self.paint_title_block(ui, layout.title, project, units, denominator);
     }
 
     fn paint_sequence(&self, ui: &egui::Ui, rect: Rect) {
@@ -1404,17 +1468,16 @@ impl DrawingSheetInfo {
         }
     }
 
-    pub(super) const TITLE_BAND_HEIGHT: f32 = 112.;
+    const TITLE_BAND_HEIGHT: f32 = 72.;
 
-    pub(super) fn title_rect(size: Vec2) -> Rect {
-        let right = size.x - 16.;
+    fn title_rect(size: Vec2) -> Rect {
         Rect::from_min_max(
-            egui::pos2((right - 310.).max(16.), size.y - Self::TITLE_BAND_HEIGHT),
-            egui::pos2(right, size.y - 16.),
+            egui::pos2(16., size.y - Self::TITLE_BAND_HEIGHT + 8.),
+            egui::pos2(size.x - 16., size.y - 16.),
         )
     }
 
-    pub(super) fn paint_title_block(
+    fn paint_title_block(
         &self,
         ui: &egui::Ui,
         rect: Rect,
@@ -1426,8 +1489,11 @@ impl DrawingSheetInfo {
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let rule = Stroke::new(0.75, ink);
         painter.rect_stroke(rect, 0., rule, egui::StrokeKind::Inside);
-        painter.vline(rect.center().x, rect.y_range(), rule);
-        let cell = rect.size() / egui::vec2(2., 4.);
+        let cell = rect.size() / egui::vec2(4., 2.);
+        for column in 1..4 {
+            painter.vline(rect.left() + column as f32 * cell.x, rect.y_range(), rule);
+        }
+        painter.hline(rect.x_range(), rect.center().y, rule);
         let scale = sheet_scale(denominator);
         let fields = [
             (tr!("drawings.project"), project),
@@ -1441,10 +1507,7 @@ impl DrawingSheetInfo {
         ];
         let muted = Color32::from_rgb(88, 96, 105);
         for (index, (label, value)) in fields.into_iter().enumerate() {
-            let origin = rect.min + egui::vec2((index % 2) as f32, (index / 2) as f32) * cell;
-            if index > 0 && index % 2 == 0 {
-                painter.hline(rect.x_range(), origin.y, rule);
-            }
+            let origin = rect.min + egui::vec2((index % 4) as f32, (index / 4) as f32) * cell;
             for (text, top, size, color) in [
                 (label.to_uppercase(), 2., 8., muted),
                 (if value.trim().is_empty() { "—" } else { value }.to_owned(), 11., 11., ink),
@@ -2311,7 +2374,45 @@ mod tests {
     }
 
     #[test]
-    fn exploded_details_use_export_order_and_leave_room_for_steps_and_title() {
+    fn drawing_view_tiles_fill_up_to_two_grids() {
+        let sheet = DrawingSheet { additional_views: [true; 3], ..Default::default() };
+        assert_eq!(selected_views(&settings(&sheet, &Preferences::default())), VIEWS);
+        let size = [401, 301];
+        for landscape in [false, true] {
+            assert_eq!(sheet_view_tile(size, landscape, 1, 0), ([0, 0], size));
+            assert_eq!(
+                sheet_view_tile(size, landscape, 2, 1),
+                ([200, 0], [201, 301]),
+            );
+            assert_eq!(
+                sheet_view_tile(size, landscape, 3, 2),
+                ([0, 150], [200, 151]),
+            );
+            assert_eq!(
+                sheet_view_tile(size, landscape, 4, 3),
+                ([200, 150], [201, 151]),
+            );
+        }
+        assert_eq!(
+            sheet_view_tile(size, true, 5, 4),
+            ([200, 0], [100, 150]),
+        );
+        assert_eq!(
+            sheet_view_tile(size, true, 7, 6),
+            ([200, 150], [100, 151]),
+        );
+        assert_eq!(
+            sheet_view_tile(size, false, 5, 4),
+            ([0, 150], [200, 75]),
+        );
+        assert_eq!(
+            sheet_view_tile(size, false, 7, 6),
+            ([0, 225], [200, 76]),
+        );
+    }
+
+    #[test]
+    fn drawing_footer_spans_the_sheet_and_keeps_details_below_views() {
         let set = DrawingSet {
             sheets: vec![
                 DrawingSheet { included: false, ..Default::default() },
@@ -2331,10 +2432,15 @@ mod tests {
         assert!(!regular.exploded);
         assert_eq!(regular.page, "1 / 2");
         assert_eq!(regular.revision, "B");
-        let page = egui::vec2(900., 600.);
-        let block = DrawingSheetInfo::title_rect(page);
-        assert_eq!(block.right_bottom(), egui::pos2(884., 584.));
-        assert_eq!(block.size(), egui::vec2(310., 96.));
+        let regular = SheetDetails { sheet_info: Some(regular), ..Default::default() };
+        let page = egui::vec2(1000., 700.);
+        let footer = regular.footer(page, 6).unwrap();
+        assert_eq!(footer.parts.unwrap().width(), page.x);
+        assert_eq!(footer.listed, 6);
+        assert!(footer.notes.is_none());
+        assert_eq!(footer.title.width(), page.x - 32.);
+        assert!(footer.parts.unwrap().bottom() < footer.title.top());
+        assert!(regular.footer(page, 0).unwrap().parts.is_none());
 
         let details = DrawingSheetInfo::for_sheet(&set, 2, &Model::default());
         assert_eq!(details.page, "2 / 2");
@@ -2342,14 +2448,23 @@ mod tests {
         assert_eq!(details.designer, "Léa");
         assert_eq!(details.steps().count(), 5);
         assert_eq!(details.steps().nth(1), Some("Check the diagonals."));
-        for panel in [egui::vec2(260., 555.), egui::vec2(555., 395.)] {
-            let layout = details.layout(panel, 6);
-            assert_eq!(layout.listed, 6);
-            assert!(layout.sequence.top() > layout.bom.top() + PARTS_HEADING + 7. * PARTS_ROW);
-            assert!(layout.sequence.height() >= 100.);
-            assert!(layout.sequence.bottom() < layout.title.top());
-            assert!(layout.title.bottom() < panel.y);
+        let details = SheetDetails { sheet_info: Some(details), ..Default::default() };
+        for page in [page, page.yx()] {
+            let footer = details.footer(page, 6).unwrap();
+            let table = footer.parts.unwrap();
+            let notes = footer.notes.unwrap();
+            assert_eq!(table.width(), page.x);
+            assert_eq!(notes.width(), page.x - 32.);
+            assert_eq!(footer.listed, 6);
+            assert!(notes.top() > table.bottom());
+            assert!(notes.height() >= 100.);
+            assert!(notes.bottom() < footer.title.top());
+            assert!(footer.title.bottom() < footer.height);
+            assert!(footer.height <= (page.y + DrawingSheetInfo::TITLE_BAND_HEIGHT) * 0.5);
         }
+        let footer = details.footer(page, 100).unwrap();
+        assert!((1..100).contains(&footer.listed));
+        assert!(footer.parts.unwrap().bottom() < footer.notes.unwrap().top());
 
         let old: DrawingSheet = serde_json::from_str(r#"{"exploded":true}"#).unwrap();
         assert!(old.assembly_sequence.is_empty());
@@ -2631,9 +2746,12 @@ mod tests {
         let sheet = DrawingSheet::default();
         let settings = settings(&sheet, &Preferences::default());
         let set = DrawingSet { sheets: vec![sheet], ..Default::default() };
-        let (drawing, details) = scene.capture_sheet(&set, 0, units).unwrap();
-        assert!(details.machining.is_empty());
+        let (drawing, sheet_details) = scene.capture_sheet(&set, 0, units).unwrap();
+        assert!(sheet_details.machining.is_empty());
         let points = screenshots::visible_points(&drawing.model);
+        let mut entities = renderer::EntityCache::default();
+        entities.update(&drawing.model);
+        let part_count = sheet_parts(&drawing.model, units, &entities, true).len();
         let (lo, hi) = points.iter().fold((points[0], points[0]), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
         });
@@ -2646,15 +2764,17 @@ mod tests {
             DVec3::new(lo.x, hi.y, hi.z),
         ];
         for extent in [Some(900), Some(2048), None] {
+            let (drawing, details) = scene.capture_sheet(&set, 0, units).unwrap();
+            let camera = drawing.camera.clone();
             let mut capture = Capture::drawing(
                 &device,
                 &queue,
                 &ctx,
-                drawing.clone(),
+                drawing,
                 &settings,
                 extent,
                 None,
-                SheetDetails::default(),
+                details,
             )
             .unwrap();
             device
@@ -2668,21 +2788,25 @@ mod tests {
                 assert_eq!(page.width().max(page.height()), extent);
             }
             let scale = page.width() as f32 / settings.pixels()[0] as f32 * settings.dpi as f32 / 96.;
-            let column = page.width() * 55 / 100;
-            let size = egui::vec2((page.width() - column) as f32, page.height() as f32) / scale;
+            let logical_page = egui::vec2(page.width() as f32, page.height() as f32) / scale;
+            let footer = sheet_details.footer(logical_page, part_count).unwrap();
+            let view_height = page.height() - (footer.height * scale).ceil() as u32;
+            let ([x, y], [w, h]) =
+                sheet_view_tile([page.width(), view_height], settings.landscape, 4, 3);
+            let size = egui::vec2(w as f32, h as f32) / scale;
             let view = Rect::from_min_max(
                 egui::pos2(16., 36.),
-                egui::pos2(size.x - 16., size.y * 0.60),
+                egui::pos2(size.x - 16., size.y - 16.),
             );
             let camera = screenshots::fitted_camera(
                 &points,
-                &drawing.camera,
+                &camera,
                 7,
                 [view.width() as u32, view.height() as u32],
             );
             let pixel = |p| {
                 (view.min + pv(camera.project(p, dv(view.size())).unwrap())).to_vec2() * scale
-                    + egui::vec2(column as f32, 0.)
+                    + egui::vec2(x as f32, y as f32)
             };
             let has_ink = |p: egui::Vec2| {
                 let x = p.x.floor() as u32;
@@ -2751,12 +2875,15 @@ mod tests {
                     a > 64 && r.saturating_sub(g.max(b)) > 60
                 });
                 assert_eq!(has_red_ink, numbered, "capture extent {extent:?}");
-                let split = page.width() * 67 / 100;
-                for y_range in [0..page.height() / 3, page.height() * 8 / 10..page.height()] {
-                    assert!(page.enumerate_pixels().any(|(x, y, pixel)| {
-                        x >= split && y_range.contains(&y) && pixel.0[3] > 64
-                    }));
-                }
+                // The full-width table and title block both draw rules across
+                // the page, including directly below the center of the view.
+                let bottom = page.height() * 2 / 3;
+                let center = page.width() / 2;
+                assert!((bottom..page.height()).any(|y| {
+                    [center / 2, center, center + center / 2]
+                        .into_iter()
+                        .all(|x| page.get_pixel(x, y).0[3] > 16)
+                }));
             }
         }
     }

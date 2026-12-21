@@ -651,14 +651,6 @@ impl Capture {
                 None
             }
         };
-        let [cols, rows] = settings.grid();
-        let size = [page_size[0] / cols, page_size[1] / rows];
-        if size
-            .iter()
-            .any(|&v| v == 0 || v > device.limits().max_texture_dimension_2d)
-        {
-            return Err(tr!("screenshot_dialog.this_image_exceeds_the_gpu_texture_size_choose").into());
-        }
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut renderer = egui_wgpu::Renderer::new(
             device,
@@ -683,8 +675,12 @@ impl Capture {
         ctx.set_pixels_per_point(scale);
         let current = doc.camera.clone();
         let units = doc.display.units;
-        let selected = settings.selected();
         let sheet_info = details.sheet_info.as_ref();
+        let selected = if sheet_info.is_some() {
+            drawings::selected_views(settings)
+        } else {
+            settings.selected()
+        };
         let exploded = sheet_info.filter(|info| info.exploded);
         let machining = !details.machining.is_empty();
         let view_directions: Vec<_> = if machining {
@@ -695,11 +691,7 @@ impl Capture {
         } else {
             Vec::new()
         };
-        // Four-view landscape drawings already devote their right column to
-        // the isometric view and parts schedule.
-        let shop_sheet = drawing && exploded.is_none() && !machining && settings.landscape && selected == [1, 2, 5, 7];
-        let show_indicators = drawing
-            && viewport_scale.is_none()
+        let show_indicators = sheet_info.is_some()
             && doc.display.drawing_part_indicators
             && selected.contains(&7);
         let mut parts = Vec::new();
@@ -708,7 +700,7 @@ impl Capture {
             None => {
                 let mut entities = renderer::EntityCache::default();
                 entities.update(&doc.model);
-                if exploded.is_some() || shop_sheet || show_indicators {
+                if sheet_info.is_some() {
                     parts = drawings::sheet_parts(&doc.model, units, &entities, exploded.is_none());
                     if let ([part], Some(quantity)) = (parts.as_mut_slice(), details.quantity) {
                         part.quantity = quantity;
@@ -726,29 +718,16 @@ impl Capture {
             let header = crate::pdf_header::layout(&doc.name, "", "", paper, crate::pdf_header::paper_width);
             screenshots::image_points_per_pixel(paper[0], header.body_top, page_size) * 25.4 / 72.
         });
-        let title_band = sheet_info.filter(|info| !info.exploded).map_or(0, |_| {
-            (drawings::DrawingSheetInfo::TITLE_BAND_HEIGHT * scale).ceil() as u32
-        });
-        let panel = (exploded.is_some() || machining || title_band > 0).then(|| {
-            let [w, h] = page_size;
-            if exploded.is_some() && settings.landscape {
-                let split = w * 67 / 100;
-                ([split, 0], [w - split, h])
-            } else {
-                let split = if machining {
-                    (h - title_band) * 65 / 100
-                } else if title_band > 0 {
-                    h - title_band
-                } else {
-                    h / 2
-                };
-                ([0, split], [w, h - split])
-            }
-        });
-        let exploded_layout = exploded.zip(panel).map(|(details, (_, panel_size))| {
-            let logical = egui::vec2(panel_size[0] as f32, panel_size[1] as f32) / scale;
-            details.layout(logical, parts.len())
-        });
+        let [width, height] = page_size;
+        let logical_page = egui::vec2(width as f32, height as f32) / scale;
+        let footer = details.footer(logical_page, parts.len());
+        let footer_pixels = footer
+            .as_ref()
+            .map_or(0, |footer| (footer.height * scale).ceil() as u32);
+        let view_height = height.saturating_sub(footer_pixels);
+        let view_count = selected.len();
+        let [cols, rows] = settings.grid();
+        let screenshot_size = [width / cols, height / rows];
         let project_name = doc.name.clone();
         let mut sheet_offsets=Vec::new();
         let mut app = retained.is_none().then(|| {
@@ -763,36 +742,28 @@ impl Capture {
         });
         let mut views = Vec::new();
         let mut machining_drawn = BTreeSet::new();
-        for (index, view) in selected.into_iter().map(Some)
-            .chain(panel.map(|_| None))
+        for (index, view) in selected
+            .into_iter()
+            .map(Some)
+            .chain(footer.as_ref().map(|_| None))
             .enumerate()
         {
-            let size = if let Some((offset, panel_size)) = panel.filter(|_| !shop_sheet || view.is_none()) {
+            let size = if footer.is_some() {
                 let (offset, size) = if view.is_some() {
-                    let w = if offset[0] > 0 { offset[0] } else { page_size[0] };
-                    let h = if offset[1] > 0 { offset[1] } else { page_size[1] };
-                    let [cw, ch] = [w / cols, h / rows];
-                    ([index as u32 % cols * cw, index as u32 / cols * ch], [cw, ch])
+                    drawings::sheet_view_tile(
+                        [width, view_height],
+                        settings.landscape,
+                        view_count,
+                        index,
+                    )
                 } else {
-                    (offset, panel_size)
+                    ([0, view_height], [width, footer_pixels])
                 };
                 sheet_offsets.push(offset);
                 size
-            } else if shop_sheet {
-                let [w, page_height] = page_size;
-                let h = page_height - title_band;
-                let column = w * 55 / 100;
-                let split = column * 65 / 100;
-                let middle = h / 2;
-                let (offset, size) = match view {
-                    Some(1) => ([0, 0], [split, middle]),
-                    Some(2) => ([0, middle], [split, h - middle]),
-                    Some(5) => ([split, middle], [column - split, h - middle]),
-                    _ => ([column, 0], [w - column, h]),
-                };
-                sheet_offsets.push(offset);
-                size
-            } else {size};
+            } else {
+                screenshot_size
+            };
             if size.iter().any(|&v| v == 0 || v > device.limits().max_texture_dimension_2d) {
                 return Err(tr!("screenshot_dialog.this_image_exceeds_the_gpu_texture_size_choose").into());
             }
@@ -801,38 +772,16 @@ impl Capture {
             // Leave a title and a margin around every view, including sheets.
             let is_iso = view == Some(7);
             let measured = bounds.filter(|_| !is_iso);
-            let numbered = is_iso && show_indicators && !parts.is_empty();
-            let iso_schedule = exploded.is_none() && is_iso && (shop_sheet || numbered);
-            let beside = numbered && !shop_sheet && logical.x >= 1.25 * logical.y;
-            let schedule = iso_schedule.then(|| {
-                let min = if beside {
-                    egui::pos2(rect.left() + rect.width() * 0.66, rect.top() + 16.)
-                } else {
-                    egui::pos2(rect.left(), rect.top() + rect.height() * 0.64)
-                };
-                Rect::from_min_max(min, rect.max)
-            });
+            let numbered = is_iso && show_indicators;
             let scene = if viewport_scale.is_some() {
                 rect.shrink(4.)
-            } else if shop_sheet && is_iso {
-                Rect::from_min_max(rect.min+egui::vec2(16.,36.),egui::pos2(rect.right()-16.,rect.top()+rect.height()*0.60))
-            } else if let Some(schedule) = schedule {
-                let max = if beside {
-                    egui::pos2(schedule.left(), rect.bottom()) - Vec2::splat(16.)
-                } else {
-                    egui::pos2(rect.right(), schedule.top()) - Vec2::splat(16.)
-                };
-                Rect::from_min_max(rect.min + egui::vec2(16., 36.), max)
-            } else if shop_sheet {
-                let horizontal = (logical.x * 0.12).min(85.);
-                let (top, bottom) = if view == Some(1) {
-                    (rect.top() + rect.height() * 0.35, rect.bottom() - 36.)
-                } else {
-                    (rect.top() + 34., rect.bottom() - rect.height() * 0.30)
-                };
-                Rect::from_min_max(egui::pos2(rect.left() + 18., top), egui::pos2(rect.right() - horizontal, bottom))
             } else if measured.is_some() {
-                Rect::from_min_max(rect.min + egui::vec2(20., 40.), rect.max - egui::vec2((logical.x*0.23).min(130.), 52.))
+                let top = (logical.y * 0.28).clamp(28., 40.);
+                let bottom = (logical.y * 0.23).clamp(38., 52.);
+                Rect::from_min_max(
+                    rect.min + egui::vec2(20., top),
+                    rect.max - egui::vec2((logical.x * 0.23).clamp(68., 130.), bottom),
+                )
             } else {
                 Rect::from_min_max(rect.min + egui::vec2(16.,36.), rect.max - Vec2::splat(16.))
             };
@@ -856,30 +805,20 @@ impl Capture {
                 },
                 |ui| {
                     let Some((view, camera)) = view.zip(camera.as_ref()) else {
-                        if let Some((details, layout)) = exploded.zip(exploded_layout.as_ref()) {
-                            details.paint(ui, layout, &parts, &project_name, units, denominator);
-                        } else {
-                            if machining {
-                                let mut notes = rect;
-                                if sheet_info.is_some() {
-                                    notes.max.y = drawings::DrawingSheetInfo::title_rect(logical).top();
-                                }
-                                details.machining.paint(ui, notes);
-                            }
-                            if let Some(info) = sheet_info {
-                                info.paint_title_block(
-                                    ui, drawings::DrawingSheetInfo::title_rect(logical),
-                                    &project_name, units, denominator,
-                                );
-                            }
+                        if let Some(footer) = &footer {
+                            details.paint_footer(
+                                ui,
+                                footer,
+                                &parts,
+                                exploded.is_some() || show_indicators,
+                                &project_name,
+                                units,
+                                denominator,
+                            );
                         }
                         return;
                     };
-                    let listed = if let Some(layout) = &exploded_layout {
-                        layout.listed
-                    } else {
-                        schedule.map_or(0, |schedule| drawings::paint_parts(ui, schedule, &parts, numbered))
-                    };
+                    let listed = footer.as_ref().map_or(0, |footer| footer.listed);
                     if let Some(retained) = &mut retained {
                         retained.paint(ui, scene, camera);
                     } else if let Some(app) = &mut app {
