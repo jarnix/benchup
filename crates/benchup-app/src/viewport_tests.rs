@@ -123,6 +123,8 @@ fn check_navigation_rail(section: MainSection) {
         tool_rail::RailDrag::Slot(Tool::Orbit),
         tool_rail::RailDrop::Group(Tool::Move, 1),
     );
+    harness.size.x = 1500.;
+    harness.frame(vec![]);
     let design_groups = harness.app.rail_groups.clone();
     let design_rail = harness.app.tool_rail_rect(harness.app.viewport).unwrap();
     harness.app.main_section = section;
@@ -144,8 +146,12 @@ fn check_navigation_rail(section: MainSection) {
     } else {
         assert!(rail.width() < design_rail.width());
     }
-    let expected: Vec<_> = choices.iter().map(|(tool, profile)|
+    let mut expected: Vec<_> = choices.iter().map(|(tool, profile)|
         profile.map_or_else(|| tool.label(), |p| p.label())).collect();
+    if section == MainSection::Shaping {
+        choices.push((Tool::Router, None));
+        expected.push(tr!("drill.tool"));
+    }
     assert_eq!(labels, expected);
     assert_eq!(rail.center(), design_rail.center());
     let mut storage = MemoryStorage::default();
@@ -154,6 +160,11 @@ fn check_navigation_rail(section: MainSection) {
     for ((tool, profile), label) in choices.into_iter().zip(expected) {
         let button = harness.label_in(label, rail);
         harness.click(button);
+        if harness.app.drilling() {
+            harness.app.router.diameter = 0.015;
+            harness.app.router.through = false;
+            harness.app.router.drill_depth = 0.024;
+        }
         assert_eq!(harness.app.tool, tool);
         assert_eq!(harness.app.shaping_brush_profile(), profile);
         assert_eq!(harness.app.rail_groups, design_groups);
@@ -164,6 +175,8 @@ fn check_navigation_rail(section: MainSection) {
         assert_eq!(restored.main_section, section);
         assert_eq!(restored.tool, tool);
         assert_eq!(restored.shaping_brush_profile(), profile);
+        assert_eq!(restored.drilling(), label == tr!("drill.tool"));
+        assert_eq!(restored.router, harness.app.router);
         assert_eq!(restored.router.shaping_clean, tool == Tool::Clean);
         if tool == Tool::Clean {
             let ctx = egui::Context::default();

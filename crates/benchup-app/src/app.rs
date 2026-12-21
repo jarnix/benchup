@@ -128,6 +128,8 @@ mod projects;
 mod rotate_tool;
 #[path = "router.rs"]
 mod router;
+#[path = "drill.rs"]
+mod drill;
 #[path = "scale_tool.rs"]
 mod scale_tool;
 #[path = "section_gizmo.rs"]
@@ -661,6 +663,7 @@ pub struct BenchUpApp {
     entity_cache: renderer::EntityCache,
     face_cache: renderer::FaceCache,
     scene_cache: renderer::SceneCache,
+    drill_overlay: Box<renderer::SceneCache>,
     document_model: renderer::ModelSnapshot,
     document_model_frame: Option<u64>,
     document_model_dirty: bool,
@@ -916,6 +919,7 @@ impl BenchUpApp {
             entity_cache: renderer::EntityCache::default(),
             face_cache: renderer::FaceCache::default(),
             scene_cache: renderer::SceneCache::default(),
+            drill_overlay: Default::default(),
             document_model: renderer::ModelSnapshot::default(),
             document_model_frame: None,
             document_model_dirty: true,
@@ -1007,6 +1011,7 @@ impl BenchUpApp {
             return;
         }
         if self.main_section == MainSection::Shaping {
+            self.router.drill = false;
             self.router.shaping_clean = tool == Tool::Clean;
         }
         if matches!(tool, Tool::Select | Tool::Orbit | Tool::Clean) {
@@ -2087,6 +2092,10 @@ impl BenchUpApp {
                 })?;
             Some((id, snap.point))
         })?;
+        self.snap_on_face(id, point, inferred)
+    }
+
+    fn snap_on_face(&self, id: u64, point: DVec3, inferred: Option<Snap>) -> Option<(u64, Snap)> {
         let snap = inferred
             .filter(|snap| {
                 snap.kind != Inference::Plane && self.face_anchor_contains(id, snap.point)
@@ -4599,6 +4608,8 @@ impl BenchUpApp {
             }
         } else if self.tool == Tool::PushPull && self.push_pull_new_faces {
             tr!("app.push_pull_new_faces_status")
+        } else if self.drilling() {
+            tr!("drill.hint")
         } else if self.shaping_is_duplicating() {
             tr!("shaping.place_duplicate")
         } else if self.shaping_brush_profile().is_some() {
@@ -5942,12 +5953,18 @@ impl BenchUpApp {
             return;
         }
         if self.tool == Tool::Router && self.paste_preview.is_none() {
+            if self.drilling() {
+                let hit = self.drill_target(pos);
+                self.hover = hit.map(|(id, _)| id);
+                self.snap = hit.map(|(_, snap)| snap);
+                return;
+            }
             self.hover = self.router_edge_at(pos);
             self.snap = None;
             return;
         }
         if self.tool == Tool::Clean && self.paste_preview.is_none() {
-            self.hover = self.shaped_edge_at(pos);
+            self.hover = self.drill_at(pos).or_else(|| self.shaped_edge_at(pos));
             self.snap = None;
             return;
         }
@@ -5986,7 +6003,11 @@ impl BenchUpApp {
         } else {
             self.pick_at(local, size, false)
         };
-        if self.tool == Tool::Select
+        if self.tool == Tool::Select && self.main_section == MainSection::Shaping
+            && let Some(id) = self.drill_at(pos)
+        {
+            self.hover = Some(id);
+        } else if self.tool == Tool::Select
             && !self.doc.model.routes.is_empty()
             && let Some(edge) = self.selected_route_at(pos)
         {
@@ -6769,7 +6790,11 @@ impl BenchUpApp {
                                 if self.viewport.contains(pos)
                                     && gesture.start.distance(pos) < 5. =>
                             {
-                                self.router_click(pos, ctx);
+                                if self.drilling() {
+                                    self.drill_click(pos, ctx);
+                                } else {
+                                    self.router_click(pos, ctx);
+                                }
                             }
                             GestureKind::Clean
                                 if self.viewport.contains(pos)
@@ -8110,6 +8135,19 @@ impl BenchUpApp {
             self.scene_cache
                 .remember_frame(key.filter(|_| cache_static), &p, rect, annotations);
         }
+        // The scene key stays constant while the cursor travels across one
+        // face. Keep the small, moving drill marker out of cached scene frames.
+        if self.main_section == MainSection::Shaping && self.history_preview.is_none()
+            && (self.drilling() && self.snap.is_some() && self.hover.is_some()
+                || self.hover.is_some_and(|id| self.shaping_lists.drills.contains_key(&id))
+                || self.selected_drill().is_some())
+        {
+            let mut overlay = renderer::Mesh::cached(camera, size, &mut self.drill_overlay);
+            overlay.set_pixels_per_point(ui.ctx().pixels_per_point());
+            overlay.set_display(display);
+            self.drill_overlay_lines(&mut overlay, colors.accent, colors.green);
+            overlay.paint_cached(&p, rect, &mut self.drill_overlay);
+        }
         self.scene_cache.last_edit_context = model.edit_context;
         #[cfg(target_arch = "wasm32")]
         web_viewport_benchmark::record_view(
@@ -9061,13 +9099,17 @@ impl BenchUpApp {
         match section {
             MainSection::Joinery => self.resume_joinery_view(ctx),
             MainSection::Shaping => {
-                self.set_tool(if self.router.shaping_clean {
-                    Tool::Clean
-                } else if self.router.shaping_orbit {
-                    Tool::Orbit
+                if self.router.drill {
+                    self.arm_drill();
                 } else {
-                    Tool::Select
-                });
+                    self.set_tool(if self.router.shaping_clean {
+                        Tool::Clean
+                    } else if self.router.shaping_orbit {
+                        Tool::Orbit
+                    } else {
+                        Tool::Select
+                    });
+                }
                 self.inspector = true;
             }
             _ => {}
@@ -9103,7 +9145,7 @@ impl BenchUpApp {
         }
         self.component_library_open = false;
         self.main_section = section;
-        if self.tool == Tool::Clean {
+        if self.tool == Tool::Clean || (source == MainSection::Shaping && self.router.drill) {
             self.tool = Tool::Select;
         }
         self.section_selection_dirty = true;

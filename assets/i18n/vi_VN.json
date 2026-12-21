@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Xóa lỗ khoan",
+  "drill.edit": "Chỉnh sửa lỗ khoan",
+  "drill.holes": "Lỗ khoan",
+  "drill.tool": "Khoan",
+  "drill.through": "Xuyên",
+  "drill.hint": "Nhấp vào một mặt để khoan vuông góc. Nhấn Esc để kết thúc.",
+  "drill.invalid": "Chọn mặt của khối đặc có đủ chỗ cho đường kính và độ sâu.",
   "joinery.clearance_and_trim": "Khe hở và cắt xén",
   "joinery.tool_mortise": "Lỗ mộng",
   "joinery.tile_mortise": "Mộng và lỗ mộng",
@@ -2725,14 +2732,14 @@
   "shaping.minutes": "{minutes} phút",
   "shaping.sharp_edges": "Cạnh chưa tạo biên dạng",
   "shaping.no_sharp_edges": "Không còn cạnh chưa tạo biên dạng.",
-  "shaping.select_hint": "Chọn chi tiết hoặc cạnh · ↑ ↓ Duyệt biên dạng · Delete xóa biên dạng đã chọn",
+  "shaping.select_hint": "Chọn chi tiết, cạnh hoặc lỗ · ↑ ↓ Duyệt hình dạng · Delete để xóa hình dạng",
   "shaping.lower": "Dưới",
   "shaping.cut_outline": "Để tạo lỗ hoặc phần khoét, hãy mở chi tiết, vẽ một đường bao kín trên mặt rồi dùng Đùn đến độ sâu mong muốn.",
   "shaping.no_routes": "Chưa có cạnh nào có biên dạng phay.",
   "shaping.both": "Tất cả",
   "shaping.section": "Mặt cắt cạnh",
   "shaping.more_profiles": "Biên dạng khác",
-  "shaping.search_routes": "Tìm theo chi tiết, cạnh hoặc biên dạng…",
+  "shaping.search_routes": "Tìm chi tiết, cạnh, biên dạng hoặc lỗ…",
   "shaping.upper": "Trên",
   "shaping.no_matches": "Không tìm thấy đường phay phù hợp.",
   "shaping.method": "Phương pháp gia công",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Chưa gắn thẻ",
   "shaping.apply_profile": "Nhấp vào một cạnh để áp dụng biên dạng đã chọn.",
   "shaping.clean": "Làm sạch",
-  "shaping.clean_instructions": "Nhấp vào một cạnh đã tạo hình để xóa biên dạng của cạnh đó."
+  "shaping.clean_instructions": "Nhấp vào lỗ hoặc cạnh đã tạo biên dạng để xóa lỗ hoặc biên dạng."
 }

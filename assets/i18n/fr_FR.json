@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Supprimer le perçage",
+  "drill.edit": "Modifier le perçage",
+  "drill.holes": "Perçages",
+  "drill.tool": "Percer",
+  "drill.through": "Traversant",
+  "drill.hint": "Cliquez sur une face pour percer perpendiculairement. Échap pour terminer.",
+  "drill.invalid": "Choisissez une face de solide avec assez de place pour le diamètre et la profondeur.",
   "joinery.clearance_and_trim": "Jeu et arasement",
   "joinery.tool_mortise": "Mortaise",
   "joinery.tile_mortise": "Tenon et mortaise",
@@ -2740,14 +2747,14 @@
   "shaping.minutes": "{minutes} min",
   "shaping.sharp_edges": "Arêtes sans profil",
   "shaping.no_sharp_edges": "Il ne reste aucune arête sans profil.",
-  "shaping.select_hint": "Sélectionnez une pièce ou une arête · ↑ ↓ Parcourir les profils · Suppr retire le profil sélectionné",
+  "shaping.select_hint": "Sélectionnez une pièce, une arête ou un trou · ↑ ↓ Parcourir les usinages · Suppr pour retirer l’usinage",
   "shaping.lower": "Bas",
   "shaping.cut_outline": "Pour percer ou évider une pièce, ouvrez-la, tracez un contour fermé sur une face, puis utilisez Extruder jusqu’à la profondeur voulue.",
   "shaping.no_routes": "Aucune arête n’a encore de profil de fraisage.",
   "shaping.both": "Tous",
   "shaping.section": "Coupe du chant",
   "shaping.more_profiles": "Autres profils",
-  "shaping.search_routes": "Rechercher par pièce, arête ou profil…",
+  "shaping.search_routes": "Rechercher une pièce, une arête, un profil ou un perçage…",
   "shaping.upper": "Haut",
   "shaping.no_matches": "Aucun fraisage ne correspond à la recherche.",
   "shaping.method": "Méthode de fabrication",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Sans étiquette",
   "shaping.apply_profile": "Cliquez sur une arête pour appliquer le profil sélectionné.",
   "shaping.clean": "Nettoyer",
-  "shaping.clean_instructions": "Cliquez sur une arête profilée pour supprimer son profil."
+  "shaping.clean_instructions": "Cliquez sur un trou ou une arête usinée pour supprimer le perçage ou le profil."
 }

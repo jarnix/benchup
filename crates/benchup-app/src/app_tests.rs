@@ -1335,7 +1335,9 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
         assert!(find_text_position(&output, tr!("app.tools")).is_none());
         let separators = rail_separator_positions(&output);
         let separators: Vec<_> = separators.into_iter().filter(|p| rail.contains(*p)).collect();
-        assert_eq!(separators.len(), 1);
+        assert_eq!(separators.len(), 2);
+        assert!(button.x < separators[1].x);
+        assert!(separators[1].x < text_position(&output, tr!("drill.tool")).x);
         let clean = text_position(&output, Tool::Clean.label());
         assert!(text_position(&output, Tool::Orbit.label()).x < clean.x);
         assert!(clean.x < separators[0].x);
@@ -1378,6 +1380,97 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
         assert_eq!(h.app.doc.history.position(), 1);
         assert_eq!(h.app.doc.model.routes.len(), 1);
     }
+}
+
+#[test]
+fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
+    let mut h = Harness::new();
+    h.size.x = 1600.;
+    h.app.main_section = MainSection::Shaping;
+    ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.2, 0.02));
+    let center = DVec3::new(0.15, 0.1, 0.02);
+    h.app.doc.camera.target = center;
+    h.app.doc.camera.distance = 0.65;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, tr!("drill.tool")));
+    assert!(h.app.drilling());
+    for _ in 0..24 { h.frame(vec![], egui::Modifiers::NONE); }
+    let point = h.at(center);
+    let frame = h.frame(vec![egui::Event::PointerMoved(point)], egui::Modifiers::NONE);
+    text_position(&frame, tr!("joinery.diameter"));
+    assert!(h.app.router.through);
+    assert!(h.app.snap.unwrap().point.distance(center) < 1e-5);
+    let face = h.app.hover.unwrap();
+    let builds = h.app.scene_cache.mesh_builds;
+    let overlays = h.app.drill_overlay.mesh_builds;
+    let other = h.at(center + DVec3::X * 0.04);
+    h.frame(vec![egui::Event::PointerMoved(other)], egui::Modifiers::NONE);
+    assert_eq!(h.app.hover, Some(face));
+    assert!(h.app.snap.unwrap().point.distance(center) > 0.03);
+    assert_eq!(h.app.scene_cache.mesh_builds, builds);
+    assert!(h.app.drill_overlay.mesh_builds > overlays);
+    let before = h.app.doc.model.clone();
+    h.click(point);
+    assert_eq!(h.app.doc.history.position(), 1);
+    assert_eq!(h.app.doc.model.faces[&face].holes.len(), 1);
+    let bytes = crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
+    let saved = crate::project_files::decode(&bytes).unwrap();
+    assert_eq!(saved.model.faces, h.app.doc.model.faces);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+    h.app.undo(&h.ctx, true);
+    assert_eq!(h.app.doc.model.faces, saved.model.faces);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let through = menu_text_position(&frame, tr!("drill.through"));
+    h.frame(vec![egui::Event::PointerMoved(through)], egui::Modifiers::NONE);
+    h.click(through);
+    assert!(!h.app.router.through);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&frame, tr!("router.depth"));
+    h.key(Key::Escape);
+    assert_eq!(h.app.tool, Tool::Select);
+}
+
+#[test]
+fn shaping_drill_select_edit_clean_and_undo() {
+    let mut h = Harness::new();
+    h.size.x = 1600.;
+    h.app.main_section = MainSection::Shaping;
+    let board = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.2, 0.02));
+    let center = DVec3::new(0.15, 0.1, 0.02);
+    h.app.doc.camera.target = center;
+    h.app.doc.camera.distance = 0.65;
+    let face = h.app.doc.model.faces.values().find(|f| h.app.doc.model.face_contains(f, center, false)).unwrap().id;
+    let stock = h.app.doc.model.clone();
+    h.app.doc.model.drill(face, center, 0.018, None).unwrap();
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.click(h.at(center));
+    assert_eq!(h.app.doc.model.edit_context, Some(board));
+    assert!(h.app.selected_drill().is_some());
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&frame, tr!("drill.through")));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    text_position(&frame, tr!("router.depth"));
+    h.click(text_position(&frame, tr!("common.apply")));
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let id = h.app.selected_drill().unwrap();
+    assert!(h.app.doc.model.drills()[&id].settings.depth.is_some());
+    assert_eq!(h.app.doc.history.position(), 1);
+    let edited = h.app.doc.model.clone();
+    h.click(text_position(&frame, Tool::Clean.label()));
+    h.click(h.at(center));
+    assert_eq!(h.app.doc.model.faces, stock.faces);
+    assert_eq!(h.app.doc.history.position(), 2);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, edited);
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.app.set_tool(Tool::Select);
+    h.key(Key::ArrowDown);
+    assert_eq!(h.app.selected_drill(), Some(id));
+    h.key(Key::Delete);
+    assert_eq!(h.app.doc.model.faces, stock.faces);
 }
 
 #[test]
@@ -3578,6 +3671,15 @@ fn gpu_renders_individual_display_options() {
 }
 
 #[test]
+#[ignore = "Requires a GPU adapter; writes target/qa/drill.png for visual inspection"]
+fn gpu_renders_shaping_drill() {
+    let state = gpu_test_state();
+    for snapshot in ["drill", "drill-edit"] {
+        render_snapshots(state.clone(), false, Some(snapshot));
+    }
+}
+
+#[test]
 #[ignore = "Requires a GPU adapter; writes target/qa/shaping.png for visual inspection"]
 fn gpu_renders_shaping_workspace() {
     let state = gpu_test_state();
@@ -4099,6 +4201,23 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 _ => MainSection::Design,
             };
         }
+        if matches!(snapshot, "drill" | "drill-edit") {
+            app = BenchUpApp::with_document(Document::default(), None, true);
+            app.main_section = MainSection::Shaping;
+            app.arm_drill();
+            app.router.diameter = 0.035;
+            ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.18, 0.025));
+            let center = DVec3::new(0.15, 0.09, 0.025);
+            let face = app.doc.model.faces.values().find(|f| app.doc.model.face_contains(f, center, false)).unwrap().id;
+            app.doc.model.drill(face, center, app.router.diameter, None).unwrap();
+            if snapshot == "drill-edit" {
+                let id = *app.doc.model.drills().keys().next().unwrap();
+                app.inspect_drill(id, &ctx);
+            }
+            app.doc.camera.target = center;
+            app.doc.camera.distance = 0.55;
+            app.doc.display.grid = false;
+        }
         if matches!(snapshot, "shaping" | "shaping-narrow") {
             use benchup_core::router::{Profile, Settings};
             app = BenchUpApp::with_document(Document::default(), None, true);
@@ -4560,7 +4679,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
             (1060, 900)
         } else if snapshot == "shaping-narrow" {
             (1050, 800)
-        } else if matches!(snapshot, "shaping" | "shaping-profiles" | "design-profiles" | "joinery-profiles" | "workshop-plan") {
+        } else if matches!(snapshot, "drill" | "drill-edit" | "shaping" | "shaping-profiles" | "design-profiles" | "joinery-profiles" | "workshop-plan") {
             (1870, 1025)
         } else {
             (1440_u32, 900_u32)
@@ -4657,6 +4776,12 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 vec![egui::Event::PointerMoved(point)]
             } else if matches!(snapshot, "solid-union" | "solid-split" | "flip-planes") {
                 vec![egui::Event::PointerMoved(egui::pos2(1100., 90.))]
+            } else if snapshot == "drill" && frame > 0 {
+                // Move across the same face without a camera change.
+                let x = if frame == 1 { 0.07 } else { 0.23 };
+                let point = app.viewport.min + pv(app.doc.camera
+                    .project(DVec3::new(x, 0.09, 0.025), dv(app.viewport.size())).unwrap());
+                vec![egui::Event::PointerMoved(point)]
             } else if snapshot == "context-menu" && frame < 2 {
                 let point = app.viewport.min
                     + pv(app

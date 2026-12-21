@@ -26,6 +26,7 @@ pub mod objects;
 mod reparent;
 pub mod selection;
 pub mod solids;
+pub mod drill;
 pub mod surface_treatment;
 pub mod tags;
 pub mod units;

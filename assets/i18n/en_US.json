@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Remove hole",
+  "drill.edit": "Edit hole",
+  "drill.holes": "Holes",
+  "drill.tool": "Drill",
+  "drill.through": "Through",
+  "drill.hint": "Click a face to drill perpendicular to it. Esc to finish.",
+  "drill.invalid": "Choose a solid face with enough room for the diameter and depth.",
   "joinery.clearance_and_trim": "Clearance and trimming",
   "joinery.tool_mortise": "Mortise",
   "joinery.tile_mortise": "Mortise & tenon",
@@ -2740,14 +2747,14 @@
   "shaping.minutes": "{minutes} min",
   "shaping.sharp_edges": "Edges left sharp",
   "shaping.no_sharp_edges": "No sharp edges left.",
-  "shaping.select_hint": "Select a part or edge · ↑ ↓ Browse profiles · Delete removes the selected profile",
+  "shaping.select_hint": "Select a part, edge or hole · ↑ ↓ Browse shapes · Delete removes the selected shape",
   "shaping.lower": "Lower",
   "shaping.cut_outline": "For a hole or cutout, open the piece, draw a closed outline on its face, then use Extrude to cut to depth.",
   "shaping.no_routes": "No edges have a routing profile yet.",
   "shaping.both": "All",
   "shaping.section": "Edge cross section",
   "shaping.more_profiles": "More profiles",
-  "shaping.search_routes": "Search by part, edge or profile…",
+  "shaping.search_routes": "Search by part, edge, profile or hole…",
   "shaping.upper": "Upper",
   "shaping.no_matches": "No matching routings.",
   "shaping.method": "How you’ll make it",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Untagged",
   "shaping.apply_profile": "Click an edge to apply the selected profile.",
   "shaping.clean": "Clean",
-  "shaping.clean_instructions": "Click a shaped edge to remove its profile."
+  "shaping.clean_instructions": "Click a hole or a shaped edge to remove the hole or profile."
 }

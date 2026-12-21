@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Rimuovi foro",
+  "drill.edit": "Modifica foro",
+  "drill.holes": "Fori",
+  "drill.tool": "Forare",
+  "drill.through": "Passante",
+  "drill.hint": "Fai clic su una faccia per forarla perpendicolarmente. Esc per terminare.",
+  "drill.invalid": "Scegli una faccia di un solido con spazio sufficiente per diametro e profondità.",
   "joinery.clearance_and_trim": "Gioco e rifilatura",
   "joinery.tool_mortise": "Mortasa",
   "joinery.tile_mortise": "Mortasa e tenone",
@@ -2730,14 +2737,14 @@
   "shaping.minutes": "{minutes} min",
   "shaping.sharp_edges": "Spigoli senza profilo",
   "shaping.no_sharp_edges": "Non rimangono spigoli senza profilo.",
-  "shaping.select_hint": "Seleziona un pezzo o uno spigolo · ↑ ↓ Sfoglia i profili · Canc rimuove il profilo selezionato",
+  "shaping.select_hint": "Seleziona un pezzo, uno spigolo o un foro · ↑ ↓ Scorri forme · Canc per rimuovere la forma",
   "shaping.lower": "Inferiore",
   "shaping.cut_outline": "Per un foro o un ritaglio, apri il pezzo, disegna un contorno chiuso sulla faccia e usa Estrudi fino alla profondità desiderata.",
   "shaping.no_routes": "Nessuno spigolo ha ancora un profilo di fresatura.",
   "shaping.both": "Tutti",
   "shaping.section": "Sezione del bordo",
   "shaping.more_profiles": "Altri profili",
-  "shaping.search_routes": "Cerca per pezzo, spigolo o profilo…",
+  "shaping.search_routes": "Cerca pezzo, spigolo, profilo o foro…",
   "shaping.upper": "Superiore",
   "shaping.no_matches": "Nessuna fresatura corrisponde alla ricerca.",
   "shaping.method": "Metodo di lavorazione",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Senza etichetta",
   "shaping.apply_profile": "Fai clic su uno spigolo per applicare il profilo selezionato.",
   "shaping.clean": "Pulisci",
-  "shaping.clean_instructions": "Fai clic su uno spigolo profilato per rimuoverne il profilo."
+  "shaping.clean_instructions": "Fai clic su un foro o uno spigolo sagomato per rimuovere il foro o il profilo."
 }

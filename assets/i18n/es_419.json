@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Eliminar orificio",
+  "drill.edit": "Editar orificio",
+  "drill.holes": "Orificios",
+  "drill.tool": "Taladrar",
+  "drill.through": "Pasante",
+  "drill.hint": "Haz clic en una cara para perforar perpendicularmente. Esc para terminar.",
+  "drill.invalid": "Elige una cara de un sólido con espacio suficiente para el diámetro y la profundidad.",
   "joinery.clearance_and_trim": "Holgura y recorte",
   "joinery.tool_mortise": "Mortaja",
   "joinery.tile_mortise": "Caja y espiga",
@@ -2725,14 +2732,14 @@
   "shaping.minutes": "{minutes} min",
   "shaping.sharp_edges": "Aristas sin perfilar",
   "shaping.no_sharp_edges": "No quedan aristas sin perfilar.",
-  "shaping.select_hint": "Selecciona una pieza o arista · ↑ ↓ Recorre los perfiles · Supr elimina el perfil seleccionado",
+  "shaping.select_hint": "Selecciona una pieza, arista u orificio · ↑ ↓ Explorar formas · Supr para eliminar la forma",
   "shaping.lower": "Inferior",
   "shaping.cut_outline": "Para hacer un orificio o un recorte, abre la pieza, dibuja un contorno cerrado en la cara y usa Extruir hasta la profundidad deseada.",
   "shaping.no_routes": "Ninguna arista tiene aún un perfil de fresado.",
   "shaping.both": "Todos",
   "shaping.section": "Sección del canto",
   "shaping.more_profiles": "Más perfiles",
-  "shaping.search_routes": "Buscar por pieza, arista o perfil…",
+  "shaping.search_routes": "Buscar pieza, arista, perfil u orificio…",
   "shaping.upper": "Superior",
   "shaping.no_matches": "Ningún fresado coincide con la búsqueda.",
   "shaping.method": "Cómo hacerlo",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Sin etiqueta",
   "shaping.apply_profile": "Haz clic en una arista para aplicar el perfil seleccionado.",
   "shaping.clean": "Limpiar",
-  "shaping.clean_instructions": "Haz clic en una arista perfilada para quitar su perfil."
+  "shaping.clean_instructions": "Haz clic en un orificio o una arista perfilada para eliminar el orificio o el perfil."
 }

@@ -10,6 +10,7 @@ pub(super) const SHARP_EDGES_SEARCH_ID: &str = "shaping_stage/sharp_edges/search
 pub(super) struct ShapingLists {
     revision: Option<u64>,
     groups: Vec<BTreeSet<u64>>,
+    pub(super) drills: std::collections::BTreeMap<u64, benchup_core::drill::Drill>,
     sharp: Vec<u64>,
 }
 
@@ -37,6 +38,9 @@ impl ShapingLists {
             groups.entry(key).or_insert_with(BTreeSet::new).insert(id);
         }
         self.groups = groups.into_values().collect();
+        self.drills = model.drills();
+        let drill_edges: BTreeSet<_> = self.drills.values().flat_map(|d| d.edges.iter().copied()).collect();
+        self.groups.extend(self.drills.keys().map(|&id| BTreeSet::from([id])));
 
         let mut sides = std::collections::BTreeMap::new();
         for face in model.faces.values().filter(|face| {
@@ -60,7 +64,7 @@ impl ShapingLists {
         self.sharp = model
             .edges
             .values()
-            .filter(|edge| !entities.get(edge.id).hidden && !model.routes.contains_key(&edge.id))
+            .filter(|edge| !entities.get(edge.id).hidden && !model.routes.contains_key(&edge.id) && !drill_edges.contains(&edge.id))
             .filter_map(|edge| {
                 let key = (
                     entities.parent(edge.id),
@@ -178,6 +182,9 @@ impl SectionContents<ShapingSection> for BenchUpApp {
     }
 
     fn context_title(&self, section: ShapingSection) -> Option<String> {
+        if section == ShapingSection::Editor && (self.drilling() || self.selected_drill().is_some()) {
+            return Some(tr!("drill.tool").into());
+        }
         (section == ShapingSection::Editor)
             .then(|| self.shaping_feature())
             .flatten()
@@ -247,12 +254,12 @@ impl BenchUpApp {
         if self.history_preview.is_some() {
             return;
         }
-        let current = self.shaping_feature().map(|(edge, _)| edge);
+        let current = self.selected_drill().or_else(|| self.shaping_feature().map(|(edge, _)| edge));
         let groups = &self.shaping_lists.groups;
         let index = current.and_then(|edge| groups.iter().position(|group| group.contains(&edge)));
         let editable = |group: &BTreeSet<u64>| {
             group.first().is_some_and(|&edge| {
-                self.doc.model.routes.contains_key(&edge)
+                (self.doc.model.routes.contains_key(&edge) || self.shaping_lists.drills.contains_key(&edge))
                     && !self.doc.model.is_hidden(edge)
                     && !self.doc.model.is_locked(edge)
             })
@@ -269,12 +276,16 @@ impl BenchUpApp {
                 .find(|group| editable(group))
         };
         if let Some(edges) = next.cloned() {
+            if let Some(&id) = edges.first().filter(|id| self.shaping_lists.drills.contains_key(id)) {
+                self.inspect_drill(id, ctx);
+                return;
+            }
             self.apply_shaping_menu_action(edges, router::ShapingMenuAction::Edit, ctx);
         }
     }
 
     fn shaping_routes(&mut self, ui: &mut egui::Ui) {
-        if self.doc.model.routes.is_empty() {
+        if self.shaping_lists.groups.is_empty() {
             if !self.shaping_filter.trim().is_empty() {
                 ui.text_weak(tr!("shaping.no_matches"));
             } else if !self.model_has_list_geometry() {
@@ -295,7 +306,9 @@ impl BenchUpApp {
         let mut picked = None;
         let mut menu_action = None;
         ui.add_space(workshop_controls::LIST_HEADING_TOP_SPACING);
-        workshop_controls::group_heading(ui, tr!("shaping.edge_profiles"), None);
+        if !model.routes.is_empty() {
+            workshop_controls::group_heading(ui, tr!("shaping.edge_profiles"), None);
+        }
         for edges in &self.shaping_lists.groups {
             let id = *edges.first().unwrap();
             let Some(settings) = model.routes.get(&id) else {
@@ -355,7 +368,7 @@ impl BenchUpApp {
                     row
                 })
                 .inner;
-            if row.hovered() {
+            if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.extend(edges);
             }
             row.context_menu(|ui| {
@@ -367,10 +380,46 @@ impl BenchUpApp {
                 picked = Some((parent, edges.clone()));
             }
         }
+        let mut drill_action = None;
+        if !self.shaping_lists.drills.is_empty() {
+            workshop_controls::group_heading(ui, tr!("drill.holes"), None);
+        }
+        for (&id, hole) in &self.shaping_lists.drills {
+            let diameter = router::shaping_length(hole.settings.diameter);
+            let title = format!("{} · Ø {diameter}", tr!("drill.tool"));
+            let depth = hole.settings.depth.map(router::shaping_length)
+                .unwrap_or_else(|| tr!("drill.through").into());
+            let part = entities.parent(id).and_then(|p| model.objects.get(&p))
+                .map_or("", |o| o.name.as_str());
+            let detail = format!("{part} #{id}");
+            if !query.is_empty() && !format!("{title} {detail} {depth}").to_lowercase().contains(&query) {
+                continue;
+            }
+            matched = true;
+            let state = entities.get(id);
+            let enabled = self.history_preview.is_none() && !state.hidden && !state.locked;
+            let row = ui.add_enabled_ui(enabled, |ui| {
+                let row = workshop_controls::list_row_with_metadata(
+                    ui, "", &title, &detail, &depth, self.selected_drill() == Some(id),
+                );
+                let icon = Rect::from_center_size(
+                    egui::pos2(row.rect.left() + 19., row.rect.center().y), Vec2::splat(15.),
+                );
+                drill::drill_icon(ui.painter(), icon, workshop_controls::muted(ui));
+                row
+            }).inner;
+            if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) { self.outliner_hover.extend(&hole.walls); }
+            if row.clicked() { drill_action = Some((id, false)); }
+            row.context_menu(|ui| {
+                if let Some(remove) = drill::menu(ui) { drill_action = Some((id, remove)); }
+            });
+        }
         if !matched {
             ui.text_weak(tr!("shaping.no_matches"));
         }
-        if let Some((edges, action)) = menu_action {
+        if let Some((id, remove)) = drill_action {
+            self.drill_action(id, remove, ui.ctx());
+        } else if let Some((edges, action)) = menu_action {
             self.apply_shaping_menu_action(edges, action, ui.ctx());
         } else if let Some((parent, edges)) = picked {
             self.navigate_context(parent, ui.ctx());
@@ -427,7 +476,7 @@ impl BenchUpApp {
                     )
                 })
                 .inner;
-            if row.hovered() {
+            if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.insert(id);
             }
             row.context_menu(|ui| {

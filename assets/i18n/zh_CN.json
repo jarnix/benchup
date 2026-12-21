@@ -1,4 +1,11 @@
 {
+  "drill.remove": "移除孔",
+  "drill.edit": "编辑孔",
+  "drill.holes": "钻孔列表",
+  "drill.tool": "钻孔",
+  "drill.through": "通孔",
+  "drill.hint": "单击表面进行垂直钻孔。按 Esc 结束。",
+  "drill.invalid": "请选择有足够空间容纳孔径和深度的实体表面。",
   "joinery.clearance_and_trim": "间隙与修剪",
   "joinery.tool_mortise": "卯孔",
   "joinery.tile_mortise": "榫卯",
@@ -2740,14 +2747,14 @@
   "shaping.minutes": "{minutes} 分钟",
   "shaping.sharp_edges": "未加工的锐边",
   "shaping.no_sharp_edges": "没有剩余的锐边。",
-  "shaping.select_hint": "选择零件或边 · ↑ ↓ 浏览轮廓 · Delete 移除所选轮廓",
+  "shaping.select_hint": "选择零件、边或孔 · ↑ ↓ 浏览造型 · Delete 移除所选造型",
   "shaping.lower": "下侧",
   "shaping.cut_outline": "要钻孔或开槽，请打开零件，在表面绘制闭合轮廓，然后使用拉伸工具切至所需深度。",
   "shaping.no_routes": "尚未对任何边应用铣削轮廓。",
   "shaping.both": "全部",
   "shaping.section": "边缘截面",
   "shaping.more_profiles": "更多轮廓",
-  "shaping.search_routes": "按零件、边或轮廓搜索…",
+  "shaping.search_routes": "搜索零件、边、轮廓或孔…",
   "shaping.upper": "上侧",
   "shaping.no_matches": "没有匹配的铣削记录。",
   "shaping.method": "加工方法",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "未标记",
   "shaping.apply_profile": "点击一条边以应用所选轮廓。",
   "shaping.clean": "清除",
-  "shaping.clean_instructions": "点击已成型的边以移除其轮廓。"
+  "shaping.clean_instructions": "单击孔或已加工的边以移除孔或轮廓。"
 }

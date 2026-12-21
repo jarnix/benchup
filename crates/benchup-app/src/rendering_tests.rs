@@ -550,3 +550,28 @@ fn eraser_hover_stroke_delete_and_undo_keep_resident_geometry_inside_a_group() {
         "Undo must restore the same GPU buffers"
     );
 }
+
+#[test]
+fn shaping_drill_preview_reuses_large_scene_buffers() {
+    let mut doc = Document::default();
+    doc.model = crate::picking::tests::triangle_grid(2048);
+    let board = ui_solid_box(&mut doc.model, DVec3::Z, DVec3::new(0.3, 0.1, 1.04));
+    let center = DVec3::new(0.15, 0.05, 1.04);
+    let mut app = BenchUpApp::with_document(doc, None, true);
+    let ctx = egui::Context::default();
+    app.switch_main_section(MainSection::Shaping, &ctx);
+    app.arm_drill();
+    app.doc.camera.target = center;
+    app.doc.camera.distance = 0.65;
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    app.viewport = rect;
+    render(&mut app, &ctx, rect);
+    for offset in [0., 20., 40.] {
+        app.update_pointer(rect.center() + egui::vec2(offset, 0.));
+        assert_eq!(app.doc.model.parent(app.hover.unwrap()), Some(board));
+        assert!(app.snap.is_some());
+        render(&mut app, &ctx, rect);
+        assert_eq!(app.scene_cache.resident_builds(), 1);
+        assert_eq!(app.scene_cache.mesh_builds, 0);
+    }
+}

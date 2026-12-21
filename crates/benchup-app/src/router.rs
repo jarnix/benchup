@@ -14,6 +14,10 @@ pub(super) struct Preferences {
     pub brush: bool,
     pub shaping_orbit: bool,
     pub shaping_clean: bool,
+    pub drill: bool,
+    pub diameter: f64,
+    pub drill_depth: f64,
+    pub through: bool,
     brush_presets: Vec<Settings>,
 }
 
@@ -23,6 +27,10 @@ impl Default for Preferences {
             brush: false,
             shaping_orbit: false,
             shaping_clean: false,
+            drill: false,
+            diameter: 0.008,
+            drill_depth: 0.012,
+            through: true,
             brush_presets: Vec::new(),
             settings: Settings {
                 profile: Profile::None,
@@ -34,6 +42,12 @@ impl Default for Preferences {
 
 impl Preferences {
     pub(super) fn sanitize(&mut self) {
+        if !Settings::SIZE.contains(&self.diameter) {
+            self.diameter = Self::default().diameter;
+        }
+        if !Settings::SIZE.contains(&self.drill_depth) {
+            self.drill_depth = Self::default().drill_depth;
+        }
         if !self.settings.valid() {
             self.settings = Settings::default();
         }
@@ -91,6 +105,7 @@ fn apply_draft(model: &mut Model, draft: &BTreeMap<u64, Settings>) {
 
 #[derive(Default)]
 pub(super) struct Editor {
+    pub(super) drill: Option<drill::Draft>,
     pub(super) active: bool,
     pub(super) reveal: bool,
     pub(super) scroll_to: bool,
@@ -145,7 +160,7 @@ struct Validation {
     result: benchup_core::joinery::GeometryEvaluation,
 }
 
-fn size_field(ui: &mut egui::Ui, id: &str, label: &str, meters: &mut f64) {
+pub(super) fn size_field(ui: &mut egui::Ui, id: &str, label: &str, meters: &mut f64) {
     crate::inspector_table::inspector_field(ui, id, label, |ui| ui.add(size_input(meters)));
 }
 
@@ -172,7 +187,7 @@ pub(super) fn shaping_feature_title(settings: Settings) -> String {
     format!("{} · {width}", settings.profile.label())
 }
 
-fn shaping_length(meters: f64) -> String {
+pub(super) fn shaping_length(meters: f64) -> String {
     crate::cutting_plan::metric_length((meters * 10000.).round() as u64)
 }
 
@@ -730,7 +745,7 @@ fn profile_dimensions(ui: &mut egui::Ui, settings: &mut Settings, surface: bool)
 enum BrushInput<'a> {
     Distance(&'a mut f64),
     Angle(&'a mut f64),
-    Reverse(&'a mut bool),
+    Toggle(&'a mut bool),
 }
 
 fn brush_inputs(settings: &mut Settings) -> Vec<(&'static str, BrushInput<'_>)> {
@@ -762,7 +777,7 @@ fn brush_inputs(settings: &mut Settings) -> Vec<(&'static str, BrushInput<'_>)> 
     if matches!(profile, Profile::Bevel | Profile::Rabbet | Profile::Groove) {
         inputs.push((
             tr!("router.reverse"),
-            BrushInput::Reverse(&mut settings.reverse),
+            BrushInput::Toggle(&mut settings.reverse),
         ));
     }
     inputs
@@ -788,7 +803,7 @@ fn brush_input(
     let input = match input {
         BrushInput::Distance(value) => size_input(value),
         BrushInput::Angle(value) => angle_input(value),
-        BrushInput::Reverse(value) => {
+        BrushInput::Toggle(value) => {
             let mut cell = ui.new_child(
                 builder.max_rect(rect).layout(egui::Layout::centered_and_justified(
                     egui::Direction::LeftToRight,
@@ -844,25 +859,38 @@ impl BenchUpApp {
         const MIN_FIELD_WIDTH: f32 = 100.;
 
         let layer = shaping_options_layer_id();
-        let visible = self.shaping_brush_profile().is_some() && self.history_preview.is_none();
+        let drill = self.drilling();
+        let visible = (drill || self.shaping_brush_profile().is_some()) && self.history_preview.is_none();
         let progress = ui.ctx().animate_bool(layer.id.with("slide"), visible);
         let previous = self.router_editor.duplicate.unwrap_or(self.router.settings);
         let profile = previous.profile;
-        if progress <= 0. || profile == Profile::None {
+        if progress <= 0. || (!drill && profile == Profile::None) {
             return None;
         }
         let width = viewports::tool_panel_width(viewport)?;
         let inner_width = width - 2. * INSET;
         let colors = Palette::for_ui(ui);
         let title = ui.painter().layout(
-            profile.label().into(),
+            if drill { tr!("drill.tool") } else { profile.label() }.into(),
             sidebar_title_font(ui.style()),
             colors.ink,
             inner_width - 22.,
         );
         let header_height = title.size().y.max(20.);
         let mut settings = previous;
-        let inputs = brush_inputs(&mut settings);
+        let mut diameter = self.router.diameter;
+        let mut depth = self.router.drill_depth;
+        let mut through = self.router.through;
+        let inputs = if drill {
+            let mut fields = vec![(tr!("joinery.diameter"), BrushInput::Distance(&mut diameter))];
+            if !through {
+                fields.push((tr!("router.depth"), BrushInput::Distance(&mut depth)));
+            }
+            fields.push((tr!("drill.through"), BrushInput::Toggle(&mut through)));
+            fields
+        } else {
+            brush_inputs(&mut settings)
+        };
         let columns = (((inner_width + GAP) / (MIN_FIELD_WIDTH + GAP)) as usize)
             .clamp(1, inputs.len());
         let rows = inputs.len().div_ceil(columns);
@@ -882,7 +910,11 @@ impl BenchUpApp {
                     top + egui::vec2(8., header_height * 0.5),
                     Vec2::splat(16.),
                 );
-                profile_tile_icon(ui.painter(), icon, profile, colors.ink);
+                if drill {
+                    drill::drill_icon(ui.painter(), icon, colors.ink);
+                } else {
+                    profile_tile_icon(ui.painter(), icon, profile, colors.ink);
+                }
                 ui.painter().galley(
                     top + egui::vec2(22., (header_height - title.size().y) * 0.5),
                     title,
@@ -897,11 +929,15 @@ impl BenchUpApp {
                         ),
                         egui::vec2(field_width, FIELD_HEIGHT),
                     );
-                    brush_input(ui, cell, (profile as u8, index), label, input, interactive);
+                    brush_input(ui, cell, (if drill { u8::MAX } else { profile as u8 }, index), label, input, interactive);
                 }
             },
         );
-        if interactive && settings != previous {
+        if drill && interactive {
+            self.router.diameter = diameter;
+            self.router.drill_depth = depth;
+            self.router.through = through;
+        } else if interactive && settings != previous {
             if let Some(duplicate) = &mut self.router_editor.duplicate {
                 *duplicate = settings;
             } else {
@@ -989,6 +1025,10 @@ impl BenchUpApp {
     }
 
     pub(super) fn clean_shaping_click(&mut self, pos: Pos2, ctx: &egui::Context) {
+        if let Some(id) = self.drill_at(pos) {
+            self.modify_drill(id, None, ctx);
+            return;
+        }
         if let Some(edge) = self.shaped_edge_at(pos)
             && self.apply_shaping_profile(BTreeSet::from([edge]), ctx, |settings| {
                 settings.profile = Profile::None;
@@ -1002,6 +1042,7 @@ impl BenchUpApp {
         let profile = self.router.settings.profile;
         (self.main_section == MainSection::Shaping
             && self.tool == Tool::Router
+            && !self.router.drill
             && self.router.brush
             && SHAPING_PROFILES.contains(&profile))
             .then_some(profile)
@@ -1029,6 +1070,12 @@ impl BenchUpApp {
     }
 
     pub(super) fn shaping_viewport_menu(&mut self, ui: &mut egui::Ui) {
+        if let Some(id) = self.context_position.and_then(|point| self.drill_at(point)) {
+            if let Some(remove) = drill::menu(ui) {
+                self.drill_action(id, remove, ui.ctx());
+            }
+            return;
+        }
         let edge = self
             .context_position
             .and_then(|point| self.router_edge_at(point));
@@ -1197,6 +1244,7 @@ impl BenchUpApp {
             })
             .collect();
         self.router_editor = Editor {
+            drill: None,
             active: self.router_editor.active,
             reveal: self.router_editor.reveal,
             scroll_to: self.router_editor.scroll_to,
@@ -1454,6 +1502,10 @@ impl BenchUpApp {
     }
 
     pub(super) fn remove_shaping_feature(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.selected_drill() {
+            self.modify_drill(id, None, ctx);
+            return;
+        }
         let Some((edge, _)) = self.shaping_feature() else {
             return;
         };
@@ -1602,6 +1654,15 @@ impl BenchUpApp {
             });
     }
     pub(super) fn router_contents(&mut self, ui: &mut egui::Ui) {
+        if self.drilling() {
+            ui.text_weak(tr!("drill.hint"));
+            return;
+        }
+        if let Some(id) = self.selected_drill() {
+            self.drill_inspector(id, ui);
+            return;
+        }
+        self.router_editor.drill = None;
         if self.router_editor.scope != self.doc.model.edit_context
             || self.router_editor.selection != self.selected
         {

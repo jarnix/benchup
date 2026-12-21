@@ -26,6 +26,12 @@ impl BenchUpApp {
         hit: Option<u64>,
         additive: bool,
     ) -> bool {
+        if self.main_section == MainSection::Shaping && !additive
+            && let Some(id) = self.drill_at(position)
+        {
+            self.inspect_drill(id, ctx);
+            return true;
+        }
         let Some(hit) = hit else {
             self.selection_click = None;
             if !additive {

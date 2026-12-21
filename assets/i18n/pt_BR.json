@@ -1,4 +1,11 @@
 {
+  "drill.remove": "Remover furo",
+  "drill.edit": "Editar furo",
+  "drill.holes": "Furos",
+  "drill.tool": "Furar",
+  "drill.through": "Passante",
+  "drill.hint": "Clique em uma face para furar perpendicularmente. Esc para terminar.",
+  "drill.invalid": "Escolha uma face de um sólido com espaço suficiente para o diâmetro e a profundidade.",
   "joinery.clearance_and_trim": "Folga e recorte",
   "joinery.tool_mortise": "Caixa",
   "joinery.tile_mortise": "Caixa e espiga",
@@ -2740,14 +2747,14 @@
   "shaping.minutes": "{minutes} min",
   "shaping.sharp_edges": "Arestas sem perfil",
   "shaping.no_sharp_edges": "Não há arestas sem perfil.",
-  "shaping.select_hint": "Selecione uma peça ou aresta · ↑ ↓ Navegue pelos perfis · Delete remove o perfil selecionado",
+  "shaping.select_hint": "Selecione uma peça, aresta ou furo · ↑ ↓ Percorrer formas · Delete para remover a forma",
   "shaping.lower": "Inferior",
   "shaping.cut_outline": "Para fazer um furo ou recorte, abra a peça, desenhe um contorno fechado na face e use Extrudar até a profundidade desejada.",
   "shaping.no_routes": "Nenhuma aresta tem um perfil de fresagem ainda.",
   "shaping.both": "Todos",
   "shaping.section": "Seção da borda",
   "shaping.more_profiles": "Mais perfis",
-  "shaping.search_routes": "Buscar por peça, aresta ou perfil…",
+  "shaping.search_routes": "Buscar peça, aresta, perfil ou furo…",
   "shaping.upper": "Superior",
   "shaping.no_matches": "Nenhuma fresagem corresponde à busca.",
   "shaping.method": "Como fazer",
@@ -2773,5 +2780,5 @@
   "outliner.untagged": "Sem etiqueta",
   "shaping.apply_profile": "Clique em uma aresta para aplicar o perfil selecionado.",
   "shaping.clean": "Limpar",
-  "shaping.clean_instructions": "Clique em uma aresta perfilada para remover seu perfil."
+  "shaping.clean_instructions": "Clique em um furo ou uma aresta perfilada para remover o furo ou o perfil."
 }

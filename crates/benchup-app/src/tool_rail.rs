@@ -14,6 +14,7 @@ const NAVIGATION_TOOLS: [Tool; 2] = [Tool::Select, Tool::Orbit];
 enum RailItem {
     Tool(Tool),
     Profile(Profile),
+    Drill,
 }
 
 // Separate creation and navigation from modeling, then separate the utility tools.
@@ -96,8 +97,8 @@ impl BenchUpApp {
         match self.main_section {
             MainSection::Joinery => Self::rail_width(NAVIGATION_TOOLS.len(), 0),
             MainSection::Shaping => Self::rail_width(
-                NAVIGATION_TOOLS.len() + 1 + router::SHAPING_PROFILES.len(),
-                1,
+                NAVIGATION_TOOLS.len() + 2 + router::SHAPING_PROFILES.len(),
+                2,
             ),
             _ => Self::rail_width(self.tool_rail_order.len(), self.tool_rail_separators.len()),
         }
@@ -524,8 +525,11 @@ impl BenchUpApp {
         let content_left = ui.cursor().left();
         let selection = ui.painter().add(egui::Shape::Noop);
         let shaping = self.main_section == MainSection::Shaping;
-        let current = self.shaping_brush_profile()
-            .map_or(RailItem::Tool(self.tool), RailItem::Profile);
+        let current = if self.drilling() {
+            RailItem::Drill
+        } else {
+            self.shaping_brush_profile().map_or(RailItem::Tool(self.tool), RailItem::Profile)
+        };
         let mut button = |ui: &mut egui::Ui, item: RailItem| {
             let (rect, response) = ui.allocate_exact_size(BUTTON_SIZE, Sense::click());
             let active = current == item;
@@ -545,6 +549,14 @@ impl BenchUpApp {
             }
             self.paint_rail_slot(ui, &response, item, None, active, false);
             match item {
+                RailItem::Drill => {
+                    if self.doc.display.tool_tooltips {
+                        response.clone().on_hover_text(tr!("drill.hint"));
+                    }
+                    if response.clicked() {
+                        self.arm_drill();
+                    }
+                }
                 RailItem::Profile(profile) => {
                     let response = if self.doc.display.tool_tooltips {
                         response.on_hover_ui(|ui| {
@@ -570,15 +582,20 @@ impl BenchUpApp {
         }
         if shaping {
             button(ui, RailItem::Tool(Tool::Clean));
-            let (_, rect) = ui.allocate_space(egui::vec2(SEPARATOR_WIDTH, BUTTON_SIZE.y));
-            ui.painter().vline(
-                rect.center().x,
-                rect.shrink2(egui::vec2(0., 6.)).y_range(),
-                Stroke::new(1., Palette::for_ui(ui).border),
-            );
+            let separator = |ui: &mut egui::Ui| {
+                let (_, rect) = ui.allocate_space(egui::vec2(SEPARATOR_WIDTH, BUTTON_SIZE.y));
+                ui.painter().vline(
+                    rect.center().x,
+                    rect.shrink2(egui::vec2(0., 6.)).y_range(),
+                    Stroke::new(1., Palette::for_ui(ui).border),
+                );
+            };
+            separator(ui);
             for profile in router::SHAPING_PROFILES {
                 button(ui, RailItem::Profile(profile));
             }
+            separator(ui);
+            button(ui, RailItem::Drill);
         }
     }
 
@@ -593,6 +610,7 @@ impl BenchUpApp {
     ) -> Color32 {
         let rect = response.rect;
         let (label, shortcut) = match item {
+            RailItem::Drill => (tr!("drill.tool"), ""),
             RailItem::Profile(profile) => (profile.label(), ""),
             RailItem::Tool(tool) => {
                 let label = match group {
@@ -642,6 +660,7 @@ impl BenchUpApp {
             shortcut,
             color,
             |painter, icon| match item {
+                RailItem::Drill => drill::drill_icon(painter, icon, color),
                 RailItem::Profile(profile) => router::profile_tile_icon(painter, icon, profile, color),
                 RailItem::Tool(tool) => icons::rail_tool(painter, icon, tool, color),
             },
