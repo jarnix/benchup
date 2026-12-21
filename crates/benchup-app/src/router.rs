@@ -2350,7 +2350,7 @@ mod tests {
         };
         render(&mut app);
         let stock = app.doc.model.vertices.clone();
-        app.commit_route_draft(&ctx);
+        app.commit_route_draft(tr!("router.applied"), &ctx);
         assert!(app.doc.model.routes.contains_key(&edge));
         assert_eq!(app.doc.model.vertices, stock);
         render(&mut app);
