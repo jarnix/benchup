@@ -349,17 +349,26 @@ fn fragment_main(input: Output) -> @location(0) vec4<f32> {
 // A steep incident plane must not pull a hidden edge through another object.
 // Test the unexpanded centerline as well as the stroke footprint. Incident-face
 // IDs avoid falsely clipping a visible boundary against its own pixel sample.
-fn hidden_center(input: Output) -> bool {
+fn hidden_center(input: Output, paper: bool) -> bool {
     // Fragment position.w is reciprocal clip w. Multiplying the perspective-
     // interpolated center by it recovers screen-linear centerline NDC.
     let center = input.center * input.position.w;
     let size = vec2<i32>(textureDimensions(visible_faces));
     let uv = center.xy * vec2<f32>(0.5,-0.5) + vec2<f32>(0.5);
-    let pixel = clamp(vec2<i32>(uv * vec2<f32>(size)),vec2<i32>(0),size-vec2<i32>(1));
-    let visible = textureLoad(visible_faces,pixel,0).xy;
+    let sample_point = uv * vec2<f32>(size);
+    let pixel = clamp(vec2<i32>(sample_point),vec2<i32>(0),size-vec2<i32>(1));
+    let visible = textureLoad(visible_faces,pixel,0);
     let face = visible.x;
     if face == 0u || any(input.faces == vec4<u32>(face)) { return false; }
-    return bitcast<f32>(visible.y) < center.z - 0.00000024;
+    var depth = bitcast<f32>(visible.y);
+    if paper {
+        // Reconstruct the face depth at the subpixel centerline. A flush
+        // joint has equal depth here even when the sampled pixel lies on
+        // the portion of the adjacent board that slopes toward the eye.
+        let displacement = sample_point - (vec2<f32>(pixel) + vec2<f32>(0.5));
+        depth += dot(bitcast<vec2<f32>>(visible.zw), displacement);
+    }
+    return depth < center.z - 0.00000024;
 }
 @fragment
 fn fragment_visibility(@builtin(position) position: vec4<f32>,
@@ -375,15 +384,24 @@ fn fragment_visibility_effect(@builtin(position) position: vec4<f32>,
     return vec2<u32>(faces.x,bitcast<u32>(position.z));
 }
 @fragment
+fn paper_visibility(@builtin(position) position: vec4<f32>,
+    @location(3) @interpolate(flat) faces: vec4<u32>,
+    @location(7) @interpolate(flat) stamp: f32,
+    @location(8) clip: vec3<f32>) -> @location(0) vec4<u32> {
+    let slope = vec2<f32>(dpdx(position.z), dpdy(position.z));
+    if agent_reveal(stamp, camera.agent_effect.x, agent_uv(clip), camera.viewport.xy) < 0.0 { discard; }
+    return vec4<u32>(faces.x,bitcast<u32>(position.z),bitcast<vec2<u32>>(slope));
+}
+@fragment
 fn edge_color(input: Output) -> @location(0) vec4<f32> {
     let amount = coverage(input);
-    if amount < 0.001 || hidden_center(input) { discard; }
+    if amount < 0.001 || hidden_center(input, camera.flags.z != 0.0) { discard; }
     return agent_color(input.color, input.stamp, input.clip) * amount;
 }
 @fragment
 fn edge_depth(input: Output) -> @location(0) vec4<f32> {
     let amount = coverage(input);
-    if input.position.z <= 0.0 || input.position.z >= 1.0 || input.color.a < 1.0 || amount < 0.001 || hidden_center(input) { discard; }
+    if input.position.z <= 0.0 || input.position.z >= 1.0 || input.color.a < 1.0 || amount < 0.001 || hidden_center(input, camera.flags.z != 0.0) { discard; }
     if agent_reveal(input.stamp, camera.agent_effect.x, agent_uv(input.clip), camera.viewport.xy) < 0.0 { discard; }
     return vec4<f32>(0.0);
 }

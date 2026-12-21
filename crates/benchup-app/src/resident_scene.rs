@@ -19,6 +19,7 @@ mod markers;
 #[path = "resident_regression.rs"]
 mod regression;
 const VISIBILITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+const PAPER_VISIBILITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -166,8 +167,10 @@ struct Pipelines {
     shadow: wgpu::RenderPipeline,
     unshadowed: wgpu::TextureView,
     visibility: wgpu::RenderPipeline,
+    paper_visibility: wgpu::RenderPipeline,
     edge_depth: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
+    paper_edge: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     visibility_layout: wgpu::BindGroupLayout,
     srgb: bool,
@@ -1138,7 +1141,22 @@ pub(super) fn install(
         immediate_size: 0,
     });
     let material_attributes = wgpu::vertex_attr_array![6=>Float32x3,7=>Unorm8x4];
-    let create = |edge: bool, depth: bool, visibility: bool, material: bool| {
+    use Pass::*;
+    #[derive(Clone, Copy)]
+    enum Pass {
+        Face,
+        Material,
+        Visibility,
+        PaperVisibility,
+        EdgeDepth,
+        Edge,
+        PaperEdge,
+    }
+    let create = |pass: Pass| {
+        let edge = matches!(pass, Edge | EdgeDepth | PaperEdge);
+        let depth = matches!(pass, EdgeDepth);
+        let visibility = matches!(pass, Visibility | PaperVisibility);
+        let material = matches!(pass, Material);
         let attributes = if edge {
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3,7=>Float32x3,8=>Float32x3,9=>Float32x3,10=>Unorm8x4,11=>Float32,12=>Uint32x4,13=>Uint32x2,14=>Uint32].to_vec()
         } else {
@@ -1171,22 +1189,19 @@ pub(super) fn install(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if visibility {
-                    "fragment_visibility_effect"
-                } else if depth {
-                    "edge_depth"
-                } else if edge {
-                    "edge_color"
-                } else if material {
-                    "material_color"
-                } else {
-                    "face_color"
+                entry_point: Some(match pass {
+                    Visibility => "fragment_visibility_effect",
+                    PaperVisibility => "paper_visibility",
+                    EdgeDepth => "edge_depth",
+                    Edge | PaperEdge => "edge_color",
+                    Material => "material_color",
+                    Face => "face_color",
                 }),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: if visibility {
-                        VISIBILITY_FORMAT
-                    } else {
-                        format
+                    format: match pass {
+                        Visibility => VISIBILITY_FORMAT,
+                        PaperVisibility => PAPER_VISIBILITY_FORMAT,
+                        _ => format,
                     },
                     blend: if visibility {
                         None
@@ -1205,7 +1220,12 @@ pub(super) fn install(
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(!edge || depth),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(if matches!(pass, PaperEdge) {
+                    // The color pass masks the centerline in the shader.
+                    wgpu::CompareFunction::Always
+                } else {
+                    wgpu::CompareFunction::LessEqual
+                }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -1215,14 +1235,16 @@ pub(super) fn install(
         })
     };
     renderer.callback_resources.insert(Pipelines {
-        face: create(false, false, false, false),
-        material: create(false, false, false, true),
+        face: create(Face),
+        material: create(Material),
         marker: markers::pipeline(device, &shader, &pipeline_layout, format),
         shadow: shadows::pipeline(device, &shader, &pipeline_layout),
         unshadowed: shadows::target(device, 1).faces,
-        visibility: create(false, false, true, false),
-        edge_depth: create(true, true, false, false),
-        edge: create(true, false, false, false),
+        visibility: create(Visibility),
+        paper_visibility: create(PaperVisibility),
+        edge_depth: create(EdgeDepth),
+        edge: create(Edge),
+        paper_edge: create(PaperEdge),
         layout,
         visibility_layout,
         srgb: format.is_srgb(),
@@ -1319,7 +1341,11 @@ impl egui_wgpu::CallbackTrait for Draw {
                         wgpu::TextureUsages::RENDER_ATTACHMENT,
                     ),
                     faces: texture(
-                        VISIBILITY_FORMAT,
+                        if self.uniform.flags[2] != 0. {
+                            PAPER_VISIBILITY_FORMAT
+                        } else {
+                            VISIBILITY_FORMAT
+                        },
                         wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING,
                     ),
@@ -1454,7 +1480,11 @@ impl egui_wgpu::CallbackTrait for Draw {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&pipelines.visibility);
+            pass.set_pipeline(if self.uniform.flags[2] != 0. {
+                &pipelines.paper_visibility
+            } else {
+                &pipelines.visibility
+            });
             for (geometry, layer) in geometries.iter().zip(&draw.layers) {
                 pass.set_bind_group(0, &layer.bind, &[]);
                 pass.set_vertex_buffer(0, geometry.gpu.get().unwrap().faces.slice(..));
@@ -1492,9 +1522,14 @@ impl egui_wgpu::CallbackTrait for Draw {
             pass.set_vertex_buffer(0, buffers.faces.slice(..));
             pass.draw(0..geometry.faces.len() as u32, 0..1);
         }
+        let edge_pipeline = if self.uniform.flags[2] != 0. {
+            &pipelines.paper_edge
+        } else {
+            &pipelines.edge
+        };
         for (pipeline, reference_pipeline) in [
             (&pipelines.edge_depth, &references.edge_depth_pipeline),
-            (&pipelines.edge, &references.edge_pipeline),
+            (edge_pipeline, &references.edge_pipeline),
         ] {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &draw.visibility_bind, &[]);

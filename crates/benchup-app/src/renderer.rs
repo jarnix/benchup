@@ -517,6 +517,7 @@ pub struct Mesh {
     material_vertices: Vec<MaterialVertex>,
     record_annotation_occluders: bool,
     gpu_edge_occlusion: bool,
+    paper_edge_ink: bool,
     shadow_vertices: Vec<Vertex>,
     clip_stroke_footprints: bool,
     selection_occlusion: Occlusion,
@@ -581,6 +582,7 @@ impl Mesh {
             material_vertices: Vec::new(),
             record_annotation_occluders: true,
             gpu_edge_occlusion: false,
+            paper_edge_ink: false,
             shadow_vertices: Vec::new(),
             clip_stroke_footprints: false,
             selection_occlusion: Occlusion { outline_order: true, ..Default::default() },
@@ -690,6 +692,9 @@ impl Mesh {
     }
     pub fn enable_gpu_edge_occlusion(&mut self) {
         self.gpu_edge_occlusion = true;
+    }
+    pub(crate) fn use_paper_edge_ink(&mut self) {
+        self.paper_edge_ink = true;
     }
     pub fn set_display(&mut self, display: &benchup_core::DisplaySettings) {
         self.display = display.clone();
@@ -1466,6 +1471,7 @@ impl Mesh {
         mesh.display = self.display.clone();
         mesh.pixels_per_point = self.pixels_per_point;
         mesh.gpu_edge_occlusion = self.gpu_edge_occlusion;
+        mesh.paper_edge_ink = self.paper_edge_ink;
         mesh.record_annotation_occluders = self.record_annotation_occluders;
         mesh.clip_stroke_footprints = self.clip_stroke_footprints;
         mesh.occlusion = self.occlusion.query_copy();
@@ -1717,7 +1723,8 @@ impl Mesh {
                 a -= direction.extend(0.);
                 b += direction.extend(0.);
             }
-            let gpu_guard = (self.gpu_edge_occlusion && !self.clip_stroke_footprints).then(|| {
+            let paper_ink = self.paper_edge_ink && !self.clip_stroke_footprints;
+            let gpu_guard = (self.gpu_edge_occlusion && !self.clip_stroke_footprints && !paper_ink).then(|| {
                 let direction = (b - a).truncate().normalize_or_zero();
                 let normal = DVec2::new(-direction.y, direction.x);
                 let fringe = (normal.x.abs() + normal.y.abs()) / self.pixels_per_point;
@@ -1741,6 +1748,7 @@ impl Mesh {
                 }
             }
             let visible = self.occlusion.visible_intervals_for_edge(a, b, gpu_guard, incident_faces);
+            let ink_start = self.vertices.len();
             for &(start, end) in &visible {
                 self.surface_stroke(a.lerp(b, start), a.lerp(b, end), width, color, surfaces);
             }
@@ -1756,6 +1764,13 @@ impl Mesh {
                         color,
                         surfaces,
                     );
+                }
+            }
+            if paper_ink {
+                // Apply the full ink width to visible centerlines. The outline
+                // mask recorded by surface_stroke keeps its world depth for annotations.
+                for vertex in &mut self.vertices[ink_start..] {
+                    vertex.position[2] = 0.;
                 }
             }
             self.occlusion.spans = visible;

@@ -7655,6 +7655,9 @@ impl BenchUpApp {
             mesh.set_pixels_per_point(ui.ctx().pixels_per_point());
             mesh.set_display(display);
             mesh.enable_gpu_edge_occlusion();
+            if !background && display.face_style == benchup_core::FaceStyle::HiddenLine && !display.x_ray {
+                mesh.use_paper_edge_ink();
+            }
             mesh.set_annotation_occlusion_enabled(
                 !model.dimensions.is_empty()
                     || !model.texts.is_empty()

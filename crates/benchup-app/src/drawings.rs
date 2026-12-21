@@ -2474,6 +2474,108 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Requires a GPU adapter; measures the width of drawing strokes at a board joint"]
+    fn wine_rack_drawing_keeps_full_width_at_the_rail_joint() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let ctx = egui::Context::default();
+        apply(&ctx);
+
+        let doc =
+            project_files::decode(include_bytes!("../../../assets/start/wine-rack.bup")).unwrap();
+        let units = doc.display.units;
+        let scene = Scene::new(doc.name, doc.display, doc.model);
+        let sheet = DrawingSheet {
+            views: [false, false, false, true],
+            ..Default::default()
+        };
+        let settings = settings(&sheet, &Preferences::default());
+        let set = DrawingSet {
+            sheets: vec![sheet],
+            ..Default::default()
+        };
+        let (mut drawing, _) = scene.capture_sheet(&set, 0, units).unwrap();
+        drawing.display.drawing_part_indicators = false;
+        let points = screenshots::visible_points(&drawing.model);
+
+        // Cross the retained renderer's threshold without changing the visible scene.
+        let mut large = drawing.clone();
+        for copy in 1..=1024_usize.div_ceil(drawing.model.faces.len()) {
+            let hidden = large
+                .model
+                .paste_entities(&drawing.model, DVec3::X * copy as f64);
+            large.model.hidden.extend(hidden);
+        }
+        assert!(large.model.faces.len() >= 1024);
+        for (document, extent) in [
+            (drawing.clone(), Some(2048)),
+            (drawing.clone(), None),
+            (large, Some(2048)),
+        ] {
+            let mut capture = Capture::drawing(
+                &device,
+                &queue,
+                &ctx,
+                document,
+                &settings,
+                extent,
+                None,
+                SheetDetails::default(),
+            )
+            .unwrap();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let page = capture.poll_sheet(&ctx).unwrap().unwrap();
+            let scale =
+                page.width() as f32 / settings.pixels()[0] as f32 * settings.dpi as f32 / 96.;
+            let view = Rect::from_min_max(
+                egui::pos2(16., 36.),
+                egui::pos2(
+                    page.width() as f32 / scale - 16.,
+                    page.height() as f32 / scale - 16.,
+                ),
+            );
+            let camera = screenshots::fitted_camera(
+                &points,
+                &drawing.camera,
+                7,
+                [view.width() as u32, view.height() as u32],
+            );
+            let ink_width = |point| {
+                let pixel = (view.min + pv(camera.project(point, dv(view.size())).unwrap()))
+                    .to_vec2()
+                    * scale;
+                let x = pixel.x.floor() as u32;
+                let y = pixel.y.floor() as u32;
+                (x - 4..=x + 4)
+                    .map(|x| {
+                        let [r, _, _, a] = page.get_pixel(x, y).0;
+                        f32::from(255 - r) * f32::from(a) / (255. * 255.)
+                    })
+                    .sum::<f32>()
+            };
+            for z in [0.072, 0.079, 0.086] {
+                let joint = ink_width(DVec3::new(0.018, 0.016, z));
+                let silhouette = ink_width(DVec3::new(0., 0., z));
+                assert!(
+                    silhouette > 1.,
+                    "reference edge has insufficient ink at {extent:?}"
+                );
+                assert!(
+                    (joint / silhouette - 1.).abs() < 0.12,
+                    "rail joint at {z} and {extent:?}: {joint:.2} versus {silhouette:.2} at the silhouette",
+                );
+                let hidden = ink_width(DVec3::new(0.012, 0.016, z));
+                assert!(
+                    hidden < 0.1,
+                    "rail edge shows through the side panel at {extent:?}: {hidden:.2}"
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "Requires a GPU adapter; samples visible creases in the sheet preview and PDF raster"]
     fn drawing_plateau_edges_are_continuous() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
