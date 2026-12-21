@@ -50,33 +50,6 @@ impl Walk {
 }
 
 impl BenchUpApp {
-    pub(super) fn walk_button(&mut self, ui: &mut egui::Ui) {
-        let ink = Palette::for_ui(ui).muted;
-        let enabled = self.main_section == MainSection::Design;
-        let active = enabled && self.tool == Tool::Walk;
-        let icon = egui::Atom::paint(egui::vec2(20., 20.), move |ui, args| {
-            icons::rail_tool(ui.painter(), args.rect, Tool::Walk, ink);
-        });
-        let response = ui
-            .add_enabled(
-                enabled,
-                egui::Button::new(icon)
-                    .min_size(egui::vec2(32., 32.))
-                    .frame_when_inactive(active)
-                    .selected(active),
-            )
-            .accessible_name(tr!("walk.walk"))
-            .on_hover_text(Tool::Walk.instructions());
-        if response.enabled() && response.clicked() {
-            response.surrender_focus();
-            if active {
-                self.exit_walk(ui.ctx());
-            } else {
-                self.set_tool(Tool::Walk);
-            }
-        }
-    }
-
     // Run after dialogs and viewport input, so capture reflects the final state
     // of the frame. Capture itself is transient, never a saved user preference.
     pub(super) fn sync_walk_cursor(&mut self, ctx: &egui::Context) {

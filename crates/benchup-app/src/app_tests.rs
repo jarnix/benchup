@@ -196,7 +196,7 @@ fn seated_mouse_look_without_buttons_keeps_eye_fixed_and_yaw_within_180_degrees(
 }
 
 #[test]
-fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
+fn walk_places_eye_on_a_face_and_movement_keys_do_not_edit() {
     let mut h = Harness::new();
     properties_outline(&mut h.app.doc.model, &[
         DVec3::new(-10., -10., 0.), DVec3::new(10., -10., 0.),
@@ -205,8 +205,7 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
     h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
     h.app.fit(&h.ctx);
     let original_camera = h.app.doc.camera.clone();
-    let walk_button = accessible_control_position(&mut h, "Walk");
-    h.click(walk_button);
+    h.app.set_tool(Tool::Walk);
     assert_eq!(h.app.tool, Tool::Walk);
     assert!(h.app.walk.person.is_none());
     h.click(h.at(DVec3::ZERO));
@@ -229,7 +228,7 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
 }
 
 #[test]
-fn leaving_design_exits_walk_and_disables_its_button() {
+fn leaving_design_exits_walk_and_prevents_reentry() {
     for section in [
         MainSection::Joinery,
         MainSection::Shaping,
@@ -238,8 +237,7 @@ fn leaving_design_exits_walk_and_disables_its_button() {
         let mut h = Harness::new();
         crate::test_ui::add_part(&mut h.app.doc.model);
         let original_camera = h.app.doc.camera.clone();
-        let button = accessible_control_position(&mut h, tr!("walk.walk"));
-        h.click(button);
+        h.app.set_tool(Tool::Walk);
         h.click(h.at(DVec3::Y * 0.2));
         assert!(h.app.walk.person.is_some());
         let tab = accessible_control_position(&mut h, section.label());
@@ -250,23 +248,12 @@ fn leaving_design_exits_walk_and_disables_its_button() {
         assert!(window_commands(&output).contains(&egui::ViewportCommand::CursorVisible(true)));
 
         let current_tool = h.app.tool;
-        if section.has_modeling_tools() {
-            let label = tr!("walk.walk");
-            let button = accessible_control_position(&mut h, label);
-            let output = h.click(button);
-            let nodes = output.platform_output.accesskit_update.unwrap().nodes;
-            assert!(nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some(label) && node.is_disabled()));
-            assert_eq!(h.app.tool, current_tool);
-        }
         h.app.set_tool(Tool::Walk);
         assert_eq!(h.app.tool, current_tool);
 
         h.app.switch_main_section(MainSection::Design, &h.ctx);
         assert_eq!(h.app.doc.camera, original_camera);
-        let button = accessible_control_position(&mut h, tr!("walk.walk"));
-        h.click(button);
+        h.app.set_tool(Tool::Walk);
         assert_eq!(h.app.tool, Tool::Walk);
     }
 }
@@ -296,7 +283,7 @@ fn walk_click_in_empty_space_places_feet_at_the_ground_point() {
 }
 
 #[test]
-fn walk_toggle_restores_original_camera_for_each_session() {
+fn walk_exit_restores_original_camera_for_each_session() {
     let mut h = Harness::new();
     properties_outline(&mut h.app.doc.model, &[
         DVec3::new(-10., -10., 0.), DVec3::new(10., -10., 0.),
@@ -308,19 +295,16 @@ fn walk_toggle_restores_original_camera_for_each_session() {
         h.app.doc.camera.fov = 60_f64.to_radians();
         h.app.fit(&h.ctx);
         let original = h.app.doc.camera.clone();
-        let walk_button = accessible_control_position(&mut h, "Walk");
-        h.click(walk_button);
+        h.app.set_tool(Tool::Walk);
         h.click(h.at(DVec3::ZERO));
         h.key(Key::W);
         assert_ne!(h.app.doc.camera, original);
-        let walk_button = accessible_control_position(&mut h, "Walk");
-        h.click(walk_button);
+        h.app.exit_walk(&h.ctx);
         assert_eq!(h.app.tool, Tool::Select);
         assert!(h.app.walk.person.is_none());
         assert_eq!(h.app.doc.camera, original);
         // Canceling placement also leaves the original view intact.
-        let walk_button = accessible_control_position(&mut h, "Walk");
-        h.click(walk_button);
+        h.app.set_tool(Tool::Walk);
         h.key(Key::Escape);
         assert_eq!(h.app.doc.camera, original);
     }

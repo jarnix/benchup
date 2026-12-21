@@ -237,7 +237,6 @@ impl BenchUpApp {
                     ),
                     (tr!("shortcuts.zoom_to_pointer"), tr!("shortcuts.scroll")),
                     (tr!("shortcuts.toggle_sidebar"), tr!("shortcuts.tab")),
-                    (tr!("shortcuts.walk_through_model"), tr!("shortcuts.walk_button_click_a_floor_face")),
                     (tr!("shortcuts.move_while_walking"), "WASD / Arrow keys"),
                     (tr!("shortcuts.look_while_walking"), tr!("shortcuts.move_mouse")),
                     (tr!("shortcuts.crouch_jump_sit_or_stand"), "Shift / Space / Alt"),

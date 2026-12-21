@@ -8981,8 +8981,6 @@ impl BenchUpApp {
                                     }
                                     ui.separator();
                                     self.viewport_menus(ui);
-                                    ui.separator();
-                                    self.walk_button(ui);
                                     self.toolbar_precision(ui);
                                     ui.allocate_ui_with_layout(
                                         ui.available_size(),
