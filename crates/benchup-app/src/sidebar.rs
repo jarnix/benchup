@@ -4764,7 +4764,7 @@ mod preference_tests {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.general.stock.currency, currency::DEFAULT);
 
-        for code in ["CAD", "EUR", "JPY"] {
+        for code in ["CAD", "EUR", "JPY", "TZS"] {
             app.general_settings.stock.currency = code.into();
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
