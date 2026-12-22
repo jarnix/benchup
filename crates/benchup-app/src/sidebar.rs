@@ -503,6 +503,23 @@ mod guide_preference_tests {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = Storage::default();
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.main_section, MainSection::Design);
+        assert_eq!(
+            app.tool_rail_order,
+            [
+                Tool::Select,
+                Tool::Line, // Sketch group
+                Tool::Orbit,
+                Tool::PushPull,
+                Tool::Move,
+                Tool::Rotate,
+                Tool::TapeMeasure,
+                Tool::Scale, // Advanced group
+            ]
+        );
+        assert_eq!(app.tool_rail_separators, [3, 6]);
+        assert!(tool_rail::valid_layout(&app.tool_rail_order, &app.rail_groups));
         // Include both outer boundaries and a separator between tools.
         app.tool_rail_separators = vec![0, 2, Tool::RAIL.len()];
         app.reorder_rail_tool(Tool::Move, 0);
