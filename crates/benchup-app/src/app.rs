@@ -693,21 +693,17 @@ impl BenchUpApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         apply(&cc.egui_ctx);
         restore_preference(&cc.egui_ctx, cc.storage);
-        let (doc, error, first_launch) = match storage::load() {
-            Ok(doc) => {
-                let first_launch = doc.is_none();
-                (doc.unwrap_or_default(), None, first_launch)
-            }
+        let (doc, error, no_saved_document) = match storage::load() {
+            Ok(None) => (Document::default(), None, true),
+            Ok(Some(doc)) => (doc, None, false),
             Err(e) => (Document::default(), Some(e), false),
         };
         let mut app = Self::with_document(doc, error, renderer::install(cc));
-        app.project.start_open = first_launch;
         app.screenshot_gpu = cc
             .wgpu_render_state
             .as_ref()
             .map(|state| (state.device.clone(), state.queue.clone()));
-        app.restore_inspector_preferences(&cc.egui_ctx, cc.storage);
-        app.release_notes.open_if_unread();
+        app.restore_startup_preferences(&cc.egui_ctx, cc.storage, no_saved_document);
         app.account.start(&cc.egui_ctx);
         app.open_shared_startup(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]

@@ -1452,6 +1452,26 @@ impl BenchUpApp {
         ctx.request_repaint();
     }
 
+    pub(super) fn restore_startup_preferences(
+        &mut self,
+        ctx: &egui::Context,
+        storage: Option<&dyn eframe::Storage>,
+        no_saved_document: bool,
+    ) {
+        let first_launch = no_saved_document
+            && storage
+                .and_then(|storage| crate::identity::preference_string(storage, PREFERENCE_KEY))
+                .is_none();
+        self.restore_inspector_preferences(ctx, storage);
+        if first_launch {
+            self.project.start_open = true;
+            // The installed version is the baseline for future update notices.
+            self.release_notes.last_seen_version = Some(self.release_notes.latest_version().into());
+        } else {
+            self.release_notes.open_if_unread();
+        }
+    }
+
     pub(super) fn restore_inspector_preferences(
         &mut self,
         ctx: &egui::Context,
@@ -2205,6 +2225,33 @@ mod preference_tests {
             assert!(!restored.project.modified);
             assert!(restored.doc.model.connections.is_empty());
         }
+    }
+
+    #[test]
+    fn first_launch_shows_welcome_and_remembers_when_it_is_closed() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_startup_preferences(&ctx, Some(&storage), true);
+        assert!(app.project.start_open);
+        assert!(!app.release_notes.open);
+
+        app.project.start_open = false;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_startup_preferences(&egui::Context::default(), Some(&storage), true);
+        assert!(!restored.project.start_open);
+        assert!(!restored.release_notes.open);
+
+        let mut older = eframe::get_value::<InspectorPreferences>(&storage, PREFERENCE_KEY).unwrap();
+        older.last_seen_release_notes = Some("0.0.0".into());
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &older);
+        let mut updated = BenchUpApp::with_document(Document::default(), None, true);
+        updated.restore_startup_preferences(&egui::Context::default(), Some(&storage), true);
+        assert!(updated.release_notes.open);
     }
 
     #[test]
