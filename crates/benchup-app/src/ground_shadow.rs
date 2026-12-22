@@ -8,6 +8,8 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+const LEVEL_TOLERANCE: f64 = 1e-9;
+
 #[derive(Default)]
 pub(crate) struct Cache {
     footprint: Option<Arc<Footprint>>,
@@ -108,7 +110,7 @@ fn fit_part(points: &[DVec3], scaling: bool) -> Option<Part> {
     // leftmost corner is a boundary edge, even for a subdivided base.
     let base = points
         .iter()
-        .filter(|p| p.z <= lo.z + 1e-9)
+        .filter(|p| p.z <= lo.z + LEVEL_TOLERANCE)
         .map(|p| p.truncate());
     if let Some(corner) = base
         .clone()
@@ -165,7 +167,7 @@ impl Footprint {
         let scaled_faces = selection.map(|ids| model.expand_entities(ids));
         let mut links = Vec::new();
         let mut owners = HashMap::new();
-        let mut scaling = Vec::new();
+        let mut faces = Vec::new();
         for face in model
             .faces
             .values()
@@ -177,7 +179,7 @@ impl Footprint {
                 .as_ref()
                 .is_some_and(|ids| ids.contains(&face.id));
             links.push(index);
-            scaling.push(scaled);
+            faces.push((face, scaled));
             // Ownership keeps touching objects separate. Shared vertices also
             // identify individual pieces made from loose, ungrouped faces.
             for &vertex in face.vertices.iter().chain(face.holes.iter().flatten()) {
@@ -206,10 +208,34 @@ impl Footprint {
                 .or_default()
                 .push(point);
         }
-        let parts = groups
-            .into_iter()
-            .filter_map(|(index, points)| fit_part(&points, scaling[index]))
-            .collect();
+        let mut parts = Vec::new();
+        let mut flat_groups = BTreeSet::new();
+        for (index, points) in groups {
+            if points
+                .iter()
+                .all(|p| (p.z - points[0].z).abs() <= LEVEL_TOLERANCE)
+            {
+                flat_groups.insert(index);
+            } else {
+                parts.extend(fit_part(&points, faces[index].1));
+            }
+        }
+        if !flat_groups.is_empty() {
+            // Touching sketch faces can form an L. Fitting their shared bounds
+            // would cast a shadow over the empty corner.
+            let mut points = Vec::new();
+            for (index, (face, scaled)) in faces.into_iter().enumerate() {
+                if flat_groups.contains(&root(&mut links, index)) {
+                    points.clear();
+                    points.extend(
+                        face.vertices
+                            .iter()
+                            .map(|id| model.vertices[id].position - origin),
+                    );
+                    parts.extend(fit_part(&points, scaled));
+                }
+            }
+        }
 
         Self {
             revision,
@@ -509,14 +535,51 @@ impl egui_wgpu::CallbackTrait for Callback {
 mod tests {
     use super::*;
 
+    fn rectangle(model: &mut Model, corners: [DVec3; 4]) -> u64 {
+        let [a, b, c, d] = corners;
+        model.draw_polyline(&[a, b, c, d, a], true).unwrap();
+        *model.faces.keys().next_back().unwrap()
+    }
+
     fn board(model: &mut Model, center: DVec2, angle: f64) -> u64 {
         let axis = DVec2::from_angle(angle);
         let corners = [(-1., -0.1), (1., -0.1), (1., 0.1), (-1., 0.1)]
             .map(|(x, y)| (center + axis * x + axis.perp() * y).extend(0.));
-        for i in 0..4 {
-            model.add_edge(corners[i], corners[(i + 1) % 4]).unwrap();
+        rectangle(model, corners)
+    }
+
+    #[test]
+    fn touching_sketch_rectangles_leave_the_empty_corner_unshaded() {
+        for angle in [0., 0.37] {
+            let axis = DVec2::from_angle(angle);
+            let point = |(x, y): (f64, f64)| (axis * x + axis.perp() * y).extend(0.);
+            let mut model = Model::default();
+            let first = rectangle(
+                &mut model,
+                [(0., 0.), (4., 0.), (4., 0.2), (0., 0.2)].map(point),
+            );
+            let second = rectangle(
+                &mut model,
+                [(0., 0.2), (0.2, 0.2), (0.2, 4.), (0., 4.)].map(point),
+            );
+            assert_eq!(model.faces.len(), 2);
+            assert!(
+                model.faces[&first]
+                    .vertices
+                    .iter()
+                    .any(|id| model.faces[&second].vertices.contains(id))
+            );
+
+            let mut entities = EntityCache::default();
+            entities.update(&model);
+            let shadow = Footprint::new(&model, &entities, 0, None);
+            assert_eq!(shadow.parts.len(), 2);
+            for part in shadow.parts {
+                let [ax, ay, bx, by] = part.axes;
+                let narrow_extent = ax.hypot(ay).min(bx.hypot(by));
+                assert!(narrow_extent < 0.18, "{narrow_extent}");
+            }
         }
-        *model.faces.keys().next_back().unwrap()
     }
 
     #[test]
