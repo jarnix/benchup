@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculando la distribución…",
   "cutting_view.costs": "Costos",
+  "cutting_view.cut_allowance": "Sobremedida de corte (mm)",
+  "cutting_view.cut_allowance_hint": "Largo adicional de la pieza en bruto para ingletes o recortes. Ingresa 0 para quitarlo.",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "Ingresa una sobremedida de corte no negativa.",
   "cutting_view.layout_failed": "No se pudo calcular la distribución de corte.",
   "cutting_view.layout_options": "Distribución",
-  "cutting_view.lead": "Medidas finales de corte de las piezas visibles con material asignado. Haz clic en una fila o en una pieza para seleccionarla en el modelo.",
+  "cutting_view.lead": "Medidas en bruto de las piezas visibles con material asignado, incluida la sobremedida de corte. Haz clic en una fila o en una pieza para seleccionarla en el modelo.",
   "cutting_view.mark": "Marca",
   "cutting_view.material": "Material",
   "cutting_view.material_heading": "Material: {} ({})",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Piezas",
   "cutting_view.quantity": "Cant.",
+  "cutting_view.set_cut_allowance": "Establecer sobremedida de corte",
   "cutting_view.sheet_count": {
     "one": "{count} placa",
     "other": "{count} placas"

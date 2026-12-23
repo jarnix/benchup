@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "正在计算排料…",
   "cutting_view.costs": "成本",
+  "cutting_view.cut_allowance": "切割余量（毫米）",
+  "cutting_view.cut_allowance_hint": "为斜接或修边预留的毛坯长度。输入 0 可清除。",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "请输入非负的切割余量。",
   "cutting_view.layout_failed": "无法计算排料。",
   "cutting_view.layout_options": "排料",
-  "cutting_view.lead": "已分配板材的可见部件的成品切割尺寸。点击一行或一个部件即可在模型中选中它。",
+  "cutting_view.lead": "已分配板材的可见部件的毛坯尺寸，包含切割余量。点击一行或一个部件即可在模型中选中它。",
   "cutting_view.mark": "编号",
   "cutting_view.material": "材料",
   "cutting_view.material_heading": "材质：{}（{}）",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "部件",
   "cutting_view.quantity": "数量",
+  "cutting_view.set_cut_allowance": "设置切割余量",
   "cutting_view.sheet_count": {
     "one": "{count} 张板材",
     "other": "{count} 张板材"

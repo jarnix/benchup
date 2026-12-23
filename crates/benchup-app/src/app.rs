@@ -5087,6 +5087,7 @@ impl BenchUpApp {
                 }
             });
         }
+        self.cut_allowance_field(ui);
         self.solid_inspector(ui);
         self.measurement_inspector(ui);
         self.text_entity_info(ui);

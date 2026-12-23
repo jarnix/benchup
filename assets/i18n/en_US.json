@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculating layout…",
   "cutting_view.costs": "Costs",
+  "cutting_view.cut_allowance": "Cut allowance (mm)",
+  "cutting_view.cut_allowance_hint": "Extra blank length for mitres or trimming. Enter 0 to clear.",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "Enter a non-negative cut allowance.",
   "cutting_view.layout_failed": "The cutting layout could not be calculated.",
   "cutting_view.layout_options": "Layout",
-  "cutting_view.lead": "Finished cut sizes for the visible parts with assigned stock. Click a row or a piece to select it in the model.",
+  "cutting_view.lead": "Blank sizes for visible parts with assigned stock, including any cut allowance. Click a row or a piece to select it in the model.",
   "cutting_view.mark": "Mark",
   "cutting_view.material": "Material",
   "cutting_view.material_heading": "Material: {} ({})",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pieces",
   "cutting_view.quantity": "Qty",
+  "cutting_view.set_cut_allowance": "Set cut allowance",
   "cutting_view.sheet_count": {
     "one": "{count} sheet",
     "other": "{count} sheets"

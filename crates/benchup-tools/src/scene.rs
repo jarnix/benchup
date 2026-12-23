@@ -116,6 +116,9 @@ pub fn object_entry(model: &Model, id: u64) -> Option<Value> {
     if let Some(grain) = object.world_grain_axis() {
         map.insert("grain".into(), axis_name(grain));
     }
+    if object.cut_allowance_tenths_mm != 0 {
+        map.insert("cut_allowance_mm".into(), json!(object.cut_allowance_mm()));
+    }
     if model.is_hidden(id) {
         map.insert("hidden".into(), json!(true));
     }
@@ -144,6 +147,7 @@ pub const OBJECT_FIELDS: &[&str] = &[
     "definition",
     "material",
     "grain",
+    "cut_allowance_mm",
     "hidden",
     "locked",
     "profiles",

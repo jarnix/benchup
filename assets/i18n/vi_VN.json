@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Đang tính sơ đồ cắt…",
   "cutting_view.costs": "Chi phí",
+  "cutting_view.cut_allowance": "Lượng dư cắt (mm)",
+  "cutting_view.cut_allowance_hint": "Chiều dài chừa thêm trên phôi để cắt vát hoặc xén đầu. Nhập 0 để xóa.",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "Nhập lượng dư cắt không âm.",
   "cutting_view.layout_failed": "Không thể tính sơ đồ cắt.",
   "cutting_view.layout_options": "Bố trí",
-  "cutting_view.lead": "Kích thước cắt hoàn thiện của các chi tiết đang hiển thị đã gán vật liệu. Nhấp vào một hàng hoặc một chi tiết để chọn nó trong mô hình.",
+  "cutting_view.lead": "Kích thước phôi của các chi tiết đang hiển thị đã gán vật liệu, bao gồm lượng dư cắt. Nhấp vào một hàng hoặc chi tiết để chọn nó trong mô hình.",
   "cutting_view.mark": "Ký hiệu",
   "cutting_view.material": "Vật liệu",
   "cutting_view.material_heading": "Vật liệu: {} ({})",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Chi tiết",
   "cutting_view.quantity": "SL",
+  "cutting_view.set_cut_allowance": "Đặt lượng dư cắt",
   "cutting_view.sheet_count": {
     "one": "{count} tấm",
     "other": "{count} tấm"

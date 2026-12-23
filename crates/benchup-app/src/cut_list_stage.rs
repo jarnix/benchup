@@ -262,6 +262,7 @@ impl BenchUpApp {
             [tr!("projects.whole_project_visible_only"), tr!("projects.selected_parts_assemblies_visible_only")],
         );
         ui.add_space(4.);
+        self.cut_allowance_field(ui);
         let fill = |ui: &egui::Ui| [ui.available_width(), ui.spacing().interact_size.y];
         let millimetres = |value| {
             egui::DragValue::new(value).speed(0.1).range(0. ..=100.).suffix(tr!("projects.mm"))
@@ -317,6 +318,61 @@ impl BenchUpApp {
             tr!("projects.layouts_use_assigned_stock_dimensions_and_saw_kerf"),
         ] {
             ui.text_weak(egui::RichText::new(note).small());
+        }
+    }
+
+    pub(super) fn cut_allowance_field(&mut self, ui: &mut egui::Ui) {
+        use crate::inspector_table::{Column, InspectorTable};
+
+        let Some(id) = self
+            .selected_part_id()
+            .filter(|&id| self.doc.model.is_board_object(id))
+        else {
+            return;
+        };
+        let object = &self.doc.model.objects[&id];
+        let current = object.cut_allowance_tenths_mm;
+        let display = format!("{:.1}", object.cut_allowance_mm());
+        let editable = self.selected_part_edit_allowed(ui.ctx()) && !self.doc.model.is_hidden(id);
+        let label = tr!("cutting_view.cut_allowance");
+        let hint = tr!("cutting_view.cut_allowance_hint");
+        let mut input = None;
+        let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]).centered();
+        table.row(ui, "part_cut_allowance", |column, ui| {
+            if column == 0 {
+                ui.text_label(label).on_hover_text(hint);
+                return;
+            }
+            let input_id = ui.make_persistent_id(("cut_allowance_input", id, current));
+            input = selection_toolbar::dimension_field(
+                ui,
+                input_id,
+                &display,
+                editable,
+                None,
+                |ui, edit| {
+                    ui.add(edit.desired_width(ui.available_width()))
+                        .accessible_name(label)
+                        .on_hover_text(hint)
+                },
+            );
+        });
+        let Some(input) = input else { return };
+        let allowance = precision::length(&input, benchup_core::LengthUnit::Millimeters)
+            .ok()
+            .and_then(|metres| benchup_core::Object::cut_allowance_from_mm(metres * 1000.));
+        match allowance {
+            Some(allowance) if allowance != current => {
+                let before = self.doc.model.clone();
+                self.doc.model.objects.get_mut(&id).unwrap().cut_allowance_tenths_mm = allowance;
+                self.finish_context_state_edit(
+                    tr!("cutting_view.set_cut_allowance"),
+                    before,
+                    ui.ctx(),
+                );
+            }
+            Some(_) => {}
+            None => self.say(ui.ctx(), tr!("cutting_view.invalid_cut_allowance")),
         }
     }
 

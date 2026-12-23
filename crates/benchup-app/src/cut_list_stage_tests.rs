@@ -350,6 +350,35 @@ fn find_text(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
 }
 
 #[test]
+fn cut_allowance_edit_from_the_stage_is_saved_and_undoable() {
+    let (mut app, bench) = app_with_bench();
+    app.selected.insert(bench.shelf);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let label = find_text(&output, tr!("cutting_view.cut_allowance")).unwrap();
+    let field = texts(&output, "0.0")
+        .into_iter()
+        .find(|position| position.x > label.x && (position.y - label.y).abs() < 20.)
+        .expect("cut allowance field in the layout sidebar");
+    stage.click(field, egui::Modifiers::NONE);
+    stage.frame(vec![egui::Event::Text("8".into())]);
+    stage.frame(vec![egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(stage.app.doc.model.objects[&bench.shelf].cut_allowance_mm(), 8.);
+    assert!(stage.app.project.modified);
+    let saved = serde_json::to_string(&stage.app.doc).unwrap();
+    assert_eq!(Document::from_json(&saved).unwrap().model.objects[&bench.shelf].cut_allowance_mm(), 8.);
+
+    stage.app.undo(&stage.ctx, false);
+    assert_eq!(stage.app.doc.model.objects[&bench.shelf].cut_allowance_mm(), 0.);
+}
+
+#[test]
 fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
     let (app, _) = app_with_bench();
     let mut stage = Stage::new(app);
@@ -772,20 +801,25 @@ fn layout_options_use_the_shared_scope_control_and_one_value_column() {
     // Labels share one column and values another, as in Design's sections.
     let output = stage.frame(vec![]);
     let labels = [
+        tr!("cutting_view.cut_allowance"),
         tr!("projects.saw_kerf_cut_width"),
         tr!("projects.edge_trim"),
         tr!("projects.cut_layout_strategy"),
     ]
     .map(|label| in_right(&output, label));
     let values = [
-        in_right(&output, "3.0"),
-        in_right(&output, "0.0"),
-        in_right(&output, stage.app.project.cutting_plan_layout.strategy.label()),
+        "0.0",
+        "3.0",
+        "0.0",
+        stage.app.project.cutting_plan_layout.strategy.label(),
     ];
     let middle = right_left + right_width / 2.;
-    for (label, value) in labels.iter().zip(&values) {
+    for (label, text) in labels.iter().zip(values) {
+        let value = texts(&output, text)
+            .into_iter()
+            .find(|value| value.x > right_left && (label.y - value.y).abs() < 2.)
+            .unwrap_or_else(|| panic!("missing {text} on row at {}", label.y));
         assert!(label.x < middle && value.x > middle, "{label:?} {value:?}");
-        assert!((label.y - value.y).abs() < 2., "{label:?} {value:?}");
         assert!(label.y > whole.y);
     }
     assert!(labels.windows(2).all(|pair| pair[0].y < pair[1].y));

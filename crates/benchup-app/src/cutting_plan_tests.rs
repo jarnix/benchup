@@ -85,6 +85,38 @@ fn project_material_summary_matches_purchasing_quantities_and_reports_missing_st
 }
 
 #[test]
+fn cut_allowance_increases_blank_length_and_stock_to_buy() {
+    let mut model = Model::default();
+    let boards = [0.8254, 0.783, 0.8254, 0.783].map(|length| {
+        let offset = DVec3::Y * model.objects.len() as f64;
+        let id = add_board(&mut model, DVec3::new(length, 0.089, 0.019), offset, "Upright", false);
+        model.objects.get_mut(&id).unwrap().stock_material.as_mut().unwrap().dimensions = [190, 890, 16180];
+        id
+    });
+    let selected = BTreeSet::new();
+    let settings = LayoutSettings::default();
+    let plan = CuttingPlan::collect_with_layout(&model, &selected, settings).unwrap();
+    assert_eq!(plan.view(settings).sections[0].sheets(), 2);
+
+    let bounds = model.bounds();
+    // Allow only three of the four boards. The unmodified short board can still
+    // share a stock board with one long blank when the other parts are paired.
+    for (id, allowance) in boards.into_iter().zip([66, 80, 66, 0]) {
+        model.objects.get_mut(&id).unwrap().cut_allowance_tenths_mm = allowance;
+    }
+    let section = &CuttingPlan::collect_with_layout(&model, &selected, settings)
+        .unwrap().view(settings).sections[0];
+    let mut rows: Vec<_> = section.rows.iter().map(|row| (row.dimensions, row.quantity)).collect();
+    rows.sort_unstable();
+    assert_eq!(rows, [([190, 890, 7830], 1), ([190, 890, 7910], 1), ([190, 890, 8320], 2)]);
+    assert_eq!(section.sheets(), 3);
+    assert_eq!(section.excluded(), 0);
+    let estimate = CuttingPlan::collect_assigned(&model, &selected, settings).unwrap();
+    assert_eq!(estimate.material_requirements(settings)[0].quantity, 3);
+    assert_eq!(model.bounds(), bounds);
+}
+
+#[test]
 fn diagonal_and_through_thickness_grain_use_the_part_frame() {
     let mut model = Model::default();
     let board = add_board(&mut model, DVec3::new(0.3, 0.1, 0.04), DVec3::ZERO, "Board", false);

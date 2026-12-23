@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calcul du débit…",
   "cutting_view.costs": "Coûts",
+  "cutting_view.cut_allowance": "Surcote de coupe (mm)",
+  "cutting_view.cut_allowance_hint": "Longueur en plus sur le débit pour les coupes d’onglet ou l’arasage. Saisissez 0 pour la supprimer.",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "Saisissez une surcote de coupe positive ou nulle.",
   "cutting_view.layout_failed": "Impossible de calculer le plan de débit.",
   "cutting_view.layout_options": "Disposition",
-  "cutting_view.lead": "Dimensions finies des pièces visibles auxquelles un matériau est attribué. Cliquez sur une ligne ou une pièce pour la sélectionner dans le modèle.",
+  "cutting_view.lead": "Dimensions de débit des pièces visibles ayant un matériau attribué, surcote de coupe comprise. Cliquez sur une ligne ou une pièce pour la sélectionner dans le modèle.",
   "cutting_view.mark": "Repère",
   "cutting_view.material": "Matériau",
   "cutting_view.material_heading": "Matériau : {} ({})",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Pièces",
   "cutting_view.quantity": "Qté",
+  "cutting_view.set_cut_allowance": "Définir la surcote de coupe",
   "cutting_view.sheet_count": {
     "one": "{count} panneau",
     "other": "{count} panneaux"

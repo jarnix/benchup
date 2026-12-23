@@ -715,6 +715,7 @@ pub(crate) fn output(
             surface_treatment_customized: false,
             stock_material: None,
             stock_material_id: None,
+            cut_allowance_tenths_mm: 0,
             outliner_order: None,
             name: name.into(),
             kind: ObjectKind::Group,

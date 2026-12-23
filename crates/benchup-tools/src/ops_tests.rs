@@ -904,6 +904,39 @@ fn same_named_materials_are_told_apart_by_assignment() {
 }
 
 #[test]
+fn cut_allowance_updates_blank_and_estimated_wood() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let stock = ok(&mut model, &mut env, "create_stock_material", json!({
+        "name": "Oak", "thickness_mm": 20, "width_mm": 100, "length_mm": 832,
+    })).result["material_id"].clone();
+    let id = board(&mut model, &mut env, "Upright", [0.; 3], [825.4, 100., 20.]);
+    ok(&mut model, &mut env, "set_material", json!({"ids": [id], "material_id": stock}));
+    let initial_bounds = bounds(&model, id);
+    assert!(err(&mut model, &mut env, "set_cut_allowance", json!({
+        "ids": [id], "cut_allowance_mm": -1,
+    })).contains("non-negative"));
+
+    ok(&mut model, &mut env, "set_cut_allowance", json!({"ids": [id], "cut_allowance_mm": 7.6}));
+    let cut_list = ok(&mut model, &mut env, "get_cut_list", json!({})).result;
+    let cut = &cut_list["pieces"][0];
+    assert_eq!(cut["finished_length_mm"], 825.4);
+    assert_eq!(cut["cut_allowance_mm"], 7.6);
+    assert_eq!(cut["length_mm"], 833.0);
+    assert_eq!(cut["width_mm"], 100.0);
+    assert_eq!(cut["thickness_mm"], 20.0);
+    let estimate = ok(&mut model, &mut env, "get_estimate", json!({"ids": [id]})).result;
+    assert_eq!(estimate["wood"], cut_list["materials"]);
+    assert_eq!(estimate["wood"][0]["minimum_stock_pieces"], 2);
+    assert_eq!(scene::object_entry(&model, id).unwrap()["cut_allowance_mm"], 7.6);
+    assert_eq!(bounds(&model, id), initial_bounds);
+
+    ok(&mut model, &mut env, "set_cut_allowance", json!({"ids": [id], "cut_allowance_mm": 0}));
+    let cut_list = ok(&mut model, &mut env, "get_cut_list", json!({})).result;
+    assert_eq!(cut_list["pieces"][0]["length_mm"], 825.4);
+    assert_eq!(cut_list["materials"][0]["minimum_stock_pieces"], 1);
+}
+
+#[test]
 fn joint_tool_schemas_share_the_pocket_kinds_and_parameters() {
     let definitions = definitions();
     let properties = |name| {

@@ -36,6 +36,9 @@ pub struct Object {
     /// migrated by the application when the reusable catalog becomes available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_material_id: Option<crate::MaterialId>,
+    /// Extra blank length for workshop cuts, in tenths of a millimetre.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cut_allowance_tenths_mm: u32,
     /// Sibling display position in the Outliner; older models use entity IDs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outliner_order: Option<u64>,
@@ -52,7 +55,20 @@ pub struct Object {
     pub definition_entities: BTreeMap<u64, u64>,
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 impl Object {
+    pub fn cut_allowance_from_mm(mm: f64) -> Option<u32> {
+        let tenths = (mm * 10.).round();
+        (mm >= 0. && tenths <= f64::from(u32::MAX)).then_some(tenths as u32)
+    }
+
+    pub fn cut_allowance_mm(&self) -> f64 {
+        f64::from(self.cut_allowance_tenths_mm) / 10.
+    }
+
     pub fn grain_axis(&self) -> Option<DVec3> {
         self.grain_axis
     }
@@ -70,6 +86,14 @@ impl Object {
 }
 
 impl Model {
+    /// A board object contains its own faces and edges directly.
+    pub fn is_board_object(&self, id: u64) -> bool {
+        self.objects.get(&id).is_some_and(|object| {
+            object.entities.iter().all(|e| self.faces.contains_key(e) || self.edges.contains_key(e))
+                && object.entities.iter().any(|e| self.faces.contains_key(e))
+        })
+    }
+
     /// Assign an unoriented direction measured in world coordinates.
     pub fn set_grain_direction(
         &mut self,
@@ -750,6 +774,7 @@ impl Model {
                 surface_treatment_customized: false,
                 stock_material: None,
                 stock_material_id: None,
+                cut_allowance_tenths_mm: 0,
                 outliner_order: None,
                 transform: Some(crate::InstanceTransform::default()),
                 grain_axis: None,

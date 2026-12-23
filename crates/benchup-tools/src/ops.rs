@@ -132,6 +132,7 @@ const TOOLS: &[(&str, bool)] = &[
     ("rename", true),
     ("set_material", true),
     ("set_grain", true),
+    ("set_cut_allowance", true),
     ("group", true),
     ("ungroup", true),
     ("tag", true),
@@ -336,7 +337,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "get_cut_list",
-            "Cut list: boards grouped by material and blank size (length along the grain x width x thickness, mm) with quantities, and area totals per material.",
+            "Cut list: boards grouped by material, blank size and cut allowance, with quantities and area totals per material. length_mm includes the allowance; finished_length_mm is the model length before allowance.",
             json!({}),
             &[],
         ),
@@ -427,6 +428,12 @@ pub fn definitions() -> Vec<ToolDefinition> {
             "Set the grain direction of objects along a world axis, or null to clear (\"id\" for one object is accepted too).",
             json!({"ids": ids(), "axis": {"type": ["string", "null"], "enum": ["x", "y", "z", null]}}),
             &["ids", "axis"],
+        ),
+        def(
+            "set_cut_allowance",
+            "Set the extra blank length per board in mm for mitres or trimming. Use zero to clear. The board geometry stays as drawn.",
+            json!({"ids": ids(), "cut_allowance_mm": {"type": "number", "minimum": 0}}),
+            &["ids", "cut_allowance_mm"],
         ),
         def(
             "group",
@@ -713,6 +720,13 @@ struct GrainArgs {
     #[serde(alias = "id", deserialize_with = "one_or_many")]
     ids: Vec<u64>,
     axis: Option<AxisArg>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CutAllowanceArgs {
+    #[serde(alias = "id", deserialize_with = "one_or_many")]
+    ids: Vec<u64>,
+    cut_allowance_mm: f64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1331,6 +1345,28 @@ fn set_grain(model: &mut Model, a: GrainArgs) -> Res {
         model.set_grain_direction(*id, direction)?;
     }
     Ok(modified(&set))
+}
+fn set_cut_allowance(model: &mut Model, args: CutAllowanceArgs) -> Res {
+    let ids = objects(model, &args.ids, true)?;
+    let allowance = benchup_core::Object::cut_allowance_from_mm(args.cut_allowance_mm)
+        .ok_or("cut_allowance_mm must be a non-negative length in range")?;
+    if let Some(id) = ids.iter().find(|&&id| !model.is_board_object(id)) {
+        return Err(fail(
+            format!("{id} is not a board"),
+            "Use objects that directly hold a board's faces and edges.",
+        ));
+    }
+    let changed: BTreeSet<_> = ids
+        .into_iter()
+        .filter(|id| model.objects[id].cut_allowance_tenths_mm != allowance)
+        .collect();
+    for id in &changed {
+        model.objects.get_mut(id).unwrap().cut_allowance_tenths_mm = allowance;
+    }
+    if !changed.is_empty() {
+        model.synchronize_edit_context()?;
+    }
+    Ok(modified(&changed))
 }
 fn group(model: &mut Model, a: GroupArgs) -> Res {
     let mut set = entities(model, &a.ids, true)?;
@@ -2083,6 +2119,7 @@ fn run(model: &mut Model, env: &mut ToolEnv, name: &str, arguments: &str) -> Res
         "rename" => rename(model, parse(arguments)?),
         "set_material" => set_material(model, env, parse(arguments)?),
         "set_grain" => set_grain(model, parse(arguments)?),
+        "set_cut_allowance" => set_cut_allowance(model, parse(arguments)?),
         "group" => group(model, parse(arguments)?),
         "ungroup" => ungroup(model, parse(arguments)?),
         "tag" => tag(model, parse(arguments)?),
@@ -2181,6 +2218,7 @@ const AUTO_SCOPE: &[&str] = &[
     "rename",
     "set_material",
     "set_grain",
+    "set_cut_allowance",
     "group",
     "ungroup",
     "tag",

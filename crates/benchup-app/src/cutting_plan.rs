@@ -347,10 +347,18 @@ impl CuttingPlan {
                     }
                 }
             }
-            let group = groups.entry((part.dimensions, part.rectangular, material.clone(), part.grain))
+            // Add length after choosing the cut direction. Joinery remains in
+            // the finished part's coordinates, measured from the same end.
+            let mut dimensions = part.dimensions;
+            if let Some(id) = scope {
+                dimensions[2] = dimensions[2].saturating_add(
+                    u64::from(model.objects[id].cut_allowance_tenths_mm),
+                );
+            }
+            let group = groups.entry((dimensions, part.rectangular, material.clone(), part.grain))
                 .or_insert_with(|| CutGroup {
                     material: material.1.clone(), material_id: material.0,
-                    dimensions: part.dimensions, rectangular: part.rectangular,
+                    dimensions, rectangular: part.rectangular,
                     parts: Vec::new(), grain: part.grain, joinery: BTreeMap::new(),
                     objects: Vec::new(),
                 });

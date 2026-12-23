@@ -1058,10 +1058,13 @@
   "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculando o plano de corte…",
   "cutting_view.costs": "Custos",
+  "cutting_view.cut_allowance": "Sobremedida de corte (mm)",
+  "cutting_view.cut_allowance_hint": "Comprimento extra da peça bruta para cortes em meia-esquadria ou acertos. Digite 0 para remover.",
   "cutting_view.dimensions_mm": "{} × {} × {} mm",
+  "cutting_view.invalid_cut_allowance": "Insira uma sobremedida de corte não negativa.",
   "cutting_view.layout_failed": "Não foi possível calcular o plano de corte.",
   "cutting_view.layout_options": "Disposição",
-  "cutting_view.lead": "Medidas finais de corte das peças visíveis com material atribuído. Clique em uma linha ou peça para selecioná-la no modelo.",
+  "cutting_view.lead": "Medidas brutas das peças visíveis com material atribuído, incluindo a sobremedida de corte. Clique em uma linha ou peça para selecioná-la no modelo.",
   "cutting_view.mark": "Marca",
   "cutting_view.material": "Material",
   "cutting_view.material_heading": "Material: {} ({})",
@@ -1076,6 +1079,7 @@
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Peças",
   "cutting_view.quantity": "Qtd.",
+  "cutting_view.set_cut_allowance": "Definir sobremedida de corte",
   "cutting_view.sheet_count": {
     "one": "{count} chapa",
     "other": "{count} chapas"
