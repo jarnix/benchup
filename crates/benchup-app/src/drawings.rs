@@ -2209,6 +2209,13 @@ impl BenchUpApp {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             let name = job.scene.name;
+            #[cfg(target_arch = "wasm32")]
+            let font_text = std::iter::once(name.as_str())
+                .chain(job.captions.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join("\n");
+            #[cfg(target_arch = "wasm32")]
+            let chinese = benchup_core::i18n::is_chinese();
             let finish = move || {
                 let report = tr!("app.main_section.drawings");
                 let bytes = screenshots::pdf_book(
@@ -2240,8 +2247,15 @@ impl BenchUpApp {
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _ = job.sender.send(finish());
-                ctx.request_repaint();
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let result = async {
+                        crate::fonts::cjk_for_pdf([font_text.as_str()], chinese).await?;
+                        finish()
+                    }.await;
+                    let _ = job.sender.send(result);
+                    ctx.request_repaint();
+                });
             }
         }
     }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import initializer from '../web/initializer.mjs';
+import {fetchAsset, fetchCjkFont} from '../crates/benchup-app/src/web_assets.mjs';
 
 const catalog = JSON.parse(readFileSync(new URL('../assets/i18n/en_US.json', import.meta.url)));
 function setup(messages = Promise.resolve(catalog)) {
@@ -40,6 +41,41 @@ test('the loader shows the current release version through the startup catalog',
     });
     assert.equal(version.hidden, false);
     assert.equal(version.textContent, french['app.version'].replace('{}', releases[0].version));
+});
+
+test('Trunk copies the lazy fonts, templates and SketchUp reader', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    assert.match(html, /rel="copy-file" href="assets\/fonts\/NotoSansSC-Regular\.otf" data-target-path="assets\/fonts"/);
+    assert.match(html, /rel="copy-file" href="assets\/fonts\/NotoSansSC-UI\.otf" data-target-path="assets\/fonts"/);
+    assert.match(html, /rel="copy-dir" href="assets\/start" data-target-path="assets\/start"/);
+    assert.match(html, /rel="copy-dir" href="crates\/benchup-io\/vendor\/skp" data-target-path="assets\/skp"/);
+    assert.match(html, /rel="copy-file" href="crates\/benchup-io\/src\/skp_adapter\.js" data-target-path="assets\/skp"/);
+    assert.doesNotMatch(html, /rel="preload"[^>]+NotoSansSC/);
+});
+
+test('the editor and PDF exports share a pending font request and can retry a failure', async t => {
+    const previousDocument = globalThis.document;
+    globalThis.document = {baseURI: 'https://example.test/benchup/play/'};
+    t.after(() => { globalThis.document = previousDocument; });
+    const fetch = t.mock.method(globalThis, 'fetch', async () => ({ok: false}));
+    fetch.mock.mockImplementationOnce(async () => ({
+        ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    }), 1);
+
+    const initial = fetchCjkFont(false);
+    assert.equal(fetchCjkFont(false), initial);
+    await assert.rejects(initial);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(await fetchCjkFont(false), new Uint8Array([1, 2, 3]));
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(fetch.mock.calls[1].arguments[0].href,
+        'https://example.test/benchup/play/assets/fonts/NotoSansSC-UI.otf');
+    await assert.rejects(fetchCjkFont(true));
+    assert.equal(fetch.mock.calls[2].arguments[0].href,
+        'https://example.test/benchup/play/assets/fonts/NotoSansSC-Regular.otf');
+    await assert.rejects(fetchAsset('assets/start/box.webp'));
+    assert.equal(fetch.mock.calls[3].arguments[0].href,
+        'https://example.test/benchup/play/assets/start/box.webp');
 });
 
 test('the bar follows actual byte counts, then waits for the renderer at 100%', async () => {

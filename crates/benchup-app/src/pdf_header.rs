@@ -161,14 +161,8 @@ pub(crate) fn paper_text(commands: &mut String, x: f64, y: f64, size: f64, text:
         instance::{LocationRef, Size},
         outline::DrawSettings,
     };
-    let latin = FontRef::new(include_bytes!(
-        "../../../assets/fonts/Roboto[wdth,wght].ttf"
-    ))
-    .unwrap();
-    let cjk = FontRef::new(include_bytes!(
-        "../../../assets/fonts/NotoSansSC-Regular.otf"
-    ))
-    .unwrap();
+    let latin = FontRef::new(crate::fonts::ROBOTO).unwrap();
+    let cjk = crate::fonts::cjk().and_then(|font| FontRef::new(font.bytes()).ok());
     let size = Size::new(size as f32);
     let mut pen = PdfPen {
         commands,
@@ -179,7 +173,7 @@ pub(crate) fn paper_text(commands: &mut String, x: f64, y: f64, size: f64, text:
         let font = if latin.charmap().map(ch).is_some() {
             &latin
         } else {
-            &cjk
+            cjk.as_ref().unwrap_or(&latin)
         };
         let id = font.charmap().map(ch).unwrap_or_default();
         if let Some(glyph) = font.outline_glyphs().get(id) {

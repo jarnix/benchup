@@ -541,7 +541,9 @@ impl FacePalette {
     }
 }
 
-pub fn apply(ctx: &egui::Context) {
+const CJK_FONT: &str = "benchup.chinese";
+
+fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         PROJECT_TITLE_FONT.into(),
@@ -551,25 +553,19 @@ pub fn apply(ctx: &egui::Context) {
         .into(),
     );
     fonts.font_data.insert(
-        "benchup.chinese".into(),
-        egui::FontData::from_static(include_bytes!(
-            "../../../assets/fonts/NotoSansSC-Regular.otf"
-        ))
-        .into(),
-    );
-    fonts.font_data.insert(
         ROBOTO_FONT.into(),
-        egui::FontData::from_static(include_bytes!(
-            "../../../assets/fonts/Roboto[wdth,wght].ttf"
-        ))
-        .into(),
+        egui::FontData::from_static(crate::fonts::ROBOTO).into(),
     );
+    let cjk = crate::fonts::cjk();
+    if let Some(font) = cjk {
+        fonts.font_data.insert(CJK_FONT.into(), font.clone().into());
+    }
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        fonts
-            .families
-            .entry(family)
-            .or_default()
-            .extend(["benchup.chinese".into(), ROBOTO_FONT.into()]);
+        let fallback = fonts.families.entry(family).or_default();
+        if cjk.is_some() {
+            fallback.push(CJK_FONT.into());
+        }
+        fallback.push(ROBOTO_FONT.into());
     }
     let mut title_fonts = fonts.families[&FontFamily::Proportional].clone();
     title_fonts.insert(0, PROJECT_TITLE_FONT.into());
@@ -580,7 +576,54 @@ pub fn apply(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name(SIDEBAR_TITLE_FONT.into()), sidebar_fonts);
-    ctx.set_fonts(fonts);
+    fonts
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_cjk_font_provider(ctx: &egui::Context) {
+    use egui::epaint::text::FallbackRequest;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    };
+
+    const IDLE: u8 = 0;
+    const REQUESTED: u8 = 1;
+    const STARTED: u8 = 2;
+    let status = Arc::new(AtomicU8::new(IDLE));
+    let requested = Arc::clone(&status);
+    ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
+        if crate::fonts::contains_cjk(request.cluster) {
+            let _ = requested.compare_exchange(IDLE, REQUESTED, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        None
+    }));
+    ctx.on_end_pass("benchup.cjk_font", Arc::new(move |ui| {
+        if status.compare_exchange(REQUESTED, STARTED, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let status = Arc::clone(&status);
+        let has_subset = ctx.fonts(|fonts| fonts.definitions().font_data.contains_key(CJK_FONT));
+        // Reload the font definitions after text layout, including any cached fallback glyphs.
+        wasm_bindgen_futures::spawn_local(async move {
+            if crate::fonts::load_cjk(has_subset).await.is_ok() {
+                ctx.set_fonts(font_definitions());
+                if crate::fonts::cjk_is_full() {
+                    return;
+                }
+            }
+            status.store(IDLE, Ordering::Relaxed);
+        });
+    }));
+}
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+    #[cfg(target_arch = "wasm32")]
+    if !crate::fonts::cjk_is_full() {
+        install_cjk_font_provider(ctx);
+    }
     ctx.replace_widget_theme::<CheckboxStyle>(ControlStyle);
     ctx.replace_widget_theme::<ButtonStyle>(ControlStyle);
     ctx.replace_widget_theme::<TextEditStyle>(ControlStyle);

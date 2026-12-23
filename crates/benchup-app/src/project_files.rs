@@ -753,20 +753,28 @@ pub fn export_screenshots(
     pages: Vec<image::RgbaImage>,
 ) -> Pending {
     let (sender, receiver) = mpsc::channel();
-    let result = crate::screenshots::encode_with_title(&settings, &pages, &name).and_then(|export| {
-        download_bytes(
-            &exchange_name(&tr!("project_files.screenshot_2", name = name), export.extension),
-            &export.bytes,
-            export.mime,
-        )
-        .map(|_| Outcome::Exported)
-        .map_err(|e| {
-            e.as_string()
-                .unwrap_or_else(|| tr!("project_files.the_browser_could_not_download_this_screenshot").into())
-        })
+    let ctx = ctx.clone();
+    let chinese = benchup_core::i18n::is_chinese();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = async {
+            if settings.format == crate::screenshots::Format::Pdf {
+                crate::fonts::cjk_for_pdf([name.as_str()], chinese).await?;
+            }
+            let export = crate::screenshots::encode_with_title(&settings, &pages, &name)?;
+            download_bytes(
+                &exchange_name(&tr!("project_files.screenshot_2", name = name), export.extension),
+                &export.bytes,
+                export.mime,
+            )
+            .map(|_| Outcome::Exported)
+            .map_err(|error| {
+                error.as_string()
+                    .unwrap_or_else(|| tr!("project_files.the_browser_could_not_download_this_screenshot").into())
+            })
+        }.await;
+        let _ = sender.send(result);
+        ctx.request_repaint();
     });
-    let _ = sender.send(result);
-    ctx.request_repaint();
     receiver
 }
 

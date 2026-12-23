@@ -507,7 +507,9 @@ impl BenchUpApp {
                 }
             }
         };
-        self.project.pending = Some(pdf_export::start(ctx, self.doc.name.clone(), request, viewer));
+        self.project.pending = Some(pdf_export::start(
+            ctx, self.doc.name.clone(), request, viewer, &self.general_settings.language,
+        ));
         ctx.request_repaint();
     }
 

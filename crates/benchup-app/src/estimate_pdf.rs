@@ -31,7 +31,8 @@ pub(crate) struct Group {
     pub rows: Vec<[String; 4]>,
 }
 
-const CJK_FONT_DATA: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf");
+use crate::fonts::ROBOTO as ROBOTO_FONT_DATA;
+
 pub(crate) const BREAKDOWN_COLUMN_WEIGHTS: [u8; 6] = [37, 11, 16, 14, 10, 12];
 
 const LEFT: f64 = 42.;
@@ -39,7 +40,6 @@ const RIGHT: f64 = 553.;
 const BOTTOM: f64 = 55.;
 const INK: &str = "0.15 0.20 0.17";
 const BORDER: &str = "0.73 0.79 0.74";
-const ROBOTO_FONT_DATA: &[u8] = include_bytes!("../../../assets/fonts/Roboto[wdth,wght].ttf");
 
 enum RowStyle {
     Plain,
@@ -89,7 +89,7 @@ struct Pdf<'a> {
     font: FontRef<'a>,
     fallback: FontRef<'a>,
     unicode_fallback: FontRef<'a>,
-    cjk: FontRef<'a>,
+    cjk: Option<FontRef<'a>>,
     chars: BTreeMap<char, (u16, u16, f64)>,
     pages: Vec<String>,
     page: String,
@@ -107,8 +107,10 @@ impl<'a> Pdf<'a> {
             (2, &self.fallback)
         } else if self.unicode_fallback.charmap().map(ch).is_some() {
             (3, &self.unicode_fallback)
+        } else if let Some(cjk) = &self.cjk {
+            (4, cjk)
         } else {
-            (4, &self.cjk)
+            (3, &self.unicode_fallback)
         };
         let glyph = font.charmap().map(ch).unwrap_or_default();
         let width = font
@@ -135,7 +137,7 @@ impl<'a> Pdf<'a> {
             if font == 4 {
                 // The bundled CJK face uses CFF outlines. Draw them directly and
                 // retain the Unicode character as PDF replacement text.
-                if let Some(glyph) = self.cjk.outline_glyphs().get(skrifa::GlyphId::new(gid.into())) {
+                if let Some(glyph) = self.cjk.as_ref().and_then(|font| font.outline_glyphs().get(skrifa::GlyphId::new(gid.into()))) {
                     let encoded = ch.encode_utf16(&mut [0; 2]).iter().map(|v| format!("{v:04X}")).collect::<String>();
                     let _ = writeln!(self.page, "/Span << /ActualText <FEFF{encoded}> >> BDC q {color} rg 1 0 0 1 {x:.3} {y:.3} cm");
                     let mut pen = OutlinePath { output: &mut self.page, point: [0.; 2] };
@@ -632,8 +634,8 @@ fn render_document(name: &str, report_type: &'static str, footer: &'static str, 
     // Keep the existing text and symbol fonts, and use Roboto for Vietnamese.
     let unicode_fallback = FontRef::new(ROBOTO_FONT_DATA)
         .map_err(|error| tr!("estimate_pdf.could_not_load_report_font", error = error))?;
-    let cjk = FontRef::new(CJK_FONT_DATA)
-        .map_err(|error| tr!("estimate_pdf.could_not_load_report_font", error = error))?;
+    let cjk = crate::fonts::cjk().map(|font| FontRef::new(font.bytes()))
+        .transpose().map_err(|error| tr!("estimate_pdf.could_not_load_report_font", error = error))?;
     let chars: std::collections::BTreeSet<_> = text
         .iter()
         .flat_map(|text| text.chars())
@@ -646,7 +648,7 @@ fn render_document(name: &str, report_type: &'static str, footer: &'static str, 
         font.charmap().map(**ch).is_none()
             && fallback.charmap().map(**ch).is_none()
             && unicode_fallback.charmap().map(**ch).is_none()
-            && cjk.charmap().map(**ch).is_none()
+            && cjk.as_ref().is_none_or(|font| font.charmap().map(**ch).is_none())
     }) {
         return Err(tr!(
             "estimate_pdf.the_pdf_font_cannot_display_u_replace_this",
@@ -705,7 +707,7 @@ mod tests {
             font: FontRef::new(data).unwrap(),
             fallback: FontRef::new(fallback).unwrap(),
             unicode_fallback: FontRef::new(ROBOTO_FONT_DATA).unwrap(),
-            cjk: FontRef::new(CJK_FONT_DATA).unwrap(),
+            cjk: crate::fonts::cjk().map(|font| FontRef::new(font.bytes()).unwrap()),
             chars: BTreeMap::new(),
             pages: Vec::new(),
             page: String::new(),
