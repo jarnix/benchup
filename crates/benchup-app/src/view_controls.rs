@@ -39,6 +39,7 @@ enum ViewportMenu {
     Fit,
     Snap,
     Paint,
+    Grid,
     Units,
     Display,
     Tags,
@@ -57,7 +58,7 @@ impl ViewportMenu {
         match self {
             Self::Tags | Self::Paint => app.main_section == MainSection::Design,
             Self::Snap => app.main_section == MainSection::Design || app.drilling(),
-            Self::Fit | Self::Units | Self::Display => true,
+            Self::Fit | Self::Grid | Self::Units | Self::Display => true,
         }
     }
 
@@ -66,6 +67,7 @@ impl ViewportMenu {
             Self::Fit => (tr!("view_controls.camera"), "fit"),
             Self::Snap => (tr!("app.snapping"), "magnet"),
             Self::Paint => (tr!("view_controls.color"), "paint"),
+            Self::Grid => (tr!("sidebar.grid"), "grid"),
             Self::Units => (tr!("sidebar.units"), "units"),
             Self::Display => (tr!("sidebar.display"), "display"),
             Self::Tags => (tr!("sidebar.tags"), "tags"),
@@ -201,6 +203,7 @@ impl BenchUpApp {
         (self.tags_menu_open && ViewportMenu::Tags.available(self))
             || self.display_menu_open
             || self.units_menu_open
+            || self.grid_menu_open
             || ctx
                 .data(|d| d.get_temp::<ViewportMenus>(ViewportMenus::id()))
                 .and_then(|state| state.transient)
@@ -219,13 +222,15 @@ impl BenchUpApp {
             Some(Display)
         } else if self.units_menu_open {
             Some(Units)
+        } else if self.grid_menu_open {
+            Some(Grid)
         } else {
             state.transient
         };
 
         // Resolve all triggers before drawing a popup so switching in either direction
         // never paints the previous menu underneath the new one.
-        let buttons = [Fit, Snap, Paint, Units, Display, Tags].map(|menu| {
+        let buttons = [Fit, Snap, Paint, Grid, Units, Display, Tags].map(|menu| {
             let enabled = menu.available(self);
             let selected =
                 enabled && (active == Some(menu) || (menu == Paint && self.tool == Tool::Paint));
@@ -245,8 +250,9 @@ impl BenchUpApp {
         self.tags_menu_open = confirmed == Some(Tags);
         self.display_menu_open = confirmed == Some(Display);
         self.units_menu_open = confirmed == Some(Units);
+        self.grid_menu_open = confirmed == Some(Grid);
         state.transient = match confirmed {
-            Some(Tags | Display | Units) => None,
+            Some(Tags | Display | Units | Grid) => None,
             _ => active,
         };
         ui.data_mut(|d| d.insert_temp(id, state));
@@ -273,6 +279,7 @@ impl BenchUpApp {
             Paint => return popup.show(|ui| self.paint_menu_contents(ui)),
             Tags => (400., 0.66, Self::tags_contents),
             Units => (440., 1., Self::units_menu_contents),
+            Grid => (360., 1., |app, ui, _| app.grid_menu_contents(ui)),
             Display => (360., 0.66, Self::display_menu_contents),
         };
         let screen = ui.ctx().content_rect();
@@ -345,6 +352,55 @@ impl BenchUpApp {
         )
         .show(ui, |ui| Self::unit_settings_contents(ui, units, false));
         remember_scroll(ui.ctx(), SCROLL, scroll.state.clamped_offset());
+    }
+
+    fn grid_menu_contents(&mut self, ui: &mut egui::Ui) {
+        let display = &mut self.doc.display;
+        let unit = display.units.length;
+
+        ui.control_checkbox(&mut display.grid, tr!("settings.show_grid"));
+        ui.separator();
+
+        grid_mode_control(
+            ui,
+            tr!("grid_menu.spacing"),
+            &mut display.grid_auto_size,
+            [tr!("grid_menu.automatic"), tr!("grid_menu.fixed")],
+        );
+        if display.grid_auto_size {
+            ui.text_weak(tr!("grid_menu.spacing_follows_zoom"));
+        } else {
+            grid_length_control(
+                ui,
+                "settings/grid/spacing",
+                tr!("settings.grid_spacing"),
+                &mut display.grid_spacing,
+                unit,
+            )
+            .on_hover_text(tr!("settings.spacing_controls_both_grid_lines_and_grid_snapping"));
+        }
+        ui.separator();
+
+        grid_mode_control(
+            ui,
+            tr!("grid_menu.coverage"),
+            &mut display.grid_infinite,
+            [tr!("grid_menu.infinite"), tr!("grid_menu.fixed_size")],
+        );
+        if !display.grid_infinite {
+            grid_length_control(
+                ui,
+                "settings/grid/max_length",
+                tr!("grid_menu.side_length"),
+                &mut display.grid_max_length,
+                unit,
+            )
+            .on_hover_text(tr!("settings.length_of_each_side_of_the_square_centered"));
+        }
+        ui.control_checkbox(
+            &mut display.grid_fade_beyond_model,
+            tr!("settings.fade_grid_beyond_visible_model"),
+        );
     }
 
     pub(in crate::app) fn unit_settings_contents(
@@ -540,6 +596,49 @@ impl BenchUpApp {
             self.camera_changed(ui.ctx());
         }
     }
+}
+
+fn grid_mode_control(ui: &mut egui::Ui, label: &str, value: &mut bool, choices: [&str; 2]) {
+    ui.text_label(RichText::new(label).strong());
+    crate::theme::segment_group(ui, |ui| {
+        let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.)
+            .floor()
+            .max(1.);
+        for (choice, label) in [true, false].into_iter().zip(choices) {
+            if ui
+                .add_sized(
+                    [width, 30.],
+                    egui::Button::new(label).selected(*value == choice).wrap(),
+                )
+                .clicked()
+            {
+                *value = choice;
+            }
+        }
+    });
+}
+
+fn grid_length_control(
+    ui: &mut egui::Ui,
+    key: &'static str,
+    label: &str,
+    meters: &mut f64,
+    unit: LengthUnit,
+) -> egui::Response {
+    let mut value = *meters / unit.factor();
+    let response = inspector_field(ui, key, label, |ui| {
+        ui.add_sized(
+            [ui.available_width(), 0.],
+            egui::DragValue::new(&mut value)
+                .range((0.000001 / unit.factor())..=(1e6 / unit.factor()))
+                .speed(0.1)
+                .suffix(format!(" {}", unit.symbol())),
+        )
+    });
+    if response.changed() && value.is_finite() {
+        *meters = (value * unit.factor()).clamp(0.000001, 1e6);
+    }
+    response
 }
 
 fn unit_settings_table(ui: &mut egui::Ui, units: &mut UnitSettings) {
@@ -1109,6 +1208,134 @@ impl BenchUpApp {
             });
         if self.doc.display != before {
             self.changed(ui.ctx());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_suffix(shape: &egui::Shape, suffix: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.job.text.ends_with(suffix),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_suffix(shape, suffix)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn grid_length_field_converts_project_units_on_display_and_input() {
+        fn frame(
+            ctx: &egui::Context,
+            time: &mut f64,
+            length: &mut f64,
+            unit: LengthUnit,
+            events: Vec<egui::Event>,
+        ) -> (Rect, egui::FullOutput) {
+            *time += 0.02;
+            let mut rect = Rect::NOTHING;
+            let output = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 300.))),
+                    time: Some(*time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    rect =
+                        grid_length_control(ui, "test_grid_length", "Maximum length", length, unit)
+                            .rect;
+                },
+            );
+            (rect, output)
+        }
+        for unit in [
+            LengthUnit::Meters,
+            LengthUnit::Feet,
+            LengthUnit::Inches,
+            LengthUnit::Millimeters,
+        ] {
+            let ctx = egui::Context::default();
+            let mut time = 0.;
+            let mut length = 3.048;
+            let (rect, output) = frame(&ctx, &mut time, &mut length, unit, vec![]);
+            let suffix = format!(" {}", unit.symbol());
+            assert!(output
+                .shapes
+                .iter()
+                .any(|shape| has_suffix(&shape.shape, &suffix)));
+            assert_eq!(
+                length, 3.048,
+                "Changing display units changed the physical length"
+            );
+            let pos = rect.center();
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    &mut time,
+                    &mut length,
+                    unit,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            let command = egui::Modifiers {
+                ctrl: true,
+                command: true,
+                ..Default::default()
+            };
+            frame(
+                &ctx,
+                &mut time,
+                &mut length,
+                unit,
+                vec![
+                    egui::Event::ModifiersChanged(command),
+                    egui::Event::Key {
+                        key: Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: command,
+                    },
+                    egui::Event::Text("12".into()),
+                ],
+            );
+            frame(
+                &ctx,
+                &mut time,
+                &mut length,
+                unit,
+                vec![egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(
+                (length - 12. * unit.factor()).abs() < 1e-9,
+                "Input did not convert {:?}: {length}",
+                unit
+            );
+            let physical_length = length;
+            for changed_unit in [
+                LengthUnit::Meters,
+                LengthUnit::Feet,
+                LengthUnit::Millimeters,
+            ] {
+                frame(&ctx, &mut time, &mut length, changed_unit, vec![]);
+                assert_eq!(length, physical_length);
+            }
         }
     }
 }

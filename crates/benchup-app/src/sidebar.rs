@@ -107,6 +107,7 @@ pub(super) struct InspectorPreferences {
     display_menu_open: bool,
     display_menu_tab: DisplayMenuTab,
     units_menu_open: bool,
+    grid_menu_open: bool,
     tags_menu_open: bool,
     component_library_open: bool,
     camera: Option<CameraPreferences>,
@@ -154,6 +155,7 @@ impl Default for InspectorPreferences {
             display_menu_open: false,
             display_menu_tab: DisplayMenuTab::default(),
             units_menu_open: false,
+            grid_menu_open: false,
             tags_menu_open: false,
             component_library_open: false,
             general: Default::default(),
@@ -1514,6 +1516,7 @@ impl BenchUpApp {
         self.display_menu_open = preferences.display_menu_open;
         self.display_menu_tab = preferences.display_menu_tab;
         self.units_menu_open = preferences.units_menu_open;
+        self.grid_menu_open = preferences.grid_menu_open;
         self.tags_menu_open = preferences.tags_menu_open;
         self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
@@ -1766,6 +1769,7 @@ impl BenchUpApp {
             display_menu_open: self.display_menu_open,
             display_menu_tab: self.display_menu_tab,
             units_menu_open: self.units_menu_open,
+            grid_menu_open: self.grid_menu_open,
             tags_menu_open: self.tags_menu_open,
             component_library_open: self.component_library_open,
             general: self.general_settings.clone(),
@@ -6015,6 +6019,43 @@ mod preference_tests {
             older.display.unwrap().units,
             benchup_core::UnitSettings::default()
         );
+    }
+
+    #[test]
+    fn grid_choices_and_menu_state_save_immediately_without_a_model_edit() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.grid_menu_open = true;
+        app.snap_to_grid = true;
+        app.doc.display.grid = false;
+        app.doc.display.grid_infinite = false;
+        app.doc.display.grid_auto_size = false;
+        app.doc.display.grid_fade_beyond_model = false;
+        app.doc.display.grid_spacing = 0.25;
+        app.doc.display.grid_max_length = 8.;
+        let display = app.doc.display.clone();
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        assert!(app.dirty_since.is_none());
+
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert_eq!(restored.doc.display, display);
+        assert!(restored.snap_to_grid);
+        assert!(restored.grid_menu_open);
+
+        restored.grid_menu_open = false;
+        storage.flushed = false;
+        restored.persist_inspector_changes(&restored_ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert!(!restored.grid_menu_open);
+
+        let older: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!older.grid_menu_open);
     }
 
     #[test]

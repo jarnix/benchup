@@ -1178,7 +1178,7 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             }
             p.line_segment([c + egui::vec2(-4., 4.), c + egui::vec2(4., 4.)], s);
         }
-        "settings_grid" => {
+        "grid" => {
             for offset in [-7., 0., 7.] {
                 p.line_segment([c + egui::vec2(offset, -7.), c + egui::vec2(offset, 7.)], s);
                 p.line_segment([c + egui::vec2(-7., offset), c + egui::vec2(7., offset)], s);

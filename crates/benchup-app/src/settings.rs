@@ -4,7 +4,6 @@ use super::*;
 use crate::inspector_table::{Column, InspectorTable, inspector_field};
 #[cfg(test)]
 use crate::test_ui::ContextExt as _;
-use benchup_core::LengthUnit;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Section {
@@ -12,8 +11,9 @@ pub(super) enum Section {
     Colors,
     Navigation,
     Shortcuts,
+    // The former Grid settings page moved to the viewport toolbar beside Units.
+    #[serde(alias = "Grid")]
     Units,
-    Grid,
     StockPricing,
     SurfaceTreatment,
     // Older preferences opened this page under its former Diagnostics name.
@@ -29,7 +29,7 @@ impl Section {
         [
             (
                 tr!("settings.workspace"),
-                &[Self::Units, Self::Grid, Self::Colors],
+                &[Self::Units, Self::Colors],
             ),
             (
                 tr!("settings.controls"),
@@ -46,11 +46,10 @@ impl Section {
         ]
     }
     #[cfg(test)]
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 10] = [
         Self::Units,
         Self::Navigation,
         Self::Shortcuts,
-        Self::Grid,
         Self::Colors,
         Self::StockPricing,
         Self::SurfaceTreatment,
@@ -65,7 +64,6 @@ impl Section {
             Self::Navigation => tr!("settings.navigation"),
             Self::Shortcuts => tr!("settings.shortcuts_management"),
             Self::Units => tr!("settings.default_units"),
-            Self::Grid => tr!("settings.grid"),
             Self::StockPricing => tr!("settings.material"),
             Self::SurfaceTreatment => tr!("settings.sanding_finishing"),
             Self::Rendering => tr!("settings.rendering"),
@@ -81,7 +79,6 @@ impl Section {
             Self::Navigation => "settings_navigation",
             Self::Shortcuts => "settings_shortcuts",
             Self::Units => "units",
-            Self::Grid => "settings_grid",
             Self::StockPricing => "settings_stock",
             Self::SurfaceTreatment => "time_estimates_sanding",
             Self::Rendering => "settings_colors",
@@ -591,7 +588,6 @@ impl BenchUpApp {
                                     Section::Navigation => "settings/navigation",
                                     Section::Shortcuts => "settings/shortcuts",
                                     Section::Units => "settings/units",
-                                    Section::Grid => "settings/grid",
                                     Section::StockPricing => "settings/stock",
                                     Section::SurfaceTreatment => "settings/treatment",
                                     Section::Rendering => "settings/rendering",
@@ -825,75 +821,8 @@ impl BenchUpApp {
                 ui.text_weak(tr!("settings.used_for_new_projects_change_the_current_project"));
                 Self::unit_settings_contents(ui, &mut self.general_settings.default_units, true);
             }
-            Section::Grid => {
-                inspector_field(ui, "settings/grid/show", tr!("settings.show_grid"), |ui| {
-                    ui.control_checkbox(&mut self.doc.display.grid, "")
-                });
-                inspector_field(ui, "settings/grid/snap", tr!("settings.snap_to_grid"), |ui| {
-                    ui.control_checkbox(&mut self.snap_to_grid, "")
-                });
-                inspector_field(ui, "settings/grid/infinite", tr!("settings.infinite_grid"), |ui| {
-                    ui.control_checkbox(&mut self.doc.display.grid_infinite, "")
-                });
-                let unit = self.doc.display.units.length;
-                if !self.doc.display.grid_infinite {
-                    grid_length_control(
-                        ui,
-                        "settings/grid/max_length",
-                        tr!("settings.maximum_length"),
-                        &mut self.doc.display.grid_max_length,
-                        unit,
-                    );
-                    ui.text_weak(tr!("settings.length_of_each_side_of_the_square_centered"));
-                }
-                inspector_field(
-                    ui,
-                    "settings/grid/auto_size",
-                    tr!("settings.automatically_size_grid_when_zooming"),
-                    |ui| ui.control_checkbox(&mut self.doc.display.grid_auto_size, ""),
-                );
-                ui.add_enabled_ui(!self.doc.display.grid_auto_size, |ui| {
-                    grid_length_control(
-                        ui,
-                        "settings/grid/spacing",
-                        tr!("settings.grid_spacing"),
-                        &mut self.doc.display.grid_spacing,
-                        unit,
-                    );
-                });
-                ui.text_weak(tr!("settings.spacing_controls_both_grid_lines_and_grid_snapping"));
-                inspector_field(
-                    ui,
-                    "settings/grid/fade_beyond_model",
-                    tr!("settings.fade_grid_beyond_visible_model"),
-                    |ui| ui.control_checkbox(&mut self.doc.display.grid_fade_beyond_model, ""),
-                );
-            }
         }
     }
-}
-
-fn grid_length_control(
-    ui: &mut egui::Ui,
-    key: &'static str,
-    label: &str,
-    meters: &mut f64,
-    unit: LengthUnit,
-) -> egui::Response {
-    let mut value = *meters / unit.factor();
-    let response = inspector_field(ui, key, label, |ui| {
-        ui.add_sized(
-            [ui.available_width(), 0.],
-            egui::DragValue::new(&mut value)
-                .range((0.000001 / unit.factor())..=(1e6 / unit.factor()))
-                .speed(0.1)
-                .suffix(format!(" {}", unit.symbol())),
-        )
-    });
-    if response.changed() && value.is_finite() {
-        *meters = (value * unit.factor()).clamp(0.000001, 1e6);
-    }
-    response
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, color: &mut [u8; 3]) {
@@ -964,136 +893,9 @@ mod tests {
     }
 
     #[test]
-    fn grid_length_field_converts_project_units_on_display_and_input() {
-        fn frame(
-            ctx: &egui::Context,
-            time: &mut f64,
-            length: &mut f64,
-            unit: LengthUnit,
-            events: Vec<egui::Event>,
-        ) -> (Rect, Vec<String>) {
-            *time += 0.02;
-            let mut rect = Rect::NOTHING;
-            let mut output = ctx.run_test_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 300.))),
-                    time: Some(*time),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    rect =
-                        grid_length_control(ui, "test_grid_length", "Maximum length", length, unit)
-                            .rect;
-                },
-            );
-            let text = rendered_text(&output.shapes);
-            output.textures_delta.clear();
-            (rect, text)
-        }
-        for unit in [
-            LengthUnit::Meters,
-            LengthUnit::Feet,
-            LengthUnit::Inches,
-            LengthUnit::Millimeters,
-        ] {
-            let ctx = egui::Context::default();
-            let mut time = 0.;
-            let mut length = 3.048;
-            let (rect, text) = frame(&ctx, &mut time, &mut length, unit, vec![]);
-            assert!(
-                text.iter()
-                    .any(|s| s.ends_with(&format!(" {}", unit.symbol())))
-            );
-            assert_eq!(
-                length, 3.048,
-                "Changing display units changed the physical length"
-            );
-            let pos = rect.center();
-            for pressed in [true, false] {
-                frame(
-                    &ctx,
-                    &mut time,
-                    &mut length,
-                    unit,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
-            let command = egui::Modifiers {
-                ctrl: true,
-                command: true,
-                ..Default::default()
-            };
-            frame(
-                &ctx,
-                &mut time,
-                &mut length,
-                unit,
-                vec![
-                    egui::Event::ModifiersChanged(command),
-                    egui::Event::Key {
-                        key: Key::A,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: command,
-                    },
-                    egui::Event::Text("12".into()),
-                ],
-            );
-            frame(
-                &ctx,
-                &mut time,
-                &mut length,
-                unit,
-                vec![egui::Event::Key {
-                    key: Key::Enter,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            );
-            assert!(
-                (length - 12. * unit.factor()).abs() < 1e-9,
-                "Input did not convert {:?}: {length}",
-                unit
-            );
-            let physical_length = length;
-            for changed_unit in [
-                LengthUnit::Meters,
-                LengthUnit::Feet,
-                LengthUnit::Millimeters,
-            ] {
-                frame(&ctx, &mut time, &mut length, changed_unit, vec![]);
-                assert_eq!(length, physical_length);
-            }
-        }
-    }
-
-    #[test]
-    fn finite_grid_length_control_only_appears_when_infinite_is_disabled() {
-        for infinite in [true, false] {
-            let ctx = egui::Context::default();
-            let mut app = BenchUpApp::with_document(Document::default(), None, true);
-            app.general_settings.section = Section::Grid;
-            app.doc.display.grid_infinite = infinite;
-            let mut output =
-                ctx.run_test_ui(egui::RawInput::default(), |ui| app.settings_contents(ui));
-            let text = rendered_text(&output.shapes);
-            output.textures_delta.clear();
-            assert!(text.iter().any(|s| s == "Infinite grid"));
-            assert!(text.iter().any(|s| s == tr!("settings.fade_grid_beyond_visible_model")));
-            assert_eq!(text.iter().any(|s| s == "Maximum length"), !infinite);
-        }
+    fn former_grid_settings_page_loads_as_default_units() {
+        let legacy: GeneralSettings = serde_json::from_str(r#"{"section":"Grid"}"#).unwrap();
+        assert_eq!(legacy.section, Section::Units);
     }
 
     #[test]

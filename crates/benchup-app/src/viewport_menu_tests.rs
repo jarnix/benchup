@@ -13,6 +13,7 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
         (tr!("sidebar.tags"), tr!("tag_menu.add_tag")),
         (tr!("sidebar.display"), tr!("sidebar.reset_display")),
         (tr!("sidebar.units"), tr!("units_menu.precision")),
+        (tr!("sidebar.grid"), tr!("settings.show_grid")),
         (tr!("view_controls.color"), tr!("view_controls.paint_by")),
         (tr!("app.snapping"), tr!("app.snap_to_edge")),
         (tr!("view_controls.camera"), tr!("app.fit_model_to_view")),
@@ -30,7 +31,12 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
                 "{item} / {label}"
             );
         }
-        assert!(!h.app.tags_menu_open && !h.app.units_menu_open && !h.app.display_menu_open);
+        assert!(
+            !h.app.tags_menu_open
+                && !h.app.units_menu_open
+                && !h.app.grid_menu_open
+                && !h.app.display_menu_open
+        );
     }
     {
         hover(&mut h, inspector);
@@ -47,6 +53,77 @@ fn hover_switches_all_menus_in_both_directions_and_leaves_plain_buttons_alone() 
     assert!(!h.app.project.modified);
     h.click(inspector);
     assert_eq!(h.app.inspector, !visible);
+}
+
+#[test]
+fn grid_menu_sits_next_to_units_and_groups_controls_by_mode() {
+    let mut h = Harness::new();
+    let units = accessible_control_rect(&mut h, tr!("sidebar.units"));
+    let grid = accessible_control_rect(&mut h, tr!("sidebar.grid"));
+    assert!((units.center().y - grid.center().y).abs() < 4.);
+    assert!((0. ..=12.).contains(&(grid.left() - units.right())));
+
+    h.click(grid.center());
+    assert!(h.app.grid_menu_open);
+    assert!(h.app.viewport_menu_open(&h.ctx));
+    h.app.doc.display.grid_spacing = 0.25;
+    h.app.doc.display.grid_max_length = 8.;
+    let output = h.frame(vec![], Modifiers::NONE);
+    let show = menu_text_position(&output, tr!("settings.show_grid"));
+    let spacing = menu_text_position(&output, tr!("grid_menu.spacing"));
+    let coverage = menu_text_position(&output, tr!("grid_menu.coverage"));
+    let fade = menu_text_position(&output, tr!("settings.fade_grid_beyond_visible_model"));
+    assert!(show.y < spacing.y && spacing.y < coverage.y);
+    assert!(coverage.y < fade.y);
+    assert!(find_text_position(&output, tr!("settings.snap_to_grid")).is_none());
+    menu_text_position(&output, tr!("grid_menu.spacing_follows_zoom"));
+    assert!(find_text_position(&output, tr!("settings.grid_spacing")).is_none());
+    assert!(find_text_position(&output, tr!("grid_menu.side_length")).is_none());
+
+    h.click(show);
+    assert!(!h.app.doc.display.grid);
+
+    h.click(menu_text_position(&output, tr!("grid_menu.fixed")));
+    assert!(!h.app.doc.display.grid_auto_size);
+    let output = h.frame(vec![], Modifiers::NONE);
+    menu_text_position(&output, tr!("settings.grid_spacing"));
+    assert!(find_text_position(&output, tr!("grid_menu.spacing_follows_zoom")).is_none());
+
+    h.click(menu_text_position(&output, tr!("grid_menu.fixed_size")));
+    assert!(!h.app.doc.display.grid_infinite);
+    let output = h.frame(vec![], Modifiers::NONE);
+    menu_text_position(&output, tr!("grid_menu.side_length"));
+
+    h.click(menu_text_position(&output, tr!("grid_menu.infinite")));
+    let output = h.frame(vec![], Modifiers::NONE);
+    assert!(find_text_position(&output, tr!("grid_menu.side_length")).is_none());
+    h.click(menu_text_position(&output, tr!("grid_menu.automatic")));
+    let output = h.frame(vec![], Modifiers::NONE);
+    assert!(find_text_position(&output, tr!("settings.grid_spacing")).is_none());
+    assert!(h.app.doc.display.grid_infinite && h.app.doc.display.grid_auto_size);
+    assert_eq!(h.app.doc.display.grid_spacing, 0.25);
+    assert_eq!(h.app.doc.display.grid_max_length, 8.);
+
+    h.click(units.center());
+    assert!(h.app.units_menu_open);
+    assert!(!h.app.grid_menu_open);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
+fn grid_menu_fits_both_length_fields_and_fade_in_a_short_window() {
+    let mut h = Harness::new();
+    h.size.y = 330.;
+    h.app.doc.display.grid_auto_size = false;
+    h.app.doc.display.grid_infinite = false;
+    let grid = accessible_control_position(&mut h, tr!("sidebar.grid"));
+    h.click(grid);
+    let output = h.frame(vec![], Modifiers::NONE);
+    menu_text_position(&output, tr!("settings.grid_spacing"));
+    menu_text_position(&output, tr!("grid_menu.side_length"));
+    let fade = menu_text_position(&output, tr!("settings.fade_grid_beyond_visible_model"));
+    h.click(fade);
+    assert!(!h.app.doc.display.grid_fade_beyond_model);
 }
 
 #[test]
@@ -90,7 +167,9 @@ fn snapping_menu_opens_with_drill_and_closes_when_leaving_the_tool() {
     let button = accessible_control_position(&mut h, tr!("app.snapping"));
     h.click(button);
     let item = tr!("app.snap_to_edge");
-    menu_text_position(&h.frame(vec![], Modifiers::NONE), item);
+    let output = h.frame(vec![], Modifiers::NONE);
+    menu_text_position(&output, item);
+    menu_text_position(&output, tr!("app.snap_to_grid"));
     assert!(h.app.viewport_menu_open(&h.ctx));
 
     h.app.set_tool(Tool::Select);
