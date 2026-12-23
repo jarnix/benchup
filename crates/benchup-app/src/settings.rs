@@ -7,7 +7,6 @@ use crate::test_ui::ContextExt as _;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Section {
-    #[default]
     Colors,
     Navigation,
     Shortcuts,
@@ -22,6 +21,9 @@ pub(super) enum Section {
     Tools,
     ExportScales,
     AgentConnection,
+    #[default]
+    #[serde(alias = "Autosave")]
+    General,
 }
 
 impl Section {
@@ -29,7 +31,7 @@ impl Section {
         [
             (
                 tr!("settings.workspace"),
-                &[Self::Units, Self::Colors],
+                &[Self::General, Self::Units, Self::Colors],
             ),
             (
                 tr!("settings.controls"),
@@ -46,7 +48,8 @@ impl Section {
         ]
     }
     #[cfg(test)]
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
+        Self::General,
         Self::Units,
         Self::Navigation,
         Self::Shortcuts,
@@ -70,6 +73,7 @@ impl Section {
             Self::Tools => tr!("settings.tools"),
             Self::ExportScales => tr!("settings.export_scales"),
             Self::AgentConnection => tr!("agent_link.title"),
+            Self::General => tr!("settings.general"),
         }
     }
 
@@ -85,6 +89,7 @@ impl Section {
             Self::Tools => "settings_shortcuts",
             Self::ExportScales => "units",
             Self::AgentConnection => "share",
+            Self::General => "settings",
         }
     }
 
@@ -191,6 +196,7 @@ impl NavigationType {
 pub(super) struct GeneralSettings {
     pub section: Section,
     pub language: String,
+    pub autosave: bool,
     pub navigation_type: NavigationType,
     pub middle_mouse_pan: bool,
     /// Holding V orbits (Shift + V pans) from any tool without clicking.
@@ -219,6 +225,7 @@ impl Default for GeneralSettings {
         Self {
             section: Section::default(),
             language: DEFAULT_LANGUAGE.into(),
+            autosave: true,
             navigation_type: NavigationType::default(),
             middle_mouse_pan: false,
             hold_v_to_orbit: true,
@@ -594,6 +601,8 @@ impl BenchUpApp {
                                     Section::Tools => "settings/tools",
                                     Section::ExportScales => "settings/export_scales",
                                     Section::AgentConnection => "settings/agent_connection",
+                                    // Keep the scroll preference from the former Autosave page.
+                                    Section::General => "settings/autosave",
                                 };
                                 let scroll = sidebar::restored_scroll_area(
                                     ui,
@@ -675,6 +684,13 @@ impl BenchUpApp {
         match self.general_settings.section {
             Section::ExportScales => self.general_settings.export_scale.settings_ui(ui),
             Section::AgentConnection => self.agent_link_settings(ui),
+            Section::General => {
+                ui.control_checkbox(
+                    &mut self.general_settings.autosave,
+                    tr!("settings.autosave_project_locally"),
+                );
+                ui.text_weak(tr!("settings.autosave_off_hint"));
+            }
             Section::Tools => {
                 ui.control_checkbox(
                     &mut self.general_settings.reset_axis_locks_on_action,
@@ -904,10 +920,20 @@ mod tests {
             .iter()
             .flat_map(|(_, sections)| sections.iter().copied())
             .collect();
+        assert_eq!(grouped.first(), Some(&Section::General));
         assert_eq!(grouped.len(), super::Section::ALL.len());
         for section in super::Section::ALL {
             assert_eq!(grouped.iter().filter(|&&value| value == section).count(), 1);
         }
+    }
+
+    #[test]
+    fn general_is_the_default_and_restores_the_former_autosave_page() {
+        assert_eq!(GeneralSettings::default().section, Section::General);
+        let legacy: GeneralSettings =
+            serde_json::from_str(r#"{"section":"Autosave","autosave":false}"#).unwrap();
+        assert_eq!(legacy.section, Section::General);
+        assert!(!legacy.autosave);
     }
 
     #[test]

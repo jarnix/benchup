@@ -318,6 +318,61 @@ fn nested_selection_restores_its_editing_context_and_discards_invalid_contexts()
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn autosave_off_preserves_recovery_and_allows_manual_save() {
+    const CHILD: &str = "BENCHUP_AUTOSAVE_PREFERENCE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::project_tests::autosave_off_preserves_recovery_and_allows_manual_save"])
+            .env(CHILD, "1")
+            .env("BENCHUP_DATA_DIR", directory.path())
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let ctx = egui::Context::default();
+    let mut doc = Document::default();
+    let edge = doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    let original_model = doc.model.clone();
+    let mut app = BenchUpApp::with_document(doc, None, true);
+    app.persist();
+
+    app.general_settings.autosave = false;
+    app.selected.insert(edge);
+    app.persist_inspector_changes(&ctx, None, false);
+    assert!(storage::load().unwrap().unwrap().selection.is_empty());
+
+    app.doc.model.add_edge(DVec3::Y, DVec3::Y + DVec3::X).unwrap();
+    assert!(app.commit_changed_edit("Add edge", original_model.clone(), &ctx));
+    assert!(app.project.modified);
+    assert_eq!(storage::load().unwrap().unwrap().model, original_model);
+
+    let path = storage::data_dir().unwrap().join("Manual.bup");
+    app.project.path = Some(path.clone());
+    app.save_project(&ctx, false);
+    settle(&mut app, &ctx);
+    assert!(!app.project.modified);
+    let saved = crate::project_files::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved.model, app.doc.model);
+    eframe::App::on_exit(&mut app);
+    assert_eq!(storage::load().unwrap().unwrap().model, original_model);
+
+    app.general_settings.autosave = true;
+    app.persist_inspector_changes(&ctx, None, false);
+    let recovered = storage::load().unwrap().unwrap();
+    assert_eq!(recovered.model, app.doc.model);
+    assert_eq!(recovered.selection, BTreeSet::from([edge]));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn selection_changes_save_immediately_without_model_edits_or_preference_storage() {
     const CHILD: &str = "BENCHUP_SELECTION_AUDIT_CHILD";
     if std::env::var_os(CHILD).is_none() {

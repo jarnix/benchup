@@ -896,7 +896,9 @@ impl BenchUpApp {
                     } else if ui
                         .button(match action {
                             #[cfg(not(target_arch = "wasm32"))]
-                            Action::RestartForUpdate => tr!("projects.restart_with_local_recovery"),
+                            Action::RestartForUpdate if self.general_settings.autosave => {
+                                tr!("projects.restart_with_local_recovery")
+                            }
                             _ => tr!("projects.discard_changes"),
                         })
                         .clicked()

@@ -947,7 +947,9 @@ impl BenchUpApp {
         self.document_model_dirty = true;
         self.project.modified = true;
         self.dirty_since = Some(ctx.input(|i| i.time));
-        ctx.request_repaint_after(Duration::from_millis(550));
+        if self.general_settings.autosave {
+            ctx.request_repaint_after(Duration::from_millis(550));
+        }
     }
     /// Share one validated source snapshot between the inspector and panes.
     /// Geometry edits invalidate it through changed(); direct rendering callers
@@ -4020,8 +4022,16 @@ impl BenchUpApp {
             );
             return;
         }
-        let status = if self.save_error.is_some() {
+        let autosave = self.general_settings.autosave;
+        let unsaved = if autosave {
+            self.save_error.is_some()
+        } else {
+            self.project.modified
+        };
+        let status = if unsaved {
             tr!("app.unsaved")
+        } else if !autosave {
+            tr!("app.autosave_off")
         } else if self.dirty_since.is_some() || storage::is_pending() {
             tr!("app.saving")
         } else if self.storage_recovery {
@@ -4032,18 +4042,22 @@ impl BenchUpApp {
             tr!("app.saved_locally")
         };
         let dark = ui.visuals().dark_mode;
-        let status_color = match (dark, self.save_error.is_some()) {
+        let status_color = match (dark, unsaved) {
             (true, true) => Color32::from_rgb(243, 177, 145),
             (_, true) => colors.accent,
             (_, false) => colors.muted,
         };
-        let status_help = self.save_error.as_deref().unwrap_or_else(|| {
-            if self.project.modified {
-                tr!("app.autosaved_on_this_device_use_file_save_to")
-            } else {
-                tr!("app.your_model_stays_on_this_device")
-            }
-        });
+        let status_help = if !autosave {
+            tr!("settings.autosave_off_hint")
+        } else {
+            self.save_error.as_deref().unwrap_or_else(|| {
+                if self.project.modified {
+                    tr!("app.autosaved_on_this_device_use_file_save_to")
+                } else {
+                    tr!("app.your_model_stays_on_this_device")
+                }
+            })
+        };
         let title_font = FontId::new(16., project_title_font());
         let status_font = FontId::proportional(12.);
         let text_height = ui.fonts_mut(|fonts| {
@@ -9156,7 +9170,11 @@ impl BenchUpApp {
                 ui.text_label(tr!("app.benchup_is_a_3d_modeling_app_for_turning"));
                 ui.add_space(8.);
                 ui.text_label(
-                    RichText::new(tr!("app.your_work_is_saved_automatically_on_this_device"))
+                    RichText::new(if self.general_settings.autosave {
+                        tr!("app.your_work_is_saved_automatically_on_this_device")
+                    } else {
+                        tr!("settings.autosave_off_hint")
+                    })
                         .small()
                         .color(colors.muted),
                 );
@@ -9502,6 +9520,9 @@ impl BenchUpApp {
 
     fn persist_edit(&mut self) {
         self.sync_section_state();
+        if !self.general_settings.autosave {
+            return;
+        }
         match storage::save_edits(&self.doc) {
             Ok(()) => {
                 self.dirty_since = None;
@@ -9517,6 +9538,9 @@ impl BenchUpApp {
         }
     }
     fn persist(&mut self) {
+        if !self.general_settings.autosave {
+            return;
+        }
         self.sync_section_state();
         match storage::save(&self.doc) {
             Ok(()) => {
@@ -9686,7 +9710,9 @@ impl eframe::App for BenchUpApp {
                 document.set_title(&title);
             }
         }
-        if let Some(since) = self.dirty_since {
+        if self.general_settings.autosave
+            && let Some(since) = self.dirty_since
+        {
             let now = ctx.input(|i| i.time);
             if now - since >= 0.5 {
                 self.persist();
@@ -9741,6 +9767,7 @@ impl eframe::App for BenchUpApp {
         #[cfg(not(target_arch = "wasm32"))]
         if self.updates.ready()
             && !self.updates.restarting
+            && self.general_settings.autosave
             && self.save_error.is_none()
             && !self.storage_recovery
         {

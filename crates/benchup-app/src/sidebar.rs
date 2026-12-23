@@ -940,6 +940,29 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn autosave_defaults_on_and_saves_without_a_model_edit() {
+        let legacy: InspectorPreferences = serde_json::from_str(r#"{"general":{}}"#).unwrap();
+        assert!(legacy.general.autosave);
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert!(app.general_settings.autosave);
+        for enabled in [false, true] {
+            app.general_settings.autosave = enabled;
+            app.general_settings.section = settings::Section::General;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.general_settings.autosave, enabled);
+            assert_eq!(restored.general_settings.section, settings::Section::General);
+        }
+    }
+
+    #[test]
     fn hold_v_to_orbit_defaults_on_and_saves_without_a_model_edit() {
         let old: InspectorPreferences =
             serde_json::from_str(r#"{"general":{"middle_mouse_pan":true}}"#).unwrap();
@@ -1897,6 +1920,8 @@ impl BenchUpApp {
     ) {
         let preferences = self.current_inspector_preferences(ctx);
         let changed = preferences != self.inspector_preferences;
+        let resume_autosave =
+            preferences.general.autosave && !self.inspector_preferences.general.autosave;
         self.inspector_preferences = preferences;
         if (changed || order_changed)
             && let Some(storage) = storage
@@ -1908,10 +1933,18 @@ impl BenchUpApp {
         let selection_changed = self.sync_selection();
         // Coalesce continuous navigation until the gesture ends. Section
         // switches, explicit saves and shutdown always capture immediately.
-        let moving = self.navigating() || self.space_mouse.pivot.is_some()
-            || (self.tool == Tool::Walk && self.dirty_since.is_some());
+        let moving = self.navigating()
+            || self.space_mouse.pivot.is_some()
+            || (self.tool == Tool::Walk
+                && self.general_settings.autosave
+                && self.dirty_since.is_some());
         let view_changed = (selection_changed || !moving) && self.sync_section_view();
-        if selection_changed && (self.dirty_since.is_some() || self.storage_recovery) {
+        if !self.general_settings.autosave {
+            return;
+        }
+        if (resume_autosave && !self.storage_recovery)
+            || (selection_changed && (self.dirty_since.is_some() || self.storage_recovery))
+        {
             self.persist();
         } else if selection_changed || view_changed {
             self.save_error = storage::save_selection(&self.doc).err();

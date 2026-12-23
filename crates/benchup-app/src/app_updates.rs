@@ -40,9 +40,11 @@ impl BenchUpApp {
                 }
                 if self.updates.ready() {
                     ui.add_space(8.);
-                    ui.text_label(tr!(
-                        "app_updates.restarting_saves_your_model_locally_and_restores_it"
-                    ));
+                    ui.text_label(if self.general_settings.autosave {
+                        tr!("app_updates.restarting_saves_your_model_locally_and_restores_it")
+                    } else {
+                        tr!("settings.autosave_off_hint")
+                    });
                 }
             });
             modal.footer(|ui| {
@@ -93,6 +95,9 @@ impl BenchUpApp {
             return Err(
                 tr!("app_updates.finish_the_current_file_operation_or_modeling_preview").into(),
             );
+        }
+        if !self.general_settings.autosave {
+            return Ok(());
         }
         if self.storage_recovery {
             return Err(
@@ -182,5 +187,9 @@ mod tests {
         assert!(app.save_error.is_some());
         assert_eq!(app.doc.model, model);
         assert!(!app.updates.restarting);
+
+        app.general_settings.autosave = false;
+        assert!(app.prepare_update_restart().is_ok());
+        assert_eq!(app.doc.model, model);
     }
 }
