@@ -628,7 +628,11 @@ pub(crate) fn output(
     if surfaces.is_empty() || (closed && csg::volume(&surfaces).abs() < 1e-15) {
         return Ok(None);
     }
-    let mut mesh = indexed(&surfaces, [], frame.epsilon)?;
+    // Clipping works at a finer tolerance than the document on smaller stock.
+    // Weld its output at model precision so split vertices cannot create
+    // edges that the document considers too short.
+    let weld = frame.epsilon.max(crate::document::EPS / frame.scale);
+    let mut mesh = indexed(&surfaces, [], weld)?;
     let groups = if closed {
         components(&mesh).map_err(|_| tr!("core.solids.the_result_cannot_form_a_closed_solid_at"))?
     } else {
