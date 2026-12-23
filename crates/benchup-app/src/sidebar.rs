@@ -4711,6 +4711,8 @@ mod preference_tests {
             (0.4, 2.5, 1.5)
         );
         let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!old.general.trackpad_gestures);
+        assert!(!defaults.general.trackpad_gestures);
         assert_eq!(
             defaults.general.navigation_type,
             settings::NavigationType::MouseTrackpad
@@ -4755,6 +4757,7 @@ mod preference_tests {
             settings::NavigationType::MouseTrackpad,
         ] {
             app.general_settings.navigation_type = kind;
+            app.general_settings.trackpad_gestures = kind == settings::NavigationType::SpaceMouse;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);

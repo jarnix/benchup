@@ -2829,6 +2829,112 @@ fn mouse_inversions_apply_regardless_of_the_selected_settings_device() {
 }
 
 #[test]
+fn trackpad_pan_orbit_and_pinch_preserve_pending_line_and_mouse_wheel_zoom() {
+    use egui::{MouseWheelSource::*, TouchPhase::*};
+
+    let mut h = Harness::new();
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    h.app.general_settings.trackpad_gestures = true;
+    h.app.set_tool(Tool::Line);
+    h.app.line_start = Some(DVec3::ZERO);
+    let center = h.app.viewport.center();
+    let delta = egui::vec2(16., 8.);
+    let mut expected = h.app.doc.camera.clone();
+    h.frame_events(vec![
+        egui::Event::PointerMoved(center),
+        viewport_scroll_event(Trackpad, Start, Vec2::ZERO, false),
+        viewport_scroll_event(Trackpad, Move, delta, false),
+    ]);
+    expected.pan(dv(delta), h.app.viewport.height() as f64);
+    assert_eq!(h.app.doc.camera, expected);
+
+    h.frame_events(vec![
+        viewport_scroll_event(Trackpad, End, Vec2::ZERO, false),
+        viewport_scroll_event(Trackpad, Start, Vec2::ZERO, true),
+        viewport_scroll_event(Trackpad, Move, delta, true),
+    ]);
+    expected.orbit_around(dv(delta), DVec3::ZERO);
+    assert_eq!(h.app.doc.camera, expected);
+    h.frame_events(vec![
+        viewport_scroll_event(Trackpad, Move, delta, true),
+        viewport_scroll_event(Trackpad, End, Vec2::ZERO, false),
+        viewport_scroll_event(Momentum, Start, Vec2::ZERO, false),
+        viewport_scroll_event(Momentum, Move, delta * 10., false),
+    ]);
+    expected.orbit_around(dv(delta), DVec3::ZERO);
+    assert_eq!(h.app.doc.camera, expected);
+    h.frame_events(vec![]);
+    assert_eq!(h.app.doc.camera, expected);
+
+    h.frame_events(vec![
+        viewport_scroll_event(Momentum, End, Vec2::ZERO, false),
+        egui::Event::Zoom(2.),
+    ]);
+    assert!((h.app.doc.camera.distance - expected.distance / 2.).abs() < 1e-5);
+    let zoomed = h.app.doc.camera.clone();
+    h.frame_events(vec![viewport_scroll_event(Wheel, Move, delta, false)]);
+    assert_eq!(h.app.doc.camera.yaw, zoomed.yaw);
+    assert!(h.app.doc.camera.distance < zoomed.distance);
+    assert_eq!(h.app.line_start, Some(DVec3::ZERO));
+    assert!(h.app.doc.model.edges.is_empty());
+}
+
+#[test]
+fn trackpad_gestures_are_opt_in_and_only_start_on_the_canvas() {
+    use egui::{MouseWheelSource::Trackpad, TouchPhase::*};
+
+    let mut h = Harness::new();
+    let center = h.app.viewport.center();
+    let delta = egui::vec2(10., 8.);
+    let before = h.app.doc.camera.clone();
+    h.frame_events(vec![egui::Event::PointerMoved(center), egui::Event::Zoom(2.)]);
+    assert_eq!(h.app.doc.camera, before);
+    h.frame_events(vec![
+        viewport_scroll_event(Trackpad, Start, Vec2::ZERO, false),
+        viewport_scroll_event(Trackpad, Move, delta, false),
+    ]);
+    assert!(h.app.doc.camera.distance < before.distance);
+
+    h.app.general_settings.trackpad_gestures = true;
+    let before = h.app.doc.camera.clone();
+    let view_buttons = h.app.viewport.min + egui::vec2(25., 23.);
+    h.frame_events(vec![
+        egui::Event::PointerMoved(view_buttons),
+        viewport_scroll_event(Trackpad, Start, Vec2::ZERO, false),
+        egui::Event::Zoom(2.),
+    ]);
+    h.frame_events(vec![
+        egui::Event::PointerMoved(center),
+        viewport_scroll_event(Trackpad, Move, delta, false),
+        viewport_scroll_event(Trackpad, End, Vec2::ZERO, false),
+    ]);
+    assert_eq!(h.app.doc.camera, before);
+
+    h.app.settings_open = true;
+    h.frame_events(vec![egui::Event::Zoom(2.)]);
+    assert_eq!(h.app.doc.camera, before);
+}
+
+fn viewport_scroll_event(
+    source: egui::MouseWheelSource,
+    phase: egui::TouchPhase,
+    delta: Vec2,
+    alt: bool,
+) -> egui::Event {
+    egui::Event::MouseWheel {
+        unit: if source == egui::MouseWheelSource::Wheel {
+            egui::MouseWheelUnit::Line
+        } else {
+            egui::MouseWheelUnit::Point
+        },
+        source,
+        phase,
+        delta,
+        modifiers: egui::Modifiers { alt, ..Default::default() },
+    }
+}
+
+#[test]
 fn settings_fits_a_small_viewport_and_scrolls_to_the_last_section() {
     let mut h = Harness::new();
     let id = egui::Id::unique("general_settings");

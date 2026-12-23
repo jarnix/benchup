@@ -2614,6 +2614,8 @@
   "settings.orbit_shift_to_pan": "Xoay quanh (giữ Shift để dịch chuyển)",
   "settings.hold_v_to_orbit": "Giữ V và di chuyển con trỏ để xoay quanh",
   "settings.hold_v_to_orbit_hint": "Hoạt động với mọi công cụ mà không cần nhấp chuột. Giữ thêm Shift để dịch chuyển khung nhìn. Thả V để tiếp tục từ chỗ bạn đã dừng.",
+  "settings.trackpad_gestures": "Cử chỉ bàn di chuột",
+  "settings.trackpad_gestures_hint": "Vuốt hai ngón tay để dịch chuyển khung nhìn, chụm hoặc mở hai ngón tay để thu phóng, hoặc giữ Option khi vuốt để xoay quanh. Nếu đã bật tính năng kéo bằng ba ngón tay trên macOS, bạn cũng có thể dùng cử chỉ đó với công cụ Xoay quanh.",
   "settings.pan_shift_to_orbit": "Dịch chuyển (giữ Shift để xoay quanh)",
   "settings.no_device_detected": "Không phát hiện thiết bị",
   "settings.scales_mouse_look_while_walking_100_matches_orbit_sensitivity": "Điều chỉnh độ nhạy nhìn bằng chuột khi đi bộ. 100% bằng độ nhạy xoay quanh.",

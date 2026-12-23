@@ -288,6 +288,7 @@ impl BenchUpApp {
         self.doc_epoch += 1;
         self.view_transition = None;
         self.touch_zoom = Default::default();
+        self.trackpad_swipe = None;
         self.selected = Self::restore_document_selection(&mut self.doc);
         self.restore_initial_section_selection();
         self.project.cut_scope = None;

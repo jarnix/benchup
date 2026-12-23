@@ -599,6 +599,7 @@ pub struct BenchUpApp {
     viewport_pointer: Option<Pos2>,
     viewport: Rect,
     touch_zoom: viewports::TouchZoom,
+    trackpad_swipe: Option<viewports::TrackpadSwipe>,
     view_transition: Option<viewports::ViewTransition>,
     display_menu_open: bool,
     display_menu_tab: sidebar::DisplayMenuTab,
@@ -852,6 +853,7 @@ impl BenchUpApp {
             viewport_pointer: None,
             viewport: Rect::NOTHING,
             touch_zoom: Default::default(),
+            trackpad_swipe: None,
             view_transition: None,
             display_menu_open: false,
             display_menu_tab: Default::default(),
@@ -6337,20 +6339,28 @@ impl BenchUpApp {
             .general_settings
             .navigation_pans(button, ctx.input(|i| i.modifiers.shift))
         {
-            self.doc.camera.pan(
-                delta * self.general_settings.mouse_pan_speed(),
-                self.viewport.height() as f64,
-            );
+            self.pan_viewport(delta);
             *pivot = None;
         } else if delta != DVec2::ZERO {
-            let center = self
-                .stage_orbit_center()
-                .unwrap_or_else(|| *pivot.get_or_insert_with(|| self.orbit_center()));
-            self.doc
-                .camera
-                .orbit_around(delta * self.general_settings.mouse_orbit_speed(), center);
+            self.orbit_viewport(delta, pivot);
         }
         self.camera_changed(ctx);
+    }
+
+    fn pan_viewport(&mut self, delta: DVec2) {
+        self.doc.camera.pan(
+            delta * self.general_settings.mouse_pan_speed(),
+            self.viewport.height() as f64,
+        );
+    }
+
+    fn orbit_viewport(&mut self, delta: DVec2, pivot: &mut Option<DVec3>) {
+        let center = self
+            .stage_orbit_center()
+            .unwrap_or_else(|| *pivot.get_or_insert_with(|| self.orbit_center()));
+        self.doc
+            .camera
+            .orbit_around(delta * self.general_settings.mouse_orbit_speed(), center);
     }
 
     fn update_compass_orbit(&mut self, ctx: &egui::Context, gesture: &mut Gesture, pos: Pos2) {
@@ -6446,7 +6456,7 @@ impl BenchUpApp {
     }
 
     fn zoom_viewport(&mut self, ctx: &egui::Context) -> Option<Pos2> {
-        let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+        let scroll = self.viewport_wheel_scroll(ctx);
         if scroll.abs() <= 0.01 {
             return None;
         }
@@ -9270,6 +9280,7 @@ impl BenchUpApp {
         self.snap = None;
         self.view_transition = None;
         self.touch_zoom = Default::default();
+        self.trackpad_swipe = None;
         self.space_mouse.pivot = None;
         self.space_mouse.last_time = None;
         self.drawing_orbit_down = false;

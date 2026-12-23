@@ -2619,6 +2619,8 @@
   "settings.orbit_shift_to_pan": "环绕（按住 Shift 平移）",
   "settings.hold_v_to_orbit": "按住 V 并移动指针以环绕视图",
   "settings.hold_v_to_orbit_hint": "适用于所有工具，无需点击。同时按住 Shift 可平移。松开 V 即可从中断处继续。",
+  "settings.trackpad_gestures": "触控板手势",
+  "settings.trackpad_gestures_hint": "双指轻扫可平移视图，捏合或张开双指可缩放，按住 Option 并轻扫可环绕视图。如果在 macOS 中启用了三指拖移，也可以在使用环绕工具时用三指拖移。",
   "settings.pan_shift_to_orbit": "平移（按住 Shift 环绕）",
   "settings.no_device_detected": "未检测到设备",
   "settings.scales_mouse_look_while_walking_100_matches_orbit_sensitivity": "调整行走时鼠标视角的灵敏度。100% 与环绕灵敏度一致。",

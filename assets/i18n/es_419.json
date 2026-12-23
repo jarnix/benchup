@@ -2614,6 +2614,8 @@
   "settings.orbit_shift_to_pan": "Órbita (Shift para desplazar)",
   "settings.hold_v_to_orbit": "Mantén V y mueve el puntero para orbitar",
   "settings.hold_v_to_orbit_hint": "Funciona con todas las herramientas sin hacer clic. Mantén también Shift para desplazar. Suelta V para continuar donde lo dejaste.",
+  "settings.trackpad_gestures": "Gestos del trackpad",
+  "settings.trackpad_gestures_hint": "Desliza dos dedos para desplazar la vista, pellizca para acercar o alejar, o mantén presionada Opción mientras deslizas para orbitar. Si activas el arrastre con tres dedos en macOS, también puedes usarlo con la herramienta Órbita.",
   "settings.pan_shift_to_orbit": "Desplazamiento (Shift para orbitar)",
   "settings.no_device_detected": "No se detectó ningún dispositivo",
   "settings.scales_mouse_look_while_walking_100_matches_orbit_sensitivity": "Escala la mirada con el mouse al caminar. 100 % equivale a la sensibilidad de Órbita.",

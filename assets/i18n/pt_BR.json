@@ -2615,6 +2615,8 @@
   "settings.orbit_shift_to_pan": "Orbitar (Shift para mover a vista)",
   "settings.hold_v_to_orbit": "Segure V e mova o ponteiro para orbitar",
   "settings.hold_v_to_orbit_hint": "Funciona com todas as ferramentas, sem clicar. Segure também Shift para mover a vista. Solte V para continuar de onde parou.",
+  "settings.trackpad_gestures": "Gestos do trackpad",
+  "settings.trackpad_gestures_hint": "Deslize com dois dedos para mover a vista, faça o gesto de pinça para ajustar o zoom ou mantenha Option pressionada ao deslizar para orbitar. Com o arrasto de três dedos ativado no macOS, você também pode usá-lo com a ferramenta Orbitar.",
   "settings.pan_shift_to_orbit": "Mover a vista (Shift para orbitar)",
   "settings.no_device_detected": "Nenhum dispositivo detectado",
   "settings.scales_mouse_look_while_walking_100_matches_orbit_sensitivity": "Ajusta a escala do olhar com o mouse ao caminhar. 100% equivale à sensibilidade de Orbitar.",

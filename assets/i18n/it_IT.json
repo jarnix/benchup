@@ -2619,6 +2619,8 @@
   "settings.orbit_shift_to_pan": "Orbita (Maiusc per la panoramica)",
   "settings.hold_v_to_orbit": "Tieni premuto V e muovi il puntatore per orbitare",
   "settings.hold_v_to_orbit_hint": "Funziona con tutti gli strumenti, senza fare clic. Tieni premuto anche Maiusc per la panoramica. Rilascia V per continuare da dove eri rimasto.",
+  "settings.trackpad_gestures": "Gesti del trackpad",
+  "settings.trackpad_gestures_hint": "Scorri con due dita per spostare la vista, pizzica per ingrandire o ridurre oppure tieni premuto Opzione mentre scorri per orbitare. Se il trascinamento con tre dita è attivo in macOS, puoi usarlo anche con lo strumento Orbita.",
   "settings.pan_shift_to_orbit": "Panoramica (Maiusc per orbitare)",
   "settings.no_device_detected": "Nessun dispositivo rilevato",
   "settings.scales_mouse_look_while_walking_100_matches_orbit_sensitivity": "Scala lo sguardo con il mouse durante la camminata. 100% corrisponde alla sensibilità di Orbita.",

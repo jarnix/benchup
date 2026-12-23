@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 #[path = "quick_views.rs"]
 pub(super) mod quick_views;
 pub(super) use quick_views::ViewTransition;
+#[path = "trackpad_navigation.rs"]
+mod trackpad_navigation;
+pub(super) use trackpad_navigation::TrackpadSwipe;
 
 pub(super) const TOOL_PANEL_INSET: f32 = 8.;
 pub(super) const TOOL_PANEL_GAP: f32 = 6.;
@@ -123,13 +126,9 @@ impl TouchZoom {
 }
 
 impl BenchUpApp {
-    // Read raw contacts before synthesized pointer events reach modeling tools.
-    // Capture lasts until every finger lifts, including cancellation and 2 -> 1.
-    fn touch_viewport_zoom(&mut self, ctx: &egui::Context, response: &egui::Response) -> bool {
-        if self.tool == Tool::Walk {
-            return false;
-        }
-        let allowed = response.enabled()
+    fn viewport_gestures_allowed(&self, ctx: &egui::Context, response: &egui::Response) -> bool {
+        let allowed = self.tool != Tool::Walk
+            && response.enabled()
             && ctx.input(|i| i.focused)
             && !self.project.blocked()
             && !self.screenshot.open
@@ -142,6 +141,16 @@ impl BenchUpApp {
             && self.text_editor.is_none();
         #[cfg(not(target_arch = "wasm32"))]
         let allowed = allowed && !self.updates.open;
+        allowed
+    }
+
+    // Read raw contacts before synthesized pointer events reach modeling tools.
+    // Capture lasts until every finger lifts, including cancellation and 2 -> 1.
+    fn touch_viewport_zoom(&mut self, ctx: &egui::Context, response: &egui::Response) -> bool {
+        if self.tool == Tool::Walk {
+            return false;
+        }
+        let allowed = self.viewport_gestures_allowed(ctx, response);
         let state = &mut self.touch_zoom;
         let mut suppress = state.captured;
 
@@ -216,10 +225,7 @@ impl BenchUpApp {
             self.drawing_orbit_pivot = None;
             if pan != Vec2::ZERO {
                 self.interrupt_view_transition(ctx);
-                self.doc.camera.pan(
-                    dv(pan) * self.general_settings.mouse_pan_speed(),
-                    self.viewport.height() as f64,
-                );
+                self.pan_viewport(dv(pan));
                 self.camera_changed(ctx);
             }
             if scroll.abs() > 1e-9
@@ -292,14 +298,17 @@ impl BenchUpApp {
             .then(|| self.axis_lock_bar(ui, rect, rail, view_bar))
             .flatten();
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
+        if !touch_navigation {
+            self.trackpad_viewport_navigation(&ctx, &response);
+        }
         if self.view_transition.is_some() && response.enabled() {
             let navigation_requested = if response.contains_pointer() {
-                ctx.input(|input| {
-                    input.pointer.any_pressed()
-                        || input.smooth_scroll_delta.y != 0.
-                        || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
-                        || self.drawing_orbit_down
-                })
+                self.viewport_wheel_scroll(&ctx) != 0.
+                    || ctx.input(|input| {
+                        input.pointer.any_pressed()
+                            || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
+                            || self.drawing_orbit_down
+                    })
             } else {
                 let (v_down, pointer) =
                     ctx.input(|input| (input.key_down(Key::V), input.pointer.hover_pos()));

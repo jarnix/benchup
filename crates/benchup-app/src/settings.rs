@@ -201,6 +201,7 @@ pub(super) struct GeneralSettings {
     pub middle_mouse_pan: bool,
     /// Holding V orbits (Shift + V pans) from any tool without clicking.
     pub hold_v_to_orbit: bool,
+    pub trackpad_gestures: bool,
     pub orbit_speed: f64,
     pub pan_speed: f64,
     pub zoom_speed: f64,
@@ -229,6 +230,7 @@ impl Default for GeneralSettings {
             navigation_type: NavigationType::default(),
             middle_mouse_pan: false,
             hold_v_to_orbit: true,
+            trackpad_gestures: false,
             orbit_speed: 1.,
             pan_speed: 1.,
             zoom_speed: 1.,
@@ -439,6 +441,14 @@ impl BenchUpApp {
             );
             ui.control_checkbox(&mut self.general_settings.hold_v_to_orbit, tr!("settings.hold_v_to_orbit"));
             ui.text_weak(tr!("settings.hold_v_to_orbit_hint"));
+            #[cfg(target_os = "macos")]
+            {
+                ui.control_checkbox(
+                    &mut self.general_settings.trackpad_gestures,
+                    tr!("settings.trackpad_gestures"),
+                );
+                ui.text_weak(tr!("settings.trackpad_gestures_hint"));
+            }
         }
         if navigation_type == NavigationType::SpaceMouse {
             let space_mouse = &mut self.general_settings.space_mouse;
