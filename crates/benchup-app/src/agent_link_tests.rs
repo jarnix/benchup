@@ -3,6 +3,70 @@ use std::sync::{Arc, Mutex};
 use crate::test_ui::ContextExt as _;
 
 #[test]
+fn live_viewport_actions_frame_the_model_and_selection_without_an_edit() {
+    let mut setup = Setup::paired();
+    let unavailable = setup.call("fit_view", json!({}));
+    assert_eq!(unavailable["result"]["error"], tr!("agent_link.error.no_modeling_viewport"));
+
+    setup.app.viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.));
+    let first = setup.app.doc.model.add_edge(DVec3::X, 4. * DVec3::X).unwrap();
+    setup.app.doc.model.add_edge(DVec3::splat(10.), DVec3::splat(12.)).unwrap();
+    setup.app.doc.camera.target = DVec3::splat(50.);
+    let original_camera = setup.app.doc.camera.clone();
+    let model = setup.app.doc.model.clone();
+    let history = setup.app.doc.history.position();
+
+    let empty = setup.call("fit_selection_view", json!({}));
+    assert_eq!(empty["ok"], true);
+    assert_eq!(empty["result"]["framed"], false);
+    assert_eq!(empty["result"]["reason"], "no_selection_bounds");
+    assert_eq!(setup.app.doc.camera, original_camera);
+    assert!(!setup.app.project.modified);
+
+    assert_eq!(setup.call("select", json!({"ids": [first]}))["ok"], true);
+    let selection = setup.app.selected.clone();
+    assert_eq!(selection, BTreeSet::from([first]));
+    setup.app.agent_link.take_control();
+    setup.app.refresh_document_snapshot(None);
+    assert_eq!(setup.call("fit_view", json!({}))["result"]["framed"], true);
+    let model_camera = setup.app.doc.camera.clone();
+    assert_ne!(model_camera, original_camera);
+    assert_eq!(setup.call("fit_selection_view", json!({}))["result"]["framed"], true);
+    let mut selection_camera = setup.app.doc.camera.clone();
+    assert!(selection_camera.distance < model_camera.distance);
+    assert_ne!(selection_camera.target, model_camera.target);
+
+    assert_eq!(setup.call("center_view_on_origin", json!({}))["result"]["framed"], true);
+    selection_camera.target = DVec3::ZERO;
+    assert_eq!(setup.app.doc.camera, selection_camera);
+    assert_eq!(setup.app.doc.model, model);
+    assert_eq!(setup.app.selected, selection);
+    assert_eq!(setup.app.doc.history.position(), history);
+    assert!(!setup.app.document_model_dirty);
+    assert_eq!(setup.app.agent_link.last_change, None);
+}
+
+#[test]
+fn live_viewport_actions_reject_arguments_and_batches_without_moving_the_camera() {
+    let mut setup = Setup::paired();
+    setup.app.viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 700.));
+    setup.app.doc.camera.target = DVec3::splat(50.);
+    let camera = setup.app.doc.camera.clone();
+    for dry_run in [false, true] {
+        let result = setup.call("run_batch", json!({"dry_run": dry_run, "calls": [
+            {"tool": "create_board", "arguments": board("Rolled back", 0.)},
+            {"tool": "center_view_on_origin"}
+        ]}));
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["result"]["failed_call"], 2);
+    }
+    assert_eq!(setup.call("center_view_on_origin", json!({"extra": true}))["ok"], false);
+    assert_eq!(setup.app.doc.camera, camera);
+    assert!(setup.app.doc.model.objects.is_empty());
+    assert!(!setup.app.project.modified);
+}
+
+#[test]
 fn legacy_call_activity_expires_and_never_claims_a_completed_render_is_running() {
     let mut setup = Setup::paired();
     setup.app.agent_link.observe_work("legacy", Activity::Rendering, 100.);

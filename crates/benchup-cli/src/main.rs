@@ -178,21 +178,21 @@ fn pretty(value: &Value) -> String {
 }
 
 fn tools(args: Args) -> Result<Output, String> {
-    // `agent_activity` is answered by BenchUp itself, not by the tool layer,
-    // so it only exists with --live; list it anyway, marked as such, since
-    // the guide asks agents to call it.
-    let mut activity = mcp::agent_activity_tool();
-    activity["live_only"] = json!(true);
-    let activity_name = activity["name"].as_str().unwrap_or_default().to_owned();
+    // Commands handled by the app are discoverable even without a connection.
+    let mut live_tools = mcp::live_tools().map(|mut tool| {
+        tool["live_only"] = json!(true);
+        tool["changes_model"] = json!(false);
+        tool
+    });
     match args.positional.as_slice() {
         [] if args.flag("--json") => {
             let mut list = mcp_tools();
-            list.push(activity);
+            list.extend(live_tools);
             Ok(ok(Value::Array(list)))
         }
         [] if args.flag("--names") => {
             let mut names: Vec<String> = definitions().into_iter().map(|d| d.name).collect();
-            names.push(activity_name);
+            names.extend(live_tools.map(|tool| tool["name"].as_str().unwrap().to_owned()));
             Ok(ok(json!(names)))
         }
         [] => {
@@ -200,15 +200,18 @@ fn tools(args: Args) -> Result<Output, String> {
                 .into_iter()
                 .map(|d| json!({"name": d.name, "changes_model": is_mutating(&d.name), "description": d.description}))
                 .collect();
-            list.push(json!({"name": activity_name, "changes_model": false, "live_only": true, "description": activity["description"]}));
+            list.extend(live_tools.map(|tool| json!({
+                "name": tool["name"], "changes_model": false, "live_only": true, "description": tool["description"]
+            })));
             Ok(ok(Value::Array(list)))
         }
-        [name] if *name == activity_name => Ok(ok(json!({"name": activity_name, "live_only": true,
-            "description": activity["description"], "inputSchema": activity["inputSchema"]}))),
-        [name] => definitions()
-            .into_iter()
-            .find(|d| &d.name == name)
-            .map(|d| ok(json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema})))
+        [name] => live_tools
+            .find(|tool| tool["name"] == name.as_str())
+            .or_else(|| {
+                definitions().into_iter().find(|d| &d.name == name)
+                    .map(|d| json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema}))
+            })
+            .map(ok)
             .ok_or(format!("unknown tool {name}; run `benchup tools` for the list")),
         _ => Err(USAGE.into()),
     }

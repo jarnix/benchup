@@ -1455,18 +1455,19 @@ impl BenchUpApp {
     }
     fn fit(&mut self, ctx: &egui::Context) {
         self.fit_viewport_bounds(self.doc.model.bounds());
-        self.changed(ctx);
+        self.camera_changed(ctx);
     }
-    fn fit_selection(&mut self, ctx: &egui::Context) {
+    fn fit_selection(&mut self, ctx: &egui::Context) -> bool {
         let Some(bounds) = self.doc.model.selection_bounds(&self.selected) else {
-            return;
+            return false;
         };
         self.fit_viewport_bounds(Some(bounds));
-        self.changed(ctx);
+        self.camera_changed(ctx);
+        true
     }
     fn fit_origin(&mut self, ctx: &egui::Context) {
         self.doc.camera.target = DVec3::ZERO;
-        self.changed(ctx);
+        self.camera_changed(ctx);
     }
     fn stop_drawing(&mut self) {
         self.drawing_reference = None;

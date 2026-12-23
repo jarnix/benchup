@@ -2329,6 +2329,12 @@ pub fn execute(model: &mut Model, call: &Call, env: &mut ToolEnv) -> ToolOutcome
             Some("It reports your progress to the open BenchUp app: call it on its own with `benchup call --live agent_activity '{\"phase\":\"analyzing\"}'`. Editing a file needs no activity reports.".into()),
         );
     }
+    if crate::viewport::ViewportAction::from_name(name).is_some() {
+        return error_outcome(
+            format!("{name} is only available in live mode"),
+            Some(format!("Use `benchup call --live {name}` with the project open in BenchUp.")),
+        );
+    }
     if !is_known(name) {
         let names: Vec<_> = TOOLS.iter().map(|(n, _)| *n).collect();
         return error_outcome(

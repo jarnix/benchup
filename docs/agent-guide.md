@@ -48,6 +48,7 @@ Each other call is saved on its own, so prefer `run_batch` for any change of mor
 - Each changing call, and each batch, is one undo step labelled `Agent: …` in BenchUp's history. Prefer one batch per change, so the designer can undo it in one step.
 - Every call starts in the scope the designer is in. Put `enter_object` and the calls that need it in one batch, ending with `exit_to_root`.
 - `get_selection` is what the designer has selected: when they say "this" or "these", read it first. What you create or change is selected afterwards.
+- Use `fit_view`, `fit_selection_view`, or `center_view_on_origin` to frame the open modeling viewport. Call each on its own with no arguments. These commands change only the active camera and create no undo entry. `fit_selection_view` uses the designer's current selection and returns `framed: false` when there is nothing to frame.
 - If the designer is in the middle of an operation or has taken control, BenchUp asks them to grant access and your call waits. An error saying they **denied access** or **took control** means: stop, tell them what you want to change, and wait for their go-ahead before retrying. Reading calls still work.
 - Every result has `document.name`, the open project. If it changes, or a call says the open project changed, read the scene again before going on.
 - Shared projects keep their rules: in a view-only project, or for objects someone else is editing, changing calls fail with the reason. After `select`, an edit waits until the server confirms the selection.

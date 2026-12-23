@@ -43,6 +43,32 @@ fn object_count(path: &str) -> u64 {
 }
 
 #[test]
+fn viewport_tools_are_discoverable_and_require_live_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = new_project(dir.path());
+    let original = std::fs::read(&path).unwrap();
+    let names = json_out(&benchup(&["tools", "--names"], None));
+    let tools = json_out(&benchup(&["tools"], None));
+    let schemas = json_out(&benchup(&["tools", "--json"], None));
+
+    for name in ["fit_view", "fit_selection_view", "center_view_on_origin"] {
+        assert!(names.as_array().unwrap().contains(&json!(name)));
+        let tool = tools.as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["live_only"], true);
+        assert_eq!(tool["changes_model"], false);
+        let schema = schemas.as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap();
+        let detail = json_out(&benchup(&["tools", name], None));
+        assert_eq!(detail, *schema);
+        assert_eq!(schema["inputSchema"]["additionalProperties"], false);
+
+        let output = benchup(&["call", &path, name], None);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(json_out(&output)["error"].as_str().unwrap().contains("only available in live mode"));
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
 fn a_call_edits_the_file_as_one_undo_step() {
     let dir = tempfile::tempdir().unwrap();
     let path = new_project(dir.path());

@@ -99,6 +99,16 @@ agent ──MCP (stdio) or benchup … --live──▶ benchup bridge (127.0.0.1
 
    `scene`, `get`, `call` (with `--batch` and `--dry-run`), `undo`, `redo` and `render` take `--live` instead of a file. When no bridge is running, the first `--live` command starts one in the background, which exits after 30 minutes without calls. A `benchup bridge` that finds another bridge on its port forwards MCP calls through it, and listens on the port itself once that bridge exits. `BENCHUP_BRIDGE_PORT`, or `benchup bridge --port`, changes the port; set the same port in BenchUp.
 
+Use these commands to frame the viewport in Design, Joinery or Shaping:
+
+```sh
+benchup call --live fit_view
+benchup call --live fit_selection_view
+benchup call --live center_view_on_origin
+```
+
+The same tool names are available over live MCP. Call each tool on its own with no arguments. These commands leave the model, selection and undo history unchanged. `fit_selection_view` uses the designer's current selection and returns `framed: false` if it finds nothing to frame. `center_view_on_origin` keeps the current zoom and orientation.
+
 For **Codex CLI**, also connect its turn-completion notification to BenchUp.
 This clears the robot and activity text when Codex replies, even if the model
 omits `agent_activity {"phase":"finished"}`. With Node 22+ and Python 3.11+:

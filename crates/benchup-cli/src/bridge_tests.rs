@@ -153,7 +153,7 @@ fn clients_reach_the_app_through_the_bridge() {
     // MCP session tools become calls the app knows.
     let mut live = Live::new(Target::Client(client));
     live.set_client("claude-code");
-    assert!(live.supports_activity());
+    assert!(live.is_live());
     assert!(live.instructions().contains("agent_activity"));
     for phase in ["analyzing", "preparing", "finished"] {
         let (result, ok) = live.call("claude-code", "agent_activity", json!({"phase": phase}));

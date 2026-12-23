@@ -33,8 +33,9 @@
 //! `name` may be `run_batch` (`{calls, dry_run, single}`, one undo step;
 //! `single: true` with one call runs it as written, without `$N`
 //! references, and answers with that call's own result), `undo`
-//! (`{redo}`) or `render_view` (`{view, width, height}`, answered with
-//! `png_base64` and `info`).
+//! (`{redo}`), `render_view` (`{view, width, height}`, answered with
+//! `png_base64` and `info`), or a viewport framing command (`fit_view`,
+//! `fit_selection_view`, `center_view_on_origin`; all take `{}`).
 use crate::mcp::Backend;
 use benchup_tools::pairing;
 use serde_json::{Value, json};
@@ -1126,7 +1127,7 @@ impl Live {
 }
 
 impl Backend for Live {
-    fn supports_activity(&self) -> bool {
+    fn is_live(&self) -> bool {
         true
     }
 

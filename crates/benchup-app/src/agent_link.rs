@@ -25,6 +25,7 @@
 //! denying refuses the waiting calls. While the agent is editing, the status
 //! bar offers "Take control", after which its changes wait for a grant again.
 use super::*;
+use benchup_tools::viewport::ViewportAction;
 use benchup_tools::{Call, ToolEnv, ToolOutcome, batch, pairing};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -1255,9 +1256,11 @@ impl BenchUpApp {
         }
     }
 
-    /// Runs one request from the bridge: a tool, `run_batch`, `undo` or
-    /// `render_view`.
+    /// Runs one request from the bridge.
     pub(super) fn run_agent_request(&mut self, name: &str, arguments: &Value, ctx: &egui::Context) -> (bool, Value) {
+        if let Some(action) = ViewportAction::from_name(name) {
+            return self.run_agent_viewport_action(action, arguments, ctx);
+        }
         match name {
             "undo" => self.agent_undo(arguments.get("redo").and_then(Value::as_bool).unwrap_or(false), ctx),
             "render_view" => render_answer(&self.doc.model, arguments),
@@ -1289,6 +1292,43 @@ impl BenchUpApp {
                 (ok, value)
             }
         }
+    }
+
+    fn run_agent_viewport_action(
+        &mut self,
+        action: ViewportAction,
+        arguments: &Value,
+        ctx: &egui::Context,
+    ) -> (bool, Value) {
+        if !arguments.as_object().is_some_and(|object| object.is_empty()) {
+            let error = tr!("agent_link.error.no_arguments", tool = action.name());
+            return (false, json!({"ok": false, "error": error}));
+        }
+        if self.project.start_open
+            || !self.main_section.has_modeling_tools()
+            || self.viewport.width() <= 1.
+            || self.viewport.height() <= 1.
+        {
+            let error = tr!("agent_link.error.no_modeling_viewport");
+            return (false, json!({"ok": false, "error": error}));
+        }
+
+        match action {
+            ViewportAction::FitModel => self.fit(ctx),
+            ViewportAction::CenterOnOrigin => self.fit_origin(ctx),
+            ViewportAction::FitSelection => {
+                if !self.fit_selection(ctx) {
+                    return (true, json!({
+                        "ok": true,
+                        "framed": false,
+                        "reason": "no_selection_bounds",
+                        "note": tr!("agent_link.no_selection_bounds")
+                    }));
+                }
+            }
+        }
+        ctx.request_repaint();
+        (true, json!({"ok": true, "framed": true}))
     }
 
     /// Runs calls in order as one all-or-nothing step: if any fails, the model
@@ -1325,7 +1365,8 @@ impl BenchUpApp {
                     erased: Vec::new(),
                     joints: Vec::new(),
                 }),
-                Ok(_) if matches!(name.as_str(), "run_batch" | "undo" | "render_view") => {
+                Ok(_) if matches!(name.as_str(), "run_batch" | "undo" | "render_view")
+                    || ViewportAction::from_name(name).is_some() => {
                     Err(json!({"ok": false, "error": tr!("agent_link.error.nested_session", tool = name)}))
                 }
                 Ok(arguments) => {

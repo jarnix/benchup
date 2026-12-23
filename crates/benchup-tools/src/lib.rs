@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod render;
 pub mod review;
 pub mod scene;
+pub mod viewport;
 
 /// Conventions, workflow and recipes for agents (`get_guide`, `benchup guide`).
 pub const GUIDE: &str = include_str!("../../../docs/agent-guide.md");
