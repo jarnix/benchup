@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.8.1",
+    "date": "2026-12-23",
+    "title": "Cut allowances, viewport controls, and live material pricing",
+    "sections": [
+      {
+        "title": "Cut lists and estimates",
+        "changes": [
+          "Add extra length to individual boards for mitres or trimming. Cut lists show finished and blank sizes, and cutting plans and estimates use the blank sizes.",
+          "Estimate glue coverage after machining and count matching coverage on mating faces once.",
+          "Choose from a wider range of localized currencies for stock pricing."
+        ]
+      },
+      {
+        "title": "Design and project setup",
+        "changes": [
+          "Adjust grid spacing and visibility from the viewport menu beside Units. Automatic spacing follows the project units, and fixed intervals show subdivisions as you zoom in.",
+          "Enable trackpad gestures for viewport navigation on macOS.",
+          "Open the welcome launcher on first launch and choose whether to use local recovery autosave in General settings.",
+          "Preserve open corners in sketch ground shadows and retain routed pockets for joinery inserts."
+        ]
+      },
+      {
+        "title": "CLI and MCP",
+        "changes": [
+          "Create biscuit, domino, groove, and loose-tongue joints, and apply, edit, or remove wood glue coverage.",
+          "Frame the live viewport around the scene or selected parts.",
+          "Read and update live stock prices and finishing products, and estimate purchase quantities and costs for the whole project or specified parts."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.8.0",
     "date": "2026-12-21",
     "title": "From woodworking design to shop drawings and estimates",
