@@ -309,7 +309,7 @@ fn joint_params_schema() -> Value {
         "taper_degrees": number(), "clearance_mm": number(),
         "pocket_width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Insert width along width_axis for biscuit and domino."},
         "pocket_thickness_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Slot thickness for biscuit, domino, groove and loose_tongue."},
-        "pocket_depth_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Slot depth into each machined board, measured from the middle of the overlap along depth_axis."},
+        "pocket_depth_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Slot depth into each machined board along depth_axis, measured from the contact face or the middle of an overlap."},
         "pocket_count": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Number of evenly spaced inserts for biscuit and domino."},
         "depth_axis": {"type": "integer", "minimum": 0, "maximum": 2},
         "width_axis": {"type": "integer", "minimum": 0, "maximum": 2},
@@ -518,7 +518,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "add_joint",
-            "Add a wood joint between two boards that already overlap where they meet. \
+            "Add a wood joint where two boards overlap. Biscuit, domino, groove and loose_tongue also accept rectangular boards that meet face-to-face. \
              a is the board that goes into b (shelf, apron, drawer side). b receives the mortise, groove or sockets (side, leg, drawer front). \
              params.depth_axis is the direction a goes into b. width_axis is the direction across which the profile or pockets are spread. \
              The third axis is the height or thickness. Axes are 0=x, 1=y, 2=z (a's own axes if it is rotated). Omit them to pick an orientation that can be cut. \
@@ -526,7 +526,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
              dovetail uses dovetails, width_ratio (share of the width taken by tails) and taper_degrees. finger uses fingers. \
              biscuit and domino cut both boards and use pocket_width_mm (default 30) and pocket_count (1-16, default 1). \
              They also use pocket_thickness_mm (default 4) and pocket_depth_mm (default 10). groove uses these dimensions for a continuous slot in b. \
-             loose_tongue uses them for continuous slots in both boards. Pocket depth is measured from the middle of the overlap into each machined board. \
+             loose_tongue uses them for continuous slots in both boards. Pocket depth is measured from the contact face or the middle of an overlap into each machined board. \
              All joint kinds use clearance_mm. Ratios range from 0.1-0.9 (default 0.5), fingers 2-16 (4), dovetails 1-16 (1), \
              taper_degrees 0-30 (8) and clearance_mm 0-5 (0.1). The joint must be cuttable or the call fails. \
              Joints on one board must not cross, touch or end in the same plane. Both boards must be at the same group level. \
@@ -1899,6 +1899,12 @@ fn commit_joint(
         ));
     }
     if model.joinery_options([a.a, a.b], &settings).0.is_none() {
+        if settings.kind.supports_face_contact() {
+            return Err(fail(
+                "these boards do not share a usable seam",
+                "Meet face-to-face with rectangular boards or position the boards with an overlap.",
+            ));
+        }
         return Err(fail(
             "these boards do not overlap",
             "Make a enter b where they meet (e.g. a shelf 9 mm into a side); the overlap is the joint's depth.",

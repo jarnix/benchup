@@ -1048,6 +1048,60 @@ fn pocket_joints_can_be_added_and_edited() {
 }
 
 #[test]
+fn pocket_joints_cut_from_a_face_contact_without_lengthening_either_board() {
+    for (kind, depth) in [("biscuit", 8.), ("domino", 20.), ("groove", 20.), ("loose_tongue", 20.)] {
+        for reverse in [false, true] {
+            let (mut model, mut env) = (Model::default(), ToolEnv::default());
+            let post = board(&mut model, &mut env, "Post", [160., -9., 0.], [40., 18., 320.]);
+            let rail = board(&mut model, &mut env, "Rail", [-160., -9., 90.], [320., 18., 40.]);
+            let [a, b] = if reverse { [post, rail] } else { [rail, post] };
+            let stock = [a, b].map(|id| bounds(&model, id));
+            let before = ok(&mut model, &mut env, "get_cut_list", json!({})).result;
+            let joint = ok(&mut model, &mut env, "add_joint", json!({
+                "a": a, "b": b, "kind": kind,
+                "params": {"pocket_width_mm": 20., "pocket_thickness_mm": 6., "pocket_depth_mm": depth}
+            })).joints[0];
+            let detail = ok(&mut model, &mut env, "get_object", json!({"id": joint})).result;
+            assert_eq!(detail["status"], "ok", "{detail}");
+            assert_eq!(detail["params"]["depth_axis"], 0);
+            assert_eq!(detail["overlap_mm"][0], 0.);
+
+            let evaluated = model.evaluate_joinery();
+            assert!(evaluated.errors.is_empty(), "{kind}: {:?}", evaluated.errors);
+            for (i, id) in [a, b].into_iter().enumerate() {
+                assert_eq!(bounds(&model, id), stock[i]);
+                let (lo, hi) = bounds(&evaluated.model, id);
+                assert!(lo.distance(stock[i].0) < 1e-8 && hi.distance(stock[i].1) < 1e-8);
+                let floor = (160. + if id == rail { -depth } else { depth }) / 1000.;
+                let has_floor = evaluated.model.selection_vertices(&BTreeSet::from([id])).iter()
+                    .any(|v| (evaluated.model.vertices[v].position.x - floor).abs() < 1e-8);
+                assert_eq!(has_floor, kind != "groove" || i == 1, "{kind}, board {id}");
+            }
+            let after = ok(&mut model, &mut env, "get_cut_list", json!({})).result;
+            assert_eq!(after, before);
+            assert_eq!(after["pieces"][0]["finished_length_mm"], 320.);
+            let check = ok(&mut model, &mut env, "check_model", json!({})).result;
+            assert_eq!(check["errors"], 0, "{check}");
+            assert_eq!(check["warnings"], 0, "{check}");
+        }
+    }
+}
+
+#[test]
+fn domino_requires_face_area_and_cuts_normal_to_the_seam() {
+    for (origin, params) in [
+        ([300.1, 0., 0.], json!({})),
+        ([300., 100., 0.], json!({})),
+        ([300., 0., 0.], json!({"depth_axis": 1, "width_axis": 0})),
+    ] {
+        let (mut model, mut env) = (Model::default(), ToolEnv::default());
+        let a = board(&mut model, &mut env, "A", [0.; 3], [300., 100., 40.]);
+        let b = board(&mut model, &mut env, "B", origin, [300., 100., 40.]);
+        err(&mut model, &mut env, "add_joint", json!({"a": a, "b": b, "kind": "domino", "params": params}));
+    }
+}
+
+#[test]
 fn existing_pocket_joints_can_be_inspected_estimated_and_flipped() {
     for (kind, name, discrete, minutes) in [
         (JointKind::Biscuit, "biscuit", true, 5.),
