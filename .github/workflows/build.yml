@@ -289,6 +289,11 @@ jobs:
       - name: Build browser app
         run: trunk build --release --locked --dist dist/wasm --public-url ./
 
+      - name: Verify loader and report browser download sizes
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_finalize_web_build.py'
+          python3 scripts/finalize_web_build.py dist/wasm | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Package browser app and assets
         run: |
           test -s dist/wasm/index.html
