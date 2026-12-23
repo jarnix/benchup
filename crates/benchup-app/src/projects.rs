@@ -678,6 +678,8 @@ impl BenchUpApp {
             other => (other, None),
         };
         match result {
+            #[cfg(target_arch = "wasm32")]
+            Ok(Outcome::Template(doc, name)) => self.open_template(*doc, name, ctx),
             Ok(Outcome::Opened(mut doc, path, preview)) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let reloading = matches!(operation, Operation::Reload);

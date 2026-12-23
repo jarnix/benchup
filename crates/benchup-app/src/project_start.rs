@@ -7,7 +7,11 @@ struct Template {
     size_mm: [u16; 3],
     parts: usize,
     level: &'static str,
+    #[cfg(target_arch = "wasm32")]
+    file: &'static str,
+    #[cfg(not(target_arch = "wasm32"))]
     project: &'static [u8],
+    #[cfg(not(target_arch = "wasm32"))]
     preview: &'static [u8],
 }
 
@@ -20,8 +24,12 @@ fn project_cards() -> [Template; 12] {
                 size_mm: $size,
                 parts: $count,
                 level: tr!($level),
+                #[cfg(target_arch = "wasm32")]
+                file: $file,
+                #[cfg(not(target_arch = "wasm32"))]
                 project: include_bytes!(concat!("../../../assets/start/", $file, ".bup")),
-                preview: include_bytes!(concat!("../../../assets/start/", $file, ".png")),
+                #[cfg(not(target_arch = "wasm32"))]
+                preview: include_bytes!(concat!("../../../assets/start/", $file, ".webp")),
             }
         };
     }
@@ -163,25 +171,13 @@ fn template_preview(
     thumb: Rect,
     hover: bool,
 ) {
+    if !ui.is_rect_visible(thumb) {
+        return;
+    }
     let id = egui::Id::unique(("start_preview", index));
-    let texture = ui
-        .ctx()
-        .data_mut(|data| data.get_temp::<egui::TextureHandle>(id))
-        .unwrap_or_else(|| {
-            let rgba = image::load_from_memory(template.preview)
-                .expect("bundled template preview")
-                .into_rgba8();
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [rgba.width() as usize, rgba.height() as usize],
-                &rgba,
-            );
-            let texture =
-                ui.ctx()
-                    .load_texture(format!("start_preview_{index}"), image, Default::default());
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(id, texture.clone()));
-            texture
-        });
+    let Some(texture) = preview_texture(ui.ctx(), id, template) else {
+        return;
+    };
 
     // Each preview holds nine poses from the prototype camera in a 3 × 3 atlas.
     let turn = ui.ctx().animate_bool_with_time(id.with("turn"), hover, 0.6);
@@ -195,6 +191,53 @@ fn template_preview(
     egui::Image::new((texture.id(), size))
         .uv(uv)
         .paint_at(ui, Rect::from_center_size(thumb.center(), size * scale));
+}
+
+fn upload_preview(
+    ctx: &egui::Context,
+    id: egui::Id,
+    bytes: &[u8],
+) -> image::ImageResult<egui::TextureHandle> {
+    let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP)?.into_rgba8();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        &rgba,
+    );
+    let texture = ctx.load_texture("start_preview", image, Default::default());
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Ok(texture)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn preview_texture(ctx: &egui::Context, id: egui::Id, template: &Template) -> Option<egui::TextureHandle> {
+    ctx.data_mut(|data| data.get_temp(id))
+        .or_else(|| upload_preview(ctx, id, template.preview).ok())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn preview_texture(ctx: &egui::Context, id: egui::Id, template: &Template) -> Option<egui::TextureHandle> {
+    if let Some(texture) = ctx.data_mut(|data| data.get_temp(id)) {
+        return Some(texture);
+    }
+    let request = id.with("request");
+    let now = ctx.input(|input| input.time);
+    if ctx.data_mut(|data| data.get_temp::<f64>(request)).is_some_and(|retry| now < retry) {
+        return None;
+    }
+    ctx.data_mut(|data| data.insert_temp(request, f64::INFINITY));
+    let ctx = ctx.clone();
+    let path = format!("assets/start/{}.webp", template.file);
+    wasm_bindgen_futures::spawn_local(async move {
+        let loaded = crate::web_assets::fetch(&path).await.ok()
+            .and_then(|bytes| upload_preview(&ctx, id, &bytes.to_vec()).ok());
+        if loaded.is_none() {
+            // Allow a later visit to retry a failed request without a request each frame.
+            let retry = ctx.input(|input| input.time) + 10.;
+            ctx.data_mut(|data| data.insert_temp(request, retry));
+        }
+        ctx.request_repaint();
+    });
+    None
 }
 
 fn card(ui: &mut egui::Ui, index: usize, template: &Template, unit: LengthUnit) -> bool {
@@ -400,17 +443,43 @@ impl BenchUpApp {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn choose_template(&mut self, template: &Template, ctx: &egui::Context) {
         match crate::project_files::decode(template.project) {
-            Ok(mut doc) => {
-                doc.name = template.name.into();
-                doc.display = self.doc.display.clone();
-                doc.display.units = self.general_settings.default_units;
-                self.replace_project(doc, None, ctx);
-                self.project.modified = true;
-            }
+            Ok(doc) => self.open_template(doc, template.name, ctx),
             Err(error) => self.project.error = Some(error),
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn choose_template(&mut self, template: &Template, ctx: &egui::Context) {
+        if self.project.blocked() {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.project.operation = projects::Operation::Open;
+        self.project.pending = Some(receiver);
+        ctx.request_repaint();
+        let ctx = ctx.clone();
+        let name = template.name;
+        let path = format!("assets/start/{}.bup", template.file);
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = crate::web_assets::fetch(&path)
+                .await
+                .map_err(|_| tr!("project_files.the_browser_could_not_read_this_project").to_owned())
+                .and_then(|bytes| crate::project_files::decode(&bytes.to_vec()))
+                .map(|doc| crate::project_files::Outcome::Template(Box::new(doc), name));
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn open_template(&mut self, mut doc: Document, name: &str, ctx: &egui::Context) {
+        doc.name = name.into();
+        doc.display = self.doc.display.clone();
+        doc.display.units = self.general_settings.default_units;
+        self.replace_project(doc, None, ctx);
+        self.project.modified = true;
     }
 
     pub(super) fn project_start(&mut self, ui: &mut egui::Ui) {

@@ -18,6 +18,8 @@ pub enum Outcome {
     Opened(Box<Document>, Option<PathBuf>, Option<Thumbnail>),
     #[cfg(target_arch = "wasm32")]
     BrowserOpened(Box<Document>, String, String, Option<Thumbnail>),
+    #[cfg(target_arch = "wasm32")]
+    Template(Box<Document>, &'static str),
     Saved(Option<PathBuf>, Option<Thumbnail>),
     Imported {
         model: Box<benchup_core::Model>,
