@@ -37,6 +37,10 @@ Trunk output is saved to `/tmp/ketchup-trunk.log` (started with `trunk serve 2>&
 
 Only at the end of each change, immediately before reporting completion, check the currently running BenchUp process, if one exists, and its associated compiler or development-server output for new compilation errors. Perform this check once per fix, not during intermediate edits. Use the existing process and logs; do not start a new build just for this check. If the output is unavailable, report that the check could not be completed.
 
+# Visual testing
+
+Whenever you visually test BenchUp, always run a headless browser in the background. Keep the browser headless throughout the test.
+
 # Modal actions
 
 In every modal, place the least impactful action (usually Cancel or Close) on the right. Use the shared `Modal` shell in `crates/benchup-app/src/modal.rs`; its footer renders right to left, so declare actions from least to most impactful. For unsaved changes, the visual order is Discard changes, Save, Cancel. Apply this convention to all future modals.
