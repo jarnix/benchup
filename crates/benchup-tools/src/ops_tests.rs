@@ -502,8 +502,24 @@ fn openai_and_mcp_adapters_keep_the_wire_shapes() {
         assert_eq!(openai[i].as_object().unwrap().len(), 2);
         assert_eq!(openai[i]["function"].as_object().unwrap().len(), 3);
         assert_eq!(mcp[i]["name"], d.name.as_str());
+        assert_eq!(mcp[i]["description"], d.description.as_str());
         assert_eq!(mcp[i]["inputSchema"], d.input_schema);
-        assert_eq!(mcp[i].as_object().unwrap().len(), 3);
+        let read_only_hint = match d.name.as_str() {
+            "list_stock_catalog" => Some(true),
+            "set_stock_price" | "set_finish_product" => Some(false),
+            _ => None,
+        };
+        let tool = mcp[i].as_object().unwrap();
+        if let Some(read_only_hint) = read_only_hint {
+            assert_eq!(tool.len(), 4);
+            assert_eq!(
+                tool["annotations"],
+                json!({"readOnlyHint": read_only_hint, "openWorldHint": false})
+            );
+        } else {
+            assert_eq!(tool.len(), 3);
+            assert!(!tool.contains_key("annotations"));
+        }
     }
 }
 
