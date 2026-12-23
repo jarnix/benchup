@@ -270,15 +270,31 @@ pub fn mcp_tools() -> Vec<Value> {
         .collect()
 }
 
+fn joint_kind_schema() -> Value {
+    json!({"type": "string", "enum": [
+        "mortise_tenon", "half_lap", "tongue_groove", "rabbet", "dovetail", "finger",
+        "biscuit", "domino", "groove", "loose_tongue"
+    ]})
+}
+
+fn joint_params_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "width_ratio": number(), "height_ratio": number(),
+        "fingers": {"type": "integer"}, "dovetails": {"type": "integer"},
+        "taper_degrees": number(), "clearance_mm": number(),
+        "pocket_width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Insert width along width_axis for biscuit and domino."},
+        "pocket_thickness_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Slot thickness for biscuit, domino, groove and loose_tongue."},
+        "pocket_depth_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Slot depth into each machined board, measured from the middle of the overlap along depth_axis."},
+        "pocket_count": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Number of evenly spaced inserts for biscuit and domino."},
+        "depth_axis": {"type": "integer", "minimum": 0, "maximum": 2},
+        "width_axis": {"type": "integer", "minimum": 0, "maximum": 2},
+        "trim": {"type": "string", "enum": ["none", "a", "b"]},
+        "trim_axis": {"type": "integer", "minimum": 0, "maximum": 2},
+        "keep_end": {"type": "string", "enum": ["lower", "upper"]}},
+        "additionalProperties": false})
+}
+
 pub fn definitions() -> Vec<ToolDefinition> {
-    let joint_kinds = json!([
-        "mortise_tenon",
-        "half_lap",
-        "tongue_groove",
-        "rabbet",
-        "dovetail",
-        "finger"
-    ]);
     let mut list = vec![
         def(
             "get_scene",
@@ -444,18 +460,22 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "add_joint",
-            "Add a wood joint between two boards that already overlap where they meet; the overlap is the joint's depth. a carries the tenon, tongue, tails, fingers or lap: the board that goes into the other (shelf, apron, drawer side). b receives the mortise, groove or sockets (side, leg, drawer front). params.depth_axis is the direction a goes into b; width_axis is the axis across which the tongue, tenon or fingers are spread (width_ratio of it); the third axis is the height (height_ratio, mortise_tenon only). Axes are 0=x, 1=y, 2=z (a's own axes if it is rotated). Omit them and the first orientation that can be cut is chosen. Params by kind: mortise_tenon uses width_ratio and height_ratio; tongue_groove and rabbet use width_ratio; dovetail uses dovetails, width_ratio (share of the width taken by tails) and taper_degrees; finger uses fingers; all use clearance_mm. Ranges: ratios 0.1-0.9 (0.5), fingers 2-16 (4), dovetails 1-16 (1), taper_degrees 0-30 (8), clearance_mm 0-5 (0.1). The joint must be cuttable or the call fails; joints on one board must not cross, touch or end in the same plane. Both boards must be at the same group level. Trimming: trim \"a\" or \"b\" cuts that board's excess flush with the other board's outer face (keep_end lower or upper says which end of the board stays, along trim_axis, default its longest axis). Returns joint_id and the orientation used; get_object on a joint shows its settings, geometry and supported orientations. set_joint changes an existing joint.",
-            json!({"a": id(), "b": id(), "kind": {"type": "string", "enum": joint_kinds},
-                "params": {"type": "object", "properties": {
-                    "width_ratio": number(), "height_ratio": number(),
-                    "fingers": {"type": "integer"}, "dovetails": {"type": "integer"},
-                    "taper_degrees": number(), "clearance_mm": number(),
-                    "depth_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-                    "width_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-                    "trim": {"type": "string", "enum": ["none", "a", "b"]},
-                    "trim_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-                    "keep_end": {"type": "string", "enum": ["lower", "upper"]}},
-                    "additionalProperties": false}}),
+            "Add a wood joint between two boards that already overlap where they meet. \
+             a is the board that goes into b (shelf, apron, drawer side). b receives the mortise, groove or sockets (side, leg, drawer front). \
+             params.depth_axis is the direction a goes into b. width_axis is the direction across which the profile or pockets are spread. \
+             The third axis is the height or thickness. Axes are 0=x, 1=y, 2=z (a's own axes if it is rotated). Omit them to pick an orientation that can be cut. \
+             mortise_tenon uses width_ratio and height_ratio. tongue_groove and rabbet use width_ratio. \
+             dovetail uses dovetails, width_ratio (share of the width taken by tails) and taper_degrees. finger uses fingers. \
+             biscuit and domino cut both boards and use pocket_width_mm (default 30) and pocket_count (1-16, default 1). \
+             They also use pocket_thickness_mm (default 4) and pocket_depth_mm (default 10). groove uses these dimensions for a continuous slot in b. \
+             loose_tongue uses them for continuous slots in both boards. Pocket depth is measured from the middle of the overlap into each machined board. \
+             All joint kinds use clearance_mm. Ratios range from 0.1-0.9 (default 0.5), fingers 2-16 (4), dovetails 1-16 (1), \
+             taper_degrees 0-30 (8) and clearance_mm 0-5 (0.1). The joint must be cuttable or the call fails. \
+             Joints on one board must not cross, touch or end in the same plane. Both boards must be at the same group level. \
+             trim \"a\" or \"b\" cuts that board's excess flush with the other board's outer face. \
+             keep_end lower or upper says which end of the board stays, along trim_axis (default its longest axis). \
+             Returns joint_id and the orientation used. get_object on a joint shows its settings and supported orientations. set_joint changes an existing joint.",
+            json!({"a": id(), "b": id(), "kind": joint_kind_schema(), "params": joint_params_schema()}),
             &["a", "b", "kind"],
         ),
         def(
@@ -560,6 +580,10 @@ enum JointArg {
     Rabbet,
     Dovetail,
     Finger,
+    Biscuit,
+    Domino,
+    Groove,
+    LooseTongue,
 }
 impl JointArg {
     fn kind(&self) -> JointKind {
@@ -570,6 +594,10 @@ impl JointArg {
             Self::Rabbet => JointKind::Rabbet,
             Self::Dovetail => JointKind::Dovetail,
             Self::Finger => JointKind::Finger,
+            Self::Biscuit => JointKind::Biscuit,
+            Self::Domino => JointKind::Domino,
+            Self::Groove => JointKind::Groove,
+            Self::LooseTongue => JointKind::LooseTongue,
         }
     }
 }
@@ -714,6 +742,10 @@ struct JointParams {
     dovetails: Option<u32>,
     taper_degrees: Option<f64>,
     clearance_mm: Option<f64>,
+    pocket_width_mm: Option<f64>,
+    pocket_thickness_mm: Option<f64>,
+    pocket_depth_mm: Option<f64>,
+    pocket_count: Option<u32>,
     depth_axis: Option<usize>,
     width_axis: Option<usize>,
     trim: Option<TrimArg>,
@@ -1629,6 +1661,24 @@ fn apply_joint_params(settings: &mut JointSettings, p: JointParams) -> Result<bo
     }
     if let Some(v) = p.clearance_mm {
         settings.clearance = from_mm(finite(v, "clearance_mm")?.clamp(0., 5.));
+    }
+    for (value, slot, name) in [
+        (p.pocket_width_mm, &mut settings.pocket_width, "pocket_width_mm"),
+        (p.pocket_thickness_mm, &mut settings.pocket_thickness, "pocket_thickness_mm"),
+        (p.pocket_depth_mm, &mut settings.pocket_depth, "pocket_depth_mm"),
+    ] {
+        if let Some(value) = value {
+            if finite(value, name)? <= 0. {
+                return Err(format!("{name} must be greater than zero").into());
+            }
+            *slot = from_mm(value);
+        }
+    }
+    if let Some(count) = p.pocket_count {
+        if !(1..=16).contains(&count) {
+            return Err("pocket_count must be between 1 and 16".into());
+        }
+        settings.pocket_count = count;
     }
     for (axis, slot) in [
         (p.depth_axis, &mut settings.depth_axis),

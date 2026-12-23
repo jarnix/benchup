@@ -71,12 +71,13 @@ A joint joins two boards that **overlap** where they meet; the overlap is the jo
 
 - **`a` carries the tenon, tongue, tails, fingers or lap**: the board that goes into the other (shelf, apron, drawer side, back panel).
 - **`b` receives** the mortise, groove or sockets (side, leg, drawer front).
-- Leave `depth_axis`/`width_axis` out. BenchUp picks the woodworking orientation: depth is the direction `a` goes into `b`. Tongues, tenons and rabbets are spread across `a`'s thickness; dovetails, fingers and laps across its broad side. The result reports the chosen orientation.
+- Leave `depth_axis`/`width_axis` out to have BenchUp pick the woodworking orientation. Depth is the direction `a` goes into `b`. Tongues, tenons and rabbets are spread across `a`'s thickness. Dovetails, fingers, laps and pockets are spread across its broad side. The result reports the chosen orientation.
 - A joint with `a` and `b` reversed would cut the tongue into the side and the groove into the shelf. `check_model` reports it, and `flip_joint` swaps the roles while keeping the joint's settings.
-- `get_object` on a joint shows its `geometry`: the region cut (`region_mm`), the depth and the direction `a` goes into `b`, the tenon or tongue thickness, and `cut_in_b`, whether the groove or mortise runs `through` `b`, is `stopped` at one end or `closed` inside it, along each axis across the depth.
+- `get_object` on a joint shows its settings. For traditional joints, `geometry` includes the region cut (`region_mm`), depth, the direction `a` goes into `b`, the tenon or tongue thickness, and `cut_in_b`. The latter reports whether the cut runs `through` `b`, is `stopped` at one end or is `closed` inside it, along each axis across the depth.
 - `set_joint` changes an existing joint's kind or params, keeping the rest. The joint must still cut.
 - **Trimming excess:** where a board runs past the other (a rail through a leg, a side past a top), `"trim": "a"` (or `"b"`) in the params cuts that board flush with the other board's outer face; `keep_end` (`lower` or `upper`, along `trim_axis`, default the board's longest axis) says which end of it stays.
 - Settings by kind: `mortise_tenon` uses `width_ratio` (tenon thickness as a share of `a`'s thickness) and `height_ratio`; `tongue_groove` and `rabbet` use `width_ratio`; `dovetail` uses `dovetails`, `width_ratio` (share of the width taken by tails) and `taper_degrees`; `finger` uses `fingers`. All use `clearance_mm`.
+- `biscuit` and `domino` cut pockets on both boards. Set `pocket_width_mm` along `width_axis` (default 30) and `pocket_count` (1–16, default 1). `groove` cuts a continuous slot on `b` and `loose_tongue` cuts continuous slots on both boards. All four use `pocket_thickness_mm` (default 4) and `pocket_depth_mm` (default 10). Measure depth from the middle of the overlap into each machined board. For a 6 × 40 mm Domino, pass `"params": {"pocket_width_mm": 20, "pocket_thickness_mm": 6, "pocket_depth_mm": 20}`.
 
 | Situation | Overlap | Joint |
 |---|---|---|

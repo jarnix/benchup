@@ -904,6 +904,101 @@ fn same_named_materials_are_told_apart_by_assignment() {
 }
 
 #[test]
+fn joint_tool_schemas_share_the_pocket_kinds_and_parameters() {
+    let definitions = definitions();
+    let properties = |name| {
+        &definitions.iter().find(|d| d.name == name).unwrap().input_schema["properties"]
+    };
+    let add = properties("add_joint");
+    let set = properties("set_joint");
+    assert_eq!(add["kind"], set["kind"]);
+    assert_eq!(add["params"], set["params"]);
+    for kind in ["biscuit", "domino", "groove", "loose_tongue"] {
+        assert!(add["kind"]["enum"].as_array().unwrap().contains(&json!(kind)));
+    }
+    let params = &add["params"]["properties"];
+    for name in ["pocket_width_mm", "pocket_thickness_mm", "pocket_depth_mm"] {
+        assert_eq!(params[name]["type"], "number");
+        assert_eq!(params[name]["exclusiveMinimum"], 0);
+    }
+    assert_eq!(params["pocket_count"]["minimum"], 1);
+    assert_eq!(params["pocket_count"]["maximum"], 16);
+}
+
+#[test]
+fn pocket_joints_can_be_added_and_edited() {
+    for (added, edited, discrete) in [
+        ("biscuit", "domino", true),
+        ("domino", "biscuit", true),
+        ("groove", "loose_tongue", false),
+        ("loose_tongue", "groove", false),
+    ] {
+        let (mut model, mut env) = (Model::default(), ToolEnv::default());
+        let a = board(&mut model, &mut env, "A", [0., 0., 0.], [300., 100., 40.]);
+        let b = board(&mut model, &mut env, "B", [250., 0., 0.], [300., 100., 40.]);
+        let joint = ok(&mut model, &mut env, "add_joint", json!({
+            "a": a, "b": b, "kind": added
+        })).joints[0];
+        let detail = ok(&mut model, &mut env, "get_object", json!({"id": joint})).result;
+        assert_eq!(detail["kind"], added);
+        assert_eq!(detail["status"], "ok", "{detail}");
+        let params = &detail["params"];
+        assert_eq!(params["depth_axis"], 0);
+        assert_eq!(params["width_axis"], 1);
+        assert_eq!(params["pocket_thickness_mm"], 4.0);
+        assert_eq!(params["pocket_depth_mm"], 10.0);
+        if discrete {
+            assert_eq!(params["pocket_width_mm"], 30.0);
+            assert_eq!(params["pocket_count"], 1);
+        }
+
+        let mut params = json!({
+            "depth_axis": 0, "width_axis": 1,
+            "pocket_thickness_mm": 6, "pocket_depth_mm": 12
+        });
+        if discrete {
+            params["pocket_width_mm"] = json!(35);
+            params["pocket_count"] = json!(2);
+        }
+        let changed = ok(&mut model, &mut env, "set_joint", json!({
+            "id": joint, "kind": edited, "params": params
+        }));
+        assert_eq!(changed.joints, [joint]);
+        ok(&mut model, &mut env, "set_joint", json!({
+            "id": joint, "params": {"pocket_depth_mm": 14}
+        }));
+        let detail = ok(&mut model, &mut env, "get_object", json!({"id": joint})).result;
+        assert_eq!(detail["kind"], edited);
+        assert_eq!(detail["status"], "ok", "{detail}");
+        let params = &detail["params"];
+        assert_eq!(params["depth_axis"], 0);
+        assert_eq!(params["width_axis"], 1);
+        assert_eq!(params["pocket_thickness_mm"], 6.0);
+        assert_eq!(params["pocket_depth_mm"], 14.0);
+        if discrete {
+            assert_eq!(params["pocket_width_mm"], 35.0);
+            assert_eq!(params["pocket_count"], 2);
+        }
+        let check = ok(&mut model, &mut env, "check_model", json!({})).result;
+        assert_eq!(check["errors"], 0, "{check}");
+        assert_eq!(check["warnings"], 0, "{check}");
+        assert_eq!(check["joints"]["ok"], 1, "{check}");
+
+        assert!(err(&mut model, &mut env, "set_joint", json!({
+            "id": joint, "params": {"pocket_depth_mm": 0}
+        })).contains("pocket_depth_mm"));
+        if discrete {
+            assert!(err(&mut model, &mut env, "set_joint", json!({
+                "id": joint, "params": {"pocket_count": 17}
+            })).contains("pocket_count"));
+            err(&mut model, &mut env, "set_joint", json!({
+                "id": joint, "params": {"pocket_width_mm": 300}
+            }));
+        }
+    }
+}
+
+#[test]
 fn existing_pocket_joints_can_be_inspected_estimated_and_flipped() {
     for (kind, name, discrete, minutes) in [
         (JointKind::Biscuit, "biscuit", true, 5.),

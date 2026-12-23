@@ -41,16 +41,6 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
             "bulge": {"type": "number"}, "sagitta_mm": {"type": "number"},
             "segments": {"type": "integer", "minimum": 2, "maximum": MAX_ARC_SEGMENTS}},
             "required": ["at"], "additionalProperties": false}]});
-    let joint_params = json!({"type": "object", "properties": {
-        "width_ratio": number(), "height_ratio": number(),
-        "fingers": {"type": "integer"}, "dovetails": {"type": "integer"},
-        "taper_degrees": number(), "clearance_mm": number(),
-        "depth_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-        "width_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-        "trim": {"type": "string", "enum": ["none", "a", "b"]},
-        "trim_axis": {"type": "integer", "minimum": 0, "maximum": 2},
-        "keep_end": {"type": "string", "enum": ["lower", "upper"]}},
-        "additionalProperties": false});
     vec![
         def(
             "create_profile_board",
@@ -91,9 +81,8 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "set_joint",
-            "Change an existing joint: its kind and any params of add_joint, including trimming (trim a or b, keep_end, trim_axis). Unchanged params keep their values; the orientation is picked again when the kind changes and no axes are given. The joint must still cut.",
-            json!({"id": id(), "kind": {"type": "string", "enum": ["mortise_tenon", "half_lap", "tongue_groove", "rabbet", "dovetail", "finger"]},
-                "params": joint_params}),
+            "Change an existing joint's kind or any params accepted by add_joint, including pocket dimensions, insert count and trimming. Omitted params keep their values. The orientation is picked again when the kind changes and no axes are given. The joint must still cut.",
+            json!({"id": id(), "kind": joint_kind_schema(), "params": joint_params_schema()}),
             &["id"],
         ),
         def(
