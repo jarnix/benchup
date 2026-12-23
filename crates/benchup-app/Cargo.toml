@@ -41,7 +41,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = "3.5"
 tempfile = "3"
 # Keep this in sync with the vpk tool in the desktop release workflow.
-velopack = "=1.2.161"
+velopack = "=1.3.39-g8d2844f"
 rayon = "1.12"
 # Shared opening on macOS keeps the 3DxWare driver working alongside BenchUp.
 hidapi = { version = "2.4", default-features = false, features = ["linux-static-hidraw", "macos-shared-device"] }
