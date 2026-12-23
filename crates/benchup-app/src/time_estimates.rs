@@ -272,19 +272,7 @@ impl EstimateCache {
 
     fn glue_area(&mut self, model: &Model, selected: &BTreeSet<u64>) -> f64 {
         self.validate(model, selected);
-        *self.glue_area.get_or_insert_with(|| {
-            if model.wood_glue.is_empty() {
-                return 0.;
-            }
-            let machined = !model.routes.is_empty() || model.connections.values().any(|connection| {
-                matches!(connection.operation, benchup_core::connections::ConnectionOperation::Joinery(_))
-            });
-            if machined {
-                model.evaluate_joinery().model.wood_glue_area()
-            } else {
-                model.wood_glue_area()
-            }
-        })
+        *self.glue_area.get_or_insert_with(|| model.estimated_wood_glue_area(None))
     }
 
     fn materials(

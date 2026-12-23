@@ -469,6 +469,81 @@ fn set_finish_and_get_estimate() {
     err(&mut model, &mut env, "set_finish", json!({"ids": [shelf]}));
 }
 
+fn top_face(model: &mut Model, env: &mut ToolEnv, board_id: u64) -> u64 {
+    ok(model, env, "get_object", json!({"id": board_id}))["faces"]
+        .as_array().unwrap().iter().find(|f| f["facing"] == "+z").unwrap()["id"]
+        .as_u64().unwrap()
+}
+
+fn assert_glue_area(model: &mut Model, env: &mut ToolEnv, args: Value, expected: f64) {
+    let out = ok(model, env, "get_estimate", args);
+    let area = out["glue_area_m2"].as_f64().unwrap();
+    assert!((area - expected).abs() < 1e-12, "expected {expected}, got {area}");
+}
+
+#[test]
+fn glue_contacts_use_the_selection_and_count_matching_surfaces_once() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let a = board(&mut model, &mut env, "Lower", [0., 0., 0.], [100., 100., 20.]);
+    let b = board(&mut model, &mut env, "Upper", [50., 0., 20.], [100., 100., 20.]);
+    let c = board(&mut model, &mut env, "Gap", [50., 0., 40.1], [100., 100., 20.]);
+    assert_glue_area(&mut model, &mut env, json!({}), 0.);
+    ok(&mut model, &mut env, "select", json!({"ids": [a, b, c]}));
+    env.hide_selection = true;
+    err(&mut model, &mut env, "apply_glue", json!({}));
+    env.hide_selection = false;
+    env.lease = Some(BTreeSet::from([a]));
+    env.created.clear();
+    err(&mut model, &mut env, "apply_glue", json!({}));
+    env.lease = None;
+    let result = ok(&mut model, &mut env, "apply_glue", json!({}));
+    assert_eq!(result["modified"].as_array().unwrap().len(), 2);
+    assert_glue_area(&mut model, &mut env, json!({}), 0.005);
+    assert_glue_area(&mut model, &mut env, json!({"ids": [a]}), 0.005);
+    assert_glue_area(&mut model, &mut env, json!({"ids": [c]}), 0.);
+    let retry = run(&mut model, &mut env, "apply_glue", json!({"ids": [a, b]}));
+    assert!(retry.ok && !retry.mutated && retry.modified.is_empty());
+}
+
+#[test]
+fn glue_face_patches_replace_and_subtract_coverage() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let board = board(&mut model, &mut env, "Board", [0., 0., 0.], [100., 100., 20.]);
+    let face = top_face(&mut model, &mut env, board);
+    ok(&mut model, &mut env, "set_glue", json!({"face_id": face}));
+    assert_glue_area(&mut model, &mut env, json!({}), 0.01);
+    let partial = json!({"face_id": face, "polygons_mm": [
+        [[-10, 0, 20], [60, 0, 20], [60, 40, 20], [20, 40, 20], [20, 80, 20], [-10, 80, 20]],
+        [[40, 0, 20], [80, 0, 20], [80, 40, 20], [40, 40, 20]]
+    ]});
+    ok(&mut model, &mut env, "set_glue", partial.clone());
+    assert_glue_area(&mut model, &mut env, json!({}), 0.004);
+    assert!(!run(&mut model, &mut env, "set_glue", partial).mutated);
+    err(&mut model, &mut env, "set_glue", json!({"face_id": face,
+        "polygons_mm": [[[0, 0, 21], [100, 0, 21], [0, 100, 21]]]}));
+    err(&mut model, &mut env, "set_glue", json!({"face_id": face,
+        "polygons_mm": [[[200, 200, 20], [250, 200, 20], [200, 250, 20]]]}));
+    ok(&mut model, &mut env, "remove_glue", json!({"face_id": face, "polygons_mm": [
+        [[0, 0, 20], [10, 0, 20], [10, 100, 20], [0, 100, 20]]
+    ]}));
+    assert_glue_area(&mut model, &mut env, json!({}), 0.0032);
+    model.validate().unwrap();
+    ok(&mut model, &mut env, "remove_glue", json!({"face_id": face}));
+    assert_glue_area(&mut model, &mut env, json!({}), 0.);
+}
+
+#[test]
+fn scoped_glue_estimates_follow_the_faces_left_after_routing() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let top = board(&mut model, &mut env, "Top", [0., 0., 0.], [600., 300., 20.]);
+    let face = top_face(&mut model, &mut env, top);
+    ok(&mut model, &mut env, "set_glue", json!({"face_id": face}));
+    ok(&mut model, &mut env, "add_profile", json!({"id": top, "between": [["+z", "-y"]],
+        "profile": "chamfer", "width_mm": 4}));
+    assert_glue_area(&mut model, &mut env, json!({}), 0.1776);
+    assert_glue_area(&mut model, &mut env, json!({"ids": [top]}), 0.1776);
+}
+
 #[test]
 fn scoped_estimates_only_include_selected_wood_and_keep_inherited_materials() {
     let (mut model, mut env) = (Model::default(), ToolEnv::default());

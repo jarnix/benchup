@@ -87,6 +87,36 @@ fn a_call_edits_the_file_as_one_undo_step() {
 }
 
 #[test]
+fn a_glue_recipe_persists_coverage_for_mcp_estimates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = new_project(dir.path());
+    let recipe: String = [
+        json!({"tool": "create_board", "arguments": board("Lower", [0., 0., 0.], [100., 100., 20.])}),
+        json!({"tool": "create_board", "arguments": board("Upper", [50., 0., 20.], [100., 100., 20.])}),
+        json!({"tool": "apply_glue", "arguments": {"ids": ["$1.created[0]", "$2.created[0]"]}}),
+    ].iter().map(|call| format!("{call}\n")).collect();
+    let output = benchup(&["call", &path, "--batch", "-"], Some(&recipe));
+    assert!(output.status.success(), "{}", json_out(&output));
+    let doc = files::decode(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(doc.model.wood_glue.len(), 2);
+    doc.model.validate().unwrap();
+
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let estimate = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "get_estimate", "arguments": {}}});
+    let output = benchup(&["mcp", &path], Some(&format!("{list}\n{estimate}\n")));
+    assert!(output.status.success());
+    let replies: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    let tools = replies[0]["result"]["tools"].as_array().unwrap();
+    for name in ["apply_glue", "set_glue", "remove_glue"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name));
+    }
+    let area = replies[1]["result"]["structuredContent"]["glue_area_m2"].as_f64().unwrap();
+    assert!((area - 0.005).abs() < 1e-12);
+}
+
+#[test]
 fn mcp_runs_batches_with_dry_runs_undoes_them_and_renders() {
     let dir = tempfile::tempdir().unwrap();
     let path = new_project(dir.path());

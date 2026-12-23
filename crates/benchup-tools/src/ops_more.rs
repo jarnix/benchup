@@ -8,6 +8,7 @@ use benchup_core::{
     faces,
     router::{Profile, Settings as RouteSettings},
     surface_treatment::{self, Sheen, Step},
+    wood_glue::PatchEdit,
 };
 use std::f64::consts::FRAC_PI_2;
 
@@ -19,6 +20,12 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 
 fn face_ref() -> Value {
     json!({"oneOf": [{"type": "integer"}, {"type": "string", "enum": ["+x", "-x", "+y", "-y", "+z", "-z", "*"]}]})
+}
+
+fn glue_polygons_schema() -> Value {
+    json!({"type": "array", "minItems": 1, "maxItems": MAX_POINTS / 3, "items": {
+        "type": "array", "items": vec3(), "minItems": 3, "maxItems": MAX_POINTS
+    }})
 }
 fn step_schema() -> Value {
     json!({"type": "object", "properties": {
@@ -108,8 +115,26 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
             &["ids"],
         ),
         def(
+            "apply_glue",
+            "Apply wood glue to the overlapping contact surfaces between selected boards or faces, including those inside selected groups. Pass ids or omit them to use the shared selection (select in a CLI batch). Uses the source geometry; air gaps and edge-only contacts receive no glue. Existing coverage is kept. Returns the changed face ids in modified.",
+            json!({"ids": ids()}),
+            &[],
+        ),
+        def(
+            "set_glue",
+            "Replace the wood glue coverage on a face (face_id from get_object). Omit polygons_mm to coat the whole face. Otherwise pass simple polygon outlines as arrays of world [x,y,z] points in millimetres on the face plane, up to 1000 points total. Coverage is clipped to the face and its holes; overlapping patches are counted once.",
+            json!({"face_id": id(), "polygons_mm": glue_polygons_schema()}),
+            &["face_id"],
+        ),
+        def(
+            "remove_glue",
+            "Remove wood glue from a face (face_id from get_object). Omit polygons_mm to remove all coverage, or pass outlines in the same format as set_glue to remove only the coverage inside them.",
+            json!({"face_id": id(), "polygons_mm": glue_polygons_schema()}),
+            &["face_id"],
+        ),
+        def(
             "get_estimate",
-            "Time estimate for building the boards (all, or those in ids): finishing time per stage from each board's surface area and finish (set_finish), joint cutting by kind and router profiles by length, with BenchUp's default allowances; and the wood by material (area, volume, pieces). Rates and prices edited in the app are not stored in the project, so costs are not included.",
+            "Estimate time for all boards or the objects in ids, using default allowances, and report wood area, volume and pieces. glue_area_m2 is the wood glue coverage after machining, with matching coverage on both sides counted once.",
             json!({"ids": ids()}),
             &[],
         ),
@@ -1983,6 +2008,69 @@ pub(super) fn set_finish(model: &mut Model, a: FinishArgs) -> Res {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ApplyGlueArgs {
+    ids: Option<Vec<u64>>,
+}
+
+pub(super) fn apply_glue(model: &mut Model, env: &ToolEnv, a: ApplyGlueArgs) -> Res {
+    let ids = match a.ids.as_deref() {
+        Some(ids) => entities(model, ids, true)?,
+        None if env.hide_selection || env.selection.is_empty() => {
+            return Err(fail("no shared selection", "Pass ids of boards or faces to glue."));
+        }
+        None => {
+            let ids: Vec<_> = env.selection.iter().copied().collect();
+            let ids = entities(model, &ids, true)?;
+            if ids.iter().any(|&id| !leased(model, env, id)) {
+                return Err(fail("not-leased", "Select the boards or faces so you hold the edit lease."));
+            }
+            ids
+        }
+    };
+    Ok(modified(&model.glue_contact_faces(&ids)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlueFaceArgs {
+    face_id: u64,
+    polygons_mm: Option<Vec<Vec<V3>>>,
+}
+
+pub(super) fn edit_glue(model: &mut Model, a: GlueFaceArgs, edit: PatchEdit) -> Res {
+    let id = a.face_id;
+    let face = entities(model, &[id], true)?;
+    if !model.faces.contains_key(&id) || model.reference_images.contains_key(&id) {
+        return Err(fail(format!("{id} is not a glueable face"), "Pass a stock or drawn face id from get_object."));
+    }
+    let changed = if let Some(polygons) = a.polygons_mm {
+        if polygons.is_empty()
+            || polygons.iter().map(Vec::len).sum::<usize>() > MAX_POINTS
+            || polygons.iter().any(|p| p.len() < 3)
+        {
+            return Err(fail(
+                "invalid polygons_mm",
+                format!("Pass one or more outlines with at least 3 points each and at most {MAX_POINTS} points total."),
+            ));
+        }
+        let polygons = polygons.into_iter()
+            .map(|p| p.into_iter().map(point).collect::<Result<Vec<_>, _>>())
+            .collect::<Result<Vec<_>, _>>()?;
+        model.edit_glue_polygons(id, &polygons, edit).ok_or_else(|| fail(
+            "invalid glue patch",
+            "Pass simple outlines on the face plane. For set_glue, they must cover some of the face.",
+        ))?
+    } else {
+        match edit {
+            PatchEdit::Set => model.glue_face(id),
+            PatchEdit::Remove => model.wood_glue.remove(&id).is_some(),
+        }
+    };
+    Ok(if changed { modified(&face) } else { Done::default() })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct EstimateArgs {
     ids: Option<Vec<u64>>,
 }
@@ -2009,10 +2097,8 @@ fn round1(value: f64) -> f64 {
 }
 
 pub(super) fn get_estimate(model: &Model, a: EstimateArgs) -> Res {
-    let scope: Option<BTreeSet<u64>> = match &a.ids {
-        Some(ids) => Some(model.expand_entities(&objects(model, ids, false)?)),
-        None => None,
-    };
+    let objects = a.ids.as_ref().map(|ids| objects(model, ids, false)).transpose()?;
+    let scope = objects.as_ref().map(|ids| model.expand_entities(ids));
     let in_scope = |id: u64| scope.as_ref().is_none_or(|s| s.contains(&id));
     // Each face counts once, for the object that holds it.
     let mut areas: BTreeMap<u64, f64> = BTreeMap::new();
@@ -2102,6 +2188,7 @@ pub(super) fn get_estimate(model: &Model, a: EstimateArgs) -> Res {
         "boards": areas.len(),
         "finished_boards": finished,
         "surface_area_m2": (total_area * 1000.).round() / 1000.,
+        "glue_area_m2": model.estimated_wood_glue_area(objects.as_ref()),
         "finishing": finishing,
         "joinery": joints.iter().map(|(kind, (count, minutes))| json!({"kind": kind, "count": count, "work_minutes": round1(*minutes)})).collect::<Vec<_>>(),
         "router": router_rows,

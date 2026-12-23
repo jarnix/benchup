@@ -145,6 +145,9 @@ const TOOLS: &[(&str, bool)] = &[
     ("add_profile", true),
     ("remove_profile", true),
     ("set_finish", true),
+    ("apply_glue", true),
+    ("set_glue", true),
+    ("remove_glue", true),
     ("add_dimension", true),
     ("add_text", true),
     ("select", false),
@@ -2142,6 +2145,9 @@ fn run(model: &mut Model, env: &mut ToolEnv, name: &str, arguments: &str) -> Res
         "add_profile" => more::add_profile(model, parse(arguments)?),
         "remove_profile" => more::remove_profile(model, parse(arguments)?),
         "set_finish" => more::set_finish(model, parse(arguments)?),
+        "apply_glue" => more::apply_glue(model, env, parse(arguments)?),
+        "set_glue" => more::edit_glue(model, parse(arguments)?, benchup_core::wood_glue::PatchEdit::Set),
+        "remove_glue" => more::edit_glue(model, parse(arguments)?, benchup_core::wood_glue::PatchEdit::Remove),
         "select" => {
             let a: IdsArg = parse(arguments)?;
             let chosen = entities(model, &a.ids, false)?;
@@ -2231,6 +2237,9 @@ const AUTO_SCOPE: &[&str] = &[
     "add_profile",
     "remove_profile",
     "set_finish",
+    "apply_glue",
+    "set_glue",
+    "remove_glue",
     "merge_faces",
 ];
 
@@ -2349,6 +2358,13 @@ fn lease_respected(before: &Model, after: &Model, env: &ToolEnv) -> bool {
         .chain(changed(&before.face_colors, &after.face_colors))
         .chain(changed(&before.entity_tags, &after.entity_tags));
     if !entity_ids.into_iter().all(&covered) {
+        return false;
+    }
+    if !before.wood_glue.keys().chain(after.wood_glue.keys()).all(|id| {
+        before.wood_glue.get(id) == after.wood_glue.get(id)
+            || !before.faces.contains_key(id)
+            || covered(*id)
+    }) {
         return false;
     }
     // Hidden / locked flags on existing entities.
