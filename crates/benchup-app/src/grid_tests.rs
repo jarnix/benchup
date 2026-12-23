@@ -54,7 +54,7 @@ fn grid_fade_has_a_minimum_width_along_each_model_axis() {
     };
     let display = benchup_core::DisplaySettings {
         grid_auto_size: false,
-        grid_spacing: 0.05,
+        grid_spacing: 0.2,
         ..Default::default()
     };
     let size = DVec2::new(800., 600.);
@@ -89,7 +89,7 @@ fn grid_fade_tracks_the_visible_footprint_and_ends_at_twice_its_size() {
     let bounds = Some((center - half_extent, center + half_extent));
     let display = benchup_core::DisplaySettings {
         grid_auto_size: false,
-        grid_spacing: 0.5,
+        grid_spacing: 2.,
         ..Default::default()
     };
     for projection in [
@@ -155,7 +155,7 @@ fn finite_grid_bounds_remain_centered_on_world_origin_during_navigation() {
         grid_fade_beyond_model: false,
         grid_max_length: 8.,
         grid_auto_size: false,
-        grid_spacing: 0.5,
+        grid_spacing: 2.,
         ..Default::default()
     };
     for projection in [
@@ -314,7 +314,7 @@ fn grid_lattice_and_major_indices_stay_anchored_during_orbit_pan_and_zoom() {
         for delta in [DVec2::ZERO, DVec2::new(20., 10.), DVec2::new(-40., -20.)] {
             camera.orbit_around(delta, DVec3::new(1., 2., 0.));
             camera.pan(DVec2::new(10., -5.), size.y);
-            let spacing = grid::spacing(&camera);
+            let spacing = grid::configured_spacing(&camera, &Default::default());
             let lines = projected_grid(&camera, size);
             for index in [-5, -1, 0, 1, 5] {
                 let p = DVec3::new(index as f64 * spacing, 0.37 * spacing, 0.);
@@ -334,9 +334,56 @@ fn grid_lattice_and_major_indices_stay_anchored_during_orbit_pan_and_zoom() {
                 );
             }
         }
-        let before = grid::spacing(&camera);
+        let before = grid::configured_spacing(&camera, &Default::default());
         camera.zoom(800., size * 0.5, size);
-        assert!(grid::spacing(&camera) < before);
+        assert!(grid::configured_spacing(&camera, &Default::default()) < before);
+    }
+}
+
+#[test]
+fn imperial_grid_renders_clean_major_and_minor_intervals() {
+    use benchup_core::{LengthFormat, LengthUnit};
+
+    let inch = LengthUnit::Inches.factor();
+    let size = DVec2::new(1200., 900.);
+    for (automatic, distance, minor_inches, major_inches, snap_inches) in [
+        (true, 0.05, 0.25, 1., 0.25),
+        (true, 2., 3., 12., 3.),
+        (true, 30., 60., 120., 60.),
+        (false, 2., 3., 12., 12.),
+        (false, 4., 3., 12., 12.),
+    ] {
+        let mut camera = Camera {
+            distance,
+            projection: benchup_core::Projection::Parallel,
+            ..Default::default()
+        };
+        camera.set_standard_view(benchup_core::StandardView::Top);
+        let mut display = benchup_core::DisplaySettings {
+            grid_auto_size: automatic,
+            grid_spacing: 12. * inch,
+            grid_fade_beyond_model: false,
+            ..Default::default()
+        };
+        display.units.length = LengthUnit::Inches;
+        display.units.length_format = LengthFormat::Fractional;
+        display.units.fraction_denominator = 4;
+        let lines = grid::visible_lines(&camera, &display, size, None);
+        for (spacing, major) in [(minor_inches, false), (major_inches, true)] {
+            for coordinate in [-spacing, spacing] {
+                let x = camera
+                    .project(DVec3::X * coordinate * inch, size)
+                    .unwrap()
+                    .x;
+                assert!(
+                    lines.iter().any(|line| {
+                        line.major == major && line.points.iter().all(|p| (p.x - x).abs() < 1e-6)
+                    }),
+                    "Missing grid line at {coordinate} inches (automatic={automatic}, distance={distance})"
+                );
+            }
+        }
+        assert!((grid::configured_spacing(&camera, &display) / inch - snap_inches).abs() < 1e-9);
     }
 }
 
@@ -441,13 +488,24 @@ fn grid_snapping_menu_defaults_off_and_toggles_independently() {
 
 #[test]
 fn grid_snapping_line_preview_and_commit_use_the_displayed_spacing() {
-    for distance in [6., 30., 300.] {
+    use benchup_core::{LengthFormat, LengthUnit};
+
+    let inch = LengthUnit::Inches.factor();
+    for (distance, unit, spacing) in [
+        (6., LengthUnit::Meters, 0.1),
+        (30., LengthUnit::Meters, 1.),
+        (300., LengthUnit::Meters, 10.),
+        (0.15, LengthUnit::Inches, inch / 4.),
+        (2., LengthUnit::Inches, 3. * inch),
+        (30., LengthUnit::Feet, 60. * inch),
+    ] {
         let mut h = Harness::new();
         h.app.doc.camera.distance = distance;
+        h.app.doc.display.units.length = unit;
+        h.app.doc.display.units.length_format = LengthFormat::Fractional;
         h.app.doc.snap_to_geometry = false;
         h.app.doc.snap_to_axes = false;
         h.app.set_tool(Tool::Line);
-        let spacing = grid::spacing(&h.app.doc.camera);
         let target = DVec3::new(2.3, -1.7, 0.) * spacing;
         hover(&mut h, target);
         assert!(h.app.snap.unwrap().point.distance(target) < spacing * 1e-4);

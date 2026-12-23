@@ -1,16 +1,54 @@
-//! Grid rendering and snapping share the same zoom-dependent spacing.
+//! Grid rendering and snapping share the configured lattice.
 use super::*;
+use benchup_core::{LengthFormat, LengthUnit, UnitSettings};
 
-pub(super) fn spacing(camera: &Camera) -> f64 {
-    10.0_f64.powf((camera.distance / 15.).log10().floor())
+/// Minor spacing in metres and the number of intervals between major lines.
+fn automatic_grid(camera: &Camera, units: UnitSettings) -> (f64, i64) {
+    let target = camera.distance / 15.;
+    if matches!(units.length, LengthUnit::Inches | LengthUnit::Feet) {
+        let inch = LengthUnit::Inches.factor();
+        let inches = target / inch;
+        if inches < 1. {
+            let step = 2.0_f64.powf(inches.log2().floor());
+            let minimum = match units.length_format {
+                LengthFormat::Fractional => 1. / f64::from(units.fraction_denominator()),
+                LengthFormat::Decimal => 0.,
+            };
+            return (step.max(minimum) * inch, 4);
+        }
+        if inches < 12. {
+            // Whole-inch steps that divide a foot evenly.
+            let step = [6, 3, 2, 1]
+                .into_iter()
+                .find(|&step| step as f64 <= inches)
+                .unwrap_or(1);
+            return (step as f64 * inch, 12 / step);
+        }
+        let feet = inches / 12.;
+        let decade = 10.0_f64.powf(feet.log10().floor());
+        let (multiple, subdivisions) = if feet >= 5. * decade {
+            (5., 2)
+        } else if feet >= 2. * decade {
+            (2., 5)
+        } else {
+            (1., 5)
+        };
+        return (multiple * decade * 12. * inch, subdivisions);
+    }
+    let unit = units.length.factor();
+    (10.0_f64.powf((target / unit).log10().floor()) * unit, 5)
 }
 
 pub(super) fn configured_spacing(camera: &Camera, display: &benchup_core::DisplaySettings) -> f64 {
     if display.grid_auto_size {
-        spacing(camera)
+        automatic_grid(camera, display.units).0
     } else {
-        display.grid_spacing.clamp(0.000001, 1e6)
+        fixed_spacing(display)
     }
+}
+
+fn fixed_spacing(display: &benchup_core::DisplaySettings) -> f64 {
+    display.grid_spacing.clamp(0.000001, 1e6)
 }
 
 /// Screen-space endpoints let the renderer interpolate the perceptual fade.
@@ -113,7 +151,14 @@ pub(super) fn visible_lines(
     if !size.is_finite() || size.min_element() <= 0. {
         return Vec::new();
     }
-    let spacing = configured_spacing(camera, display);
+    let (minor_step, major_step, subdivisions) = if display.grid_auto_size {
+        let (step, subdivisions) = automatic_grid(camera, display.units);
+        (step, step * subdivisions as f64, subdivisions)
+    } else {
+        let major_step = fixed_spacing(display);
+        let subdivisions = 4_i64;
+        (major_step / subdivisions as f64, major_step, subdivisions)
+    };
     let perspective = camera.projection == benchup_core::Projection::Perspective;
     let eye = camera.eye();
     let forward = (camera.target - eye).normalize();
@@ -200,10 +245,10 @@ pub(super) fn visible_lines(
             focal * step / camera.distance * camera.pitch.sin().abs()
         }
     };
-    let mut steps = vec![spacing, spacing * 5.];
+    let mut steps = vec![minor_step, major_step];
     // Preserve an intentionally subpixel fixed grid when zoomed out. Only add
     // distant levels when its existing major lattice is visible at model depth.
-    if perspective && separation(camera.distance, spacing * 5.) > 0.8 {
+    if perspective && separation(camera.distance, major_step) > 0.8 {
         while separation(far, *steps.last().unwrap()) < 3. && steps.len() < 32 {
             steps.push(steps.last().unwrap() * 2.);
         }
@@ -254,7 +299,7 @@ pub(super) fn visible_lines(
                         continue;
                     }
                     for index in first..=last {
-                        let divisor = if level == 0 { 5 } else { 2 };
+                        let divisor = if level == 0 { subdivisions } else { 2 };
                         if level + 1 < steps.len() && index % divisor == 0 {
                             continue;
                         }
