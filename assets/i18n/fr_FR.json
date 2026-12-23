@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Aligne automatiquement le dessin sur les axes rouge, vert et bleu. Survolez une extrémité, un milieu ou une arête pour obtenir des axes passant par ce point. Les touches fléchées peuvent toujours verrouiller un axe quand cette option est désactivée.",
   "app.autosave_off": "Enreg. auto désactivé",
   "app.autosaved_on_this_device_use_file_save_to": "Enregistré automatiquement sur cet appareil. Utilisez Fichier → Enregistrer pour mettre à jour votre fichier de projet.",
+  "app.benchup_website": "Site Web de BenchUp",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "STL binaire des faces visibles en millimètres, Z vers le haut. Sans arêtes ni matériaux. Vérifiez que les solides sont fermés avant d'imprimer ; aucune réparation automatique.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "Impossible de coller cette géométrie ici ; un composant ne peut pas contenir sa propre définition",
   "app.center_view_on_axis_origin_0_0_0": "Centrer la vue sur l'origine des axes (0, 0, 0)",

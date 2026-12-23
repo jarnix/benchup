@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Tự động căn chỉnh bản vẽ theo các trục đỏ, xanh lá và xanh dương. Di chuột qua điểm cuối, trung điểm hoặc cạnh để căn theo trục đi qua vị trí đó. Khi tắt tính năng này, bạn vẫn có thể dùng phím mũi tên để khóa trục.",
   "app.autosave_off": "Đã tắt tự động lưu",
   "app.autosaved_on_this_device_use_file_save_to": "Tự động lưu trên thiết bị này. Sử dụng Tệp → Lưu để cập nhật tệp dự án của bạn.",
+  "app.benchup_website": "Trang web BenchUp",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "STL nhị phân gồm các mặt đang hiển thị, đơn vị milimét, trục Z hướng lên. Không xuất cạnh hoặc vật liệu. Hãy bảo đảm khối kín trước khi in; không tự động sửa lỗi.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "Không thể dán hình học này vào đây; một thành phần không thể chứa định nghĩa của chính nó.",
   "app.center_view_on_axis_origin_0_0_0": "Căn giữa khung nhìn tại gốc tọa độ (0, 0, 0)",

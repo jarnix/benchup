@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Allinea automaticamente il disegno agli assi rosso, verde e blu. Passa il mouse su un estremo, un punto medio o uno spigolo per acquisire gli assi da quella posizione. I tasti freccia possono comunque bloccare un asse quando l'opzione è disattivata.",
   "app.autosave_off": "Salv. automatico disattivato",
   "app.autosaved_on_this_device_use_file_save_to": "Salvato automaticamente su questo dispositivo. Usa File → Salva per aggiornare il file del progetto.",
+  "app.benchup_website": "Sito web di BenchUp",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "STL binario delle facce visibili in millimetri, Z verso l'alto. Nessuno spigolo né materiale. Assicurati che i solidi siano chiusi prima di stampare; nessuna riparazione automatica.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "Impossibile incollare qui questa geometria: un componente non può contenere la propria definizione",
   "app.center_view_on_axis_origin_0_0_0": "Centra la vista sull'origine degli assi (0, 0, 0)",

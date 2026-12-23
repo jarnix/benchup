@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Alinea automáticamente el dibujo con los ejes rojo, verde y azul. Pasa el cursor sobre un extremo, punto medio o arista para capturar ejes desde esa posición. Las teclas de flecha pueden bloquear un eje cuando esta opción está desactivada.",
   "app.autosave_off": "Guardado automático desactivado",
   "app.autosaved_on_this_device_use_file_save_to": "Guardado automáticamente en este dispositivo. Usa Archivo → Guardar para actualizar el archivo del proyecto.",
+  "app.benchup_website": "Sitio web de BenchUp",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "STL binario de caras visibles en milímetros, eje Z hacia arriba. Sin aristas ni materiales. Asegúrate de que los sólidos estén cerrados antes de imprimir; no hay reparación automática.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "No se puede pegar esta geometría aquí; un componente no puede contener su propia definición",
   "app.center_view_on_axis_origin_0_0_0": "Centrar vista en el origen de ejes (0, 0, 0)",

@@ -3848,6 +3848,8 @@ impl BenchUpApp {
                 self.design_menu_sections(ui, colors, &ctx);
             }
             app_menu::show_section(ui, tr!("app.help"), |ui| {
+                const BENCHUP_WEBSITE_URL: &str = "https://zerobuck3d.github.io/benchup/";
+
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 if ui
                     .add(Self::menu_item_button(
@@ -3869,6 +3871,13 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui
+                    .add(Self::menu_item_button(ui, tr!("app.benchup_website"), None))
+                    .menu_activated()
+                {
+                    ctx.open_url(egui::OpenUrl::new_tab(BENCHUP_WEBSITE_URL));
+                    ui.close();
+                }
+                if ui
                     .add(Self::menu_item_button(ui, tr!("app.github"), None))
                     .menu_activated()
                 {
@@ -3886,9 +3895,7 @@ impl BenchUpApp {
                     ))
                     .menu_activated()
                 {
-                    ctx.open_url(egui::OpenUrl::new_tab(
-                        "https://zerobuck3d.github.io/benchup/",
-                    ));
+                    ctx.open_url(egui::OpenUrl::new_tab(BENCHUP_WEBSITE_URL));
                     ui.close();
                 }
                 if ui

@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Automatically align drawing with the red, green, and blue axes. Hover an endpoint, midpoint, or edge to acquire axes through that position. Arrow keys can still lock an axis when this is off.",
   "app.autosave_off": "Autosave off",
   "app.autosaved_on_this_device_use_file_save_to": "Autosaved on this device. Use File → Save to update your project file.",
+  "app.benchup_website": "BenchUp website",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "Binary STL of visible faces in millimetres, Z up. No edges or materials. Ensure solids are closed before printing; no automatic repair.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "Cannot paste this geometry here; a component cannot contain its own definition",
   "app.center_view_on_axis_origin_0_0_0": "Center view on axis origin (0, 0, 0)",

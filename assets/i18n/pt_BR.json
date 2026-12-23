@@ -282,6 +282,7 @@
   "app.automatically_align_drawing_with_the_red_green_and": "Alinha automaticamente o desenho aos eixos vermelho, verde e azul. Passe o cursor sobre uma extremidade, ponto médio ou aresta para obter eixos que passem por essa posição. As teclas de seta ainda podem travar um eixo quando isto estiver desativado.",
   "app.autosave_off": "Salv. automático desativado",
   "app.autosaved_on_this_device_use_file_save_to": "Salvo automaticamente neste dispositivo. Use Arquivo → Salvar para atualizar o arquivo do projeto.",
+  "app.benchup_website": "Site do BenchUp",
   "app.binary_stl_of_visible_faces_in_millimetres_z": "STL binário das faces visíveis em milímetros, Z para cima. Sem arestas nem materiais. Verifique se os sólidos estão fechados antes de imprimir; não há reparo automático.",
   "app.cannot_paste_this_geometry_here_a_component_cannot": "Não é possível colar esta geometria aqui; um componente não pode conter a própria definição",
   "app.center_view_on_axis_origin_0_0_0": "Centralizar vista na origem dos eixos (0, 0, 0)",
