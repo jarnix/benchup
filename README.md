@@ -38,19 +38,23 @@ Apply chamfers, roundovers, bevels, coves, rabbets, grooves, Roman ogees, and be
 
 ## Prepare for the workshop
 
-[![The armchair project in Cut list, Estimate, and Drawings, from left to right](assets/screenshots/workshop.jpg)](assets/screenshots/workshop.jpg)
-
 ### Cut list
 
 Group matching parts by material and size, review finished dimensions and quantities, and see how pieces fit on stock. Export the cutting plan and print workshop labels with matching part marks.
+
+[![Armchair cut list showing grouped parts and board layouts](assets/screenshots/cut-list.png)](assets/screenshots/cut-list.png)
 
 ### Estimate
 
 Review materials, labor, hands-on work, and drying time. Inspect the breakdown by task, adjust rates and markup, and export a PDF.
 
+[![Armchair estimate showing costs, work times, and a materials breakdown](assets/screenshots/estimate.png)](assets/screenshots/estimate.png)
+
 ### Drawings
 
 Create dimensioned assembly and exploded views with numbered part callouts and a bill of materials. Choose the paper size, scale, and views, then export the drawing set as a PDF.
+
+[![Armchair drawing sheet showing dimensioned assembly views and a bill of materials](assets/screenshots/drawings.png)](assets/screenshots/drawings.png)
 
 ## Create with your AI agent
 
