@@ -2743,7 +2743,7 @@
   "joinery.depth_per_board": "Pocket depth per board",
   "joinery.insert_count": "Insert count",
   "joinery.insert_width": "Insert width",
-  "joinery.pocket_layout_note": "Pockets meet at the middle of the shared volume. Width runs across the joint; thickness uses the remaining axis. Loose inserts are separate parts and are not generated.",
+  "joinery.pocket_layout_note": "Pocket depth starts at the contact face or the middle of an overlap. Width runs across the joint; thickness uses the remaining axis. Loose inserts are separate parts and are not generated.",
   "joinery.slot_thickness": "Slot thickness",
   "sidebar.floating_dimension_input": "Floating Dimension Input",
   "cli.agent_edit": "Agent edit",

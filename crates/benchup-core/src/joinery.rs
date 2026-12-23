@@ -62,6 +62,9 @@ impl JointKind {
     pub fn uses_pockets(self) -> bool {
         matches!(self, Self::PocketScrew | Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
     }
+    pub fn supports_face_contact(self) -> bool {
+        matches!(self, Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::MortiseTenon => tr!("core.joinery.mortise_and_tenon"),
@@ -314,6 +317,7 @@ pub struct JoineryOptions {
     geometry: JoineryOverlap,
     bounds: [(DVec3, DVec3); 2],
     tee: Option<TeeContact>,
+    contact_axis: Option<usize>,
 }
 impl JoineryOptions {
     pub fn forward(&self, axis: usize) -> bool {
@@ -325,6 +329,14 @@ impl JoineryOptions {
         joint_direction(a,b,lo,hi,axis).unwrap_or(a.0[axis]+a.1[axis] <= b.0[axis]+b.1[axis])
     }
     pub fn validate_contact(&self, settings: &JointSettings) -> Result<(), &'static str> {
+        if let Some(axis) = self.contact_axis {
+            if !settings.kind.supports_face_contact() {
+                return Err(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"));
+            }
+            if settings.depth_axis != axis {
+                return Err(tr!("joinery.no_supported_orientation"));
+            }
+        }
         if let Some(tee) = self.tee
             && !matches!(settings.kind, JointKind::HalfLap | JointKind::Rabbet)
         {
@@ -352,6 +364,7 @@ impl JoineryOptions {
     }
     pub fn board_bounds(&self) -> [(DVec3,DVec3);2] { self.bounds }
     pub fn overlap(&self) -> JoineryOverlap { self.geometry }
+    pub fn has_face_contact(&self) -> bool { self.contact_axis.is_some() }
 
     /// Loose stock and hardware for an already validated cut. This model is
     /// for inspection only and is separate from the machined board geometry.
@@ -443,37 +456,61 @@ struct JointStock {
     solids: [Vec<Polygon>; 2],
     overlap: Vec<Polygon>,
     tee: Option<TeeContact>,
+    contact_axis: Option<usize>,
 }
 impl JointStock {
     fn options(&self) -> JoineryOptions {
-        JoineryOptions { geometry: self.geometry, bounds: self.bounds, tee: self.tee }
+        JoineryOptions {
+            geometry: self.geometry, bounds: self.bounds, tee: self.tee, contact_axis: self.contact_axis,
+        }
     }
 
     fn new(model: &Model, members: [u64; 2]) -> Result<Self, &'static str> {
         if members[0] == members[1] { return Err(tr!("core.joinery.choose_two_different_boards")); }
         let axes = model.joinery_frame(members[0])?;
         let bounds = [board(model, members[0], axes)?, board(model, members[1], axes)?];
+        let [a, b] = bounds;
+        let (mut lo, mut hi) = (a.0.max(b.0), a.1.min(b.1));
+        let span = hi - lo;
+        let rectangular = || members.into_iter().zip(bounds).all(|(id, bounds)| {
+            extension::rectangular_faces(model, id, axes, bounds).is_some()
+        });
+        let contact_axis = (0..3).find(|&axis| {
+            span[axis].abs() <= EPS && (0..3).all(|i| i == axis || span[i] > EPS * 10.)
+        }).filter(|_| rectangular());
+        let no_overlap = tr!("core.joinery.position_the_boards_with_a_shared_volume_their");
+        if contact_axis.is_none() && span.min_element() <= EPS * 10. {
+            return Err(no_overlap);
+        }
         let copies = members.map(|id| model.copy_entities(&BTreeSet::from([id])));
         let frame = Frame::new(&[&copies[0], &copies[1]])?;
         let solids = [solids::import(&copies[0], frame)?, solids::import(&copies[1], frame)?];
         if solids.iter().any(|solid| !csg::volume(solid).is_finite() || csg::volume(solid).abs() <= frame.epsilon.powi(3)) {
             return Err(tr!("core.joinery.choose_boards_with_positive_solid_volume"));
         }
+        // Opposing faces of rectangular stock share a plane with area, even
+        // when the solids have no intersection to partition.
+        if let Some(axis) = contact_axis {
+            let seam = (lo[axis] + hi[axis]) * 0.5;
+            lo[axis] = seam;
+            hi[axis] = seam;
+            let geometry = JoineryOverlap { frame: axes, bounds: (lo, hi) };
+            return Ok(Self {
+                geometry, frame, bounds, solids, overlap: Vec::new(), tee: None,
+                contact_axis,
+            });
+        }
         let overlap = csg::apply(solids[0].clone(), solids[1].clone(), Boolean::Intersect, frame.epsilon)?;
         let mut points = overlap.iter().flat_map(|polygon| &polygon.vertices)
             .map(|p| axes.local(frame.world(*p)));
-        let first = points.next().ok_or(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"))?;
+        let first = points.next().ok_or(no_overlap)?;
         let (lo, hi) = points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
         if (hi - lo).min_element() <= EPS * 10. || csg::volume(&overlap).abs() <= frame.epsilon.powi(3) * 8. {
-            return Err(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"));
+            return Err(no_overlap);
         }
         let geometry = JoineryOverlap { frame: axes, bounds: (lo, hi) };
-        let tee = TeeContact::from_bounds(geometry, bounds).filter(|_| {
-            members.into_iter().zip(bounds).all(|(id, bounds)| {
-                extension::rectangular_faces(model, id, axes, bounds).is_some()
-            })
-        });
-        Ok(Self { geometry, frame, bounds, solids, overlap, tee })
+        let tee = TeeContact::from_bounds(geometry, bounds).filter(|_| rectangular());
+        Ok(Self { geometry, frame, bounds, solids, overlap, tee, contact_axis: None })
     }
 }
 
@@ -618,14 +655,17 @@ impl Model {
         self.joinery_options(members, settings).1
     }
 
-    /// Reuse the exact overlap for orientation choices and width measurements.
+    /// Measure the overlap or face contact for the selected joint kind.
     pub fn joinery_options(&self, members: [u64; 2], settings: &JointSettings)
         -> (Option<JoineryOverlap>, Vec<(usize, usize)>)
     {
         let Ok(prepared) = self.prepare_joinery(members) else { return (None, Vec::new()); };
+        if prepared.has_face_contact() && !settings.kind.supports_face_contact() {
+            return (None, Vec::new());
+        }
         (Some(prepared.overlap()), prepared.supported_axes(settings))
     }
-    /// Validate/import stock and intersect the boards once. The editor may reuse
+    /// Validate/import stock and measure its contact once. The editor may reuse
     /// these measurements while dimensions and profile choices change.
     pub fn prepare_joinery(&self, members: [u64; 2]) -> Result<JoineryOptions, &'static str> {
         let stock = JointStock::new(self, members)?;
@@ -827,7 +867,8 @@ impl Model {
                 *solid = csg::apply(std::mem::take(solid), drill.clone(), Boolean::Difference, frame.epsilon)?;
             }
         }
-        if let Some(index) = settings.trim.member() {
+        // Flush stock has no overlapping end to trim back.
+        if let Some(index) = settings.trim.member() && !options.has_face_contact() {
             solids[index] = trim_excess(source, members, index, settings,
                 &stock.solids[1 - index], &overlap, solids[index].clone(), frame)?;
         }
@@ -1561,7 +1602,8 @@ mod tests {
         let stem = board_at(&mut stock, DVec3::new(0.2, 0.15, 0.),
             DVec3::new(0.3, 0.65, 0.04), false);
         let members = [receiver, stem];
-        assert!(stock.prepare_joinery(members).is_err());
+        assert!(stock.prepare_joinery(members).unwrap().has_face_contact());
+        assert!(stock.joinery_options(members, &JointSettings::default()).0.is_none());
         let extension = stock.touching_joinery_extension(members).unwrap();
         assert_eq!(extension.member, stem);
         assert!((extension.distance - 0.15).abs() < EPS);

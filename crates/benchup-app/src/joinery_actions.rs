@@ -18,7 +18,7 @@ impl BenchUpApp {
             .supported(&self.doc.model, revision, pair, &settings);
         self.joinery_dialog.orientations.entries[&pair]
             .stock
-            .is_some()
+            .is_some_and(|stock| !stock.has_face_contact() || settings.kind.supports_face_contact())
             || self.draft_extension(pair).is_some()
     }
 

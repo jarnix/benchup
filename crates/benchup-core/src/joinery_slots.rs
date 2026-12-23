@@ -281,11 +281,18 @@ fn cut_box(stock: &JointStock, settings: &JointSettings, incoming: &[Polygon], m
     // Confirm the incoming shell is still the complete rectangular stock.
     let frame_scale = stock.frame.world(DVec3::X).distance(stock.frame.world(DVec3::ZERO));
     if (csg::volume(incoming).abs() * frame_scale.powi(3) - expected).abs() > expected * 1e-8 { return None; }
-    let seam = (lo[d] + hi[d]) * 0.5;
+    let seam = if stock.contact_axis.is_some() {
+        if lower { b[d] } else { a[d] }
+    } else {
+        (lo[d] + hi[d]) * 0.5
+    };
     if lower { b[d] = seam; } else { a[d] = seam; }
     let mut shell = prism(box_points(a, b).map(|p| stock.geometry.frame.world(p)), stock.frame).ok()?;
     let face_index = shell.iter().position(|face| face.vertices.iter().all(|p| (local(*p)[d] - seam).abs() <= EPS))?;
-    let opening_face = shell.remove(face_index);
+    let mut opening_face = shell.remove(face_index);
+    if stock.contact_axis.is_some() {
+        opening_face.color = colors[2 * d + usize::from(lower)];
+    }
     for face in &mut shell {
         let points: Vec<_> = face.vertices.iter().copied().map(local).collect();
         let (original_a, original_b) = stock.bounds[member];
@@ -377,29 +384,31 @@ pub(super) fn cut(
             *solid = result;
             continue;
         }
-        // Partition only the real shared material, never the overlap's box.
-        let (mut l, mut h) = (lo, hi);
-        if (i == 0) == forward {
-            l[d] = seam;
-        } else {
-            h[d] = seam;
+        // A face-contact seam has no shared material to partition.
+        if stock.contact_axis.is_none() {
+            let (mut l, mut h) = (lo, hi);
+            if (i == 0) == forward {
+                l[d] = seam;
+            } else {
+                h[d] = seam;
+            }
+            let half = prism(
+                box_points(l, h).map(|p| stock.geometry.frame.world(p)),
+                stock.frame,
+            )?;
+            let waste = csg::apply(
+                stock.overlap.clone(),
+                half,
+                Boolean::Intersect,
+                stock.frame.epsilon,
+            )?;
+            *solid = csg::apply(
+                solid.clone(),
+                waste,
+                Boolean::Difference,
+                stock.frame.epsilon,
+            )?;
         }
-        let half = prism(
-            box_points(l, h).map(|p| stock.geometry.frame.world(p)),
-            stock.frame,
-        )?;
-        let waste = csg::apply(
-            stock.overlap.clone(),
-            half,
-            Boolean::Intersect,
-            stock.frame.epsilon,
-        )?;
-        *solid = csg::apply(
-            solid.clone(),
-            waste,
-            Boolean::Difference,
-            stock.frame.epsilon,
-        )?;
         if settings.kind == JointKind::Groove && i == 0 {
             continue;
         }

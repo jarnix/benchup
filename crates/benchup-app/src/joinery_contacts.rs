@@ -101,17 +101,14 @@ impl BenchUpApp {
                     if span < -CONTACT_TOLERANCE || model.has_joinery_between([a, b]) {
                         continue;
                     }
-                    if span > CONTACT_TOLERANCE && model.prepare_joinery([a, b]).is_ok() {
-                        contacts.push(Contact {
-                            members: [a, b],
-                            needs_overlap: false,
-                        });
-                    } else if let Some(extension) = model.touching_joinery_extension([a, b]) {
+                    let stock = model.prepare_joinery([a, b]).ok();
+                    if stock.is_none_or(|stock| stock.has_face_contact())
+                        && let Some(extension) = model.touching_joinery_extension([a, b])
+                    {
                         let members = if extension.member == a { [a, b] } else { [b, a] };
-                        contacts.push(Contact {
-                            members,
-                            needs_overlap: true,
-                        });
+                        contacts.push(Contact { members, needs_overlap: true });
+                    } else if stock.is_some() {
+                        contacts.push(Contact { members: [a, b], needs_overlap: false });
                     }
                 }
             }
@@ -186,6 +183,7 @@ struct Contact {
 struct MatchingContacts {
     members: [u64; 2],
     axis: usize,
+    face_contact: bool,
     pairs: Vec<[u64; 2]>,
 }
 
@@ -228,12 +226,13 @@ impl BenchUpApp {
         self.refresh_contacts(ctx);
         let contacts = self.joinery_dialog.contacts.as_mut().unwrap();
         let model = &self.doc.model;
-        if contacts.matching.as_ref().is_none_or(|m| (m.members, m.axis) != (members, axis)) {
+        let face_contact = self.joinery.settings.kind.supports_face_contact();
+        if contacts.matching.as_ref().is_none_or(|m| (m.members, m.axis, m.face_contact) != (members, axis, face_contact)) {
             let mut pairs = Vec::new();
             if let Some(shape) = rectangular_pair(model, members, axis) {
                 for contact in &contacts.contacts {
                     let [a, b] = contact.members;
-                    if contact.needs_overlap || members == [a, b] || members == [b, a]
+                    if (contact.needs_overlap && !face_contact) || members == [a, b] || members == [b, a]
                         || model.selection_protected(&BTreeSet::from([a, b]))
                     {
                         continue;
@@ -245,7 +244,7 @@ impl BenchUpApp {
                     }
                 }
             }
-            contacts.matching = Some(MatchingContacts { members, axis, pairs });
+            contacts.matching = Some(MatchingContacts { members, axis, face_contact, pairs });
         }
         contacts.matching.as_ref().unwrap().pairs.iter().copied().map(Peer::Create).collect()
     }
@@ -342,9 +341,9 @@ mod tests {
         let ctx = egui::Context::default();
         app.refresh_contacts(&ctx);
         let contacts = &app.joinery_dialog.contacts.as_ref().unwrap().contacts;
-        assert!(contacts.iter().all(|contact| contact.needs_overlap));
         assert_eq!(
-            contacts.iter().map(|contact| contact.members).collect::<BTreeSet<_>>(),
+            contacts.iter().filter(|contact| contact.needs_overlap)
+                .map(|contact| contact.members).collect::<BTreeSet<_>>(),
             BTreeSet::from([
                 [505, 345], [505, 399], // Long divider to handle supports.
                 [559, 505], [612, 505], // Short dividers to long divider.

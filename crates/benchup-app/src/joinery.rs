@@ -234,6 +234,13 @@ struct OrientationEntry {
 }
 
 impl OrientationEntry {
+    fn extension_for(&self, kind: JointKind) -> Option<JoineryExtension> {
+        if kind.supports_face_contact() && self.stock.is_some_and(|stock| stock.has_face_contact()) {
+            return None;
+        }
+        self.extension
+    }
+
     fn update_supported(&mut self, settings: &JointSettings) {
         self.supported = self.stock.map_or_else(Vec::new, |stock| stock.supported_axes(settings));
         self.extended_supported = self.extension.map_or_else(Vec::new, |extension| {
@@ -264,7 +271,8 @@ impl OrientationCache {
             let mut entry = OrientationEntry {
                 source: benchup_core::joinery::BoardSnapshot::new(model, members),
                 stock,
-                extension: stock.is_none().then(|| model.touching_joinery_extension(members)).flatten(),
+                extension: stock.is_none_or(|stock| stock.has_face_contact())
+                    .then(|| model.touching_joinery_extension(members)).flatten(),
                 settings: settings.clone(),
                 supported: Vec::new(),
                 extended_supported: Vec::new(),
@@ -635,7 +643,8 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
     let (stock, supported) = if let Some(extension) = extension {
         (Some(extension.options()), &entry.extended_supported)
     } else {
-        (entry.stock, &entry.supported)
+        let stock = entry.stock.filter(|stock| !stock.has_face_contact() || settings.kind.supports_face_contact());
+        (stock, &entry.supported)
     };
     // A length retained from another joint can exceed this stock's depth.
     // Keep its orientation selectable so the editor measures the right span
@@ -1476,7 +1485,8 @@ impl BenchUpApp {
 
     fn draft_extension(&self, members: [u64; 2]) -> Option<JoineryExtension> {
         if self.joinery.create_overlap && self.joinery_dialog.saved_edit.is_none() {
-            return self.joinery_dialog.orientations.entries.get(&members)?.extension;
+            return self.joinery_dialog.orientations.entries.get(&members)?
+                .extension_for(self.joinery.settings.kind);
         }
         None
     }
@@ -1633,7 +1643,8 @@ impl BenchUpApp {
             palette::group_heading(ui, tr!("joinery.type_heading"), None);
             palette::selector(ui, &mut self.joinery.settings.kind);
             self.joinery_dialog.orientations.supported(&self.doc.model, revision, ordered, &self.joinery.settings);
-            let extension = self.joinery_dialog.orientations.entries[&ordered].extension;
+            let extension = self.joinery_dialog.orientations.entries[&ordered]
+                .extension_for(self.joinery.settings.kind);
             if let Some(extension) = extension {
                 ui.control_checkbox(&mut self.joinery.create_overlap, tr!("joinery.create_overlap"));
                 if self.joinery.create_overlap {
@@ -2425,7 +2436,7 @@ mod tests {
     }
 
     #[test]
-    fn create_overlap_uses_extended_stock_for_every_joint_type() {
+    fn touching_stock_extends_only_for_profiles_that_require_overlap() {
         let (mut app, ctx, members) = fixture();
         let stem = BTreeSet::from([members[1]]);
         app.doc.model.rotate_selection(&stem, DVec3::new(0.25, 0., 0.), DVec3::Z, 90.).unwrap();
@@ -2444,14 +2455,15 @@ mod tests {
             app.joinery.settings = JointSettings { kind, ..Default::default() };
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
             let preview = app.joinery_dialog.preview.as_ref().unwrap();
-            assert_eq!(preview.extension, Some(extension), "{kind:?}");
+            let uses_contact = kind.supports_face_contact();
+            assert_eq!(preview.extension, (!uses_contact).then_some(extension), "{kind:?}");
             assert_eq!(preview.members, ordered);
             assert_eq!(preview.settings.kind, kind);
             let (depth, width) = (preview.settings.depth_axis, preview.settings.width_axis);
-            let stock = extended.prepare_joinery(ordered).unwrap();
+            let mut expected = if uses_contact { original.clone() } else { extended.clone() };
+            let stock = expected.prepare_joinery(ordered).unwrap();
             assert!(stock.supported_axes(&preview.settings).contains(&(depth, width)), "{kind:?}");
 
-            let mut expected = extended.clone();
             expected.add_connection(Connection {
                 members: ordered,
                 entry_face: None,

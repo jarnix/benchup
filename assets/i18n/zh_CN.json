@@ -2743,7 +2743,7 @@
   "joinery.depth_per_board": "每块木板的槽孔深度",
   "joinery.insert_count": "连接件数量",
   "joinery.insert_width": "连接件宽度",
-  "joinery.pocket_layout_note": "槽孔在重叠体积的中间相接。宽度横跨接合处，厚度沿剩余轴。活动连接件是独立零件，不会自动生成。",
+  "joinery.pocket_layout_note": "槽孔深度从接触面或重叠区域的中间开始测量。宽度横跨接合处，厚度沿剩余轴。活动连接件是独立零件，不会自动生成。",
   "joinery.slot_thickness": "槽厚度",
   "sidebar.floating_dimension_input": "浮动尺寸输入框",
   "cli.agent_edit": "智能体编辑",

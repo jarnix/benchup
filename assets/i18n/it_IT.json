@@ -2900,7 +2900,7 @@
   "joinery.depth_per_board": "Profondità della mortasa per tavola",
   "joinery.insert_count": "Numero di inserti",
   "joinery.insert_width": "Larghezza inserto",
-  "joinery.pocket_layout_note": "Le mortase si incontrano al centro del volume condiviso. La larghezza si misura trasversalmente alla giunzione e lo spessore lungo l’asse restante. Gli inserti sono pezzi separati e vanno creati a parte.",
+  "joinery.pocket_layout_note": "La profondità delle mortase si misura dalla faccia di contatto o dal centro della sovrapposizione. La larghezza si misura trasversalmente alla giunzione e lo spessore lungo l’asse restante. Gli inserti sono pezzi separati e vanno creati a parte.",
   "joinery.slot_thickness": "Spessore della scanalatura",
   "start.armchair": "Poltrona",
   "start.armchair_note": "Seduta in rovere, braccioli in noce",

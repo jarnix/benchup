@@ -2895,7 +2895,7 @@
   "joinery.depth_per_board": "Profundidad de mortaja por tabla",
   "joinery.insert_count": "Cantidad de insertos",
   "joinery.insert_width": "Ancho del inserto",
-  "joinery.pocket_layout_note": "Las mortajas se encuentran en el centro del volumen compartido. El ancho se mide a través de la unión y el espesor en el eje restante. Los insertos sueltos son piezas independientes y se crean por separado.",
+  "joinery.pocket_layout_note": "La profundidad de las mortajas se mide desde la cara de contacto o desde el centro de la superposición. El ancho se mide a través de la unión y el espesor en el eje restante. Los insertos sueltos son piezas independientes y se crean por separado.",
   "joinery.slot_thickness": "Espesor de la ranura",
   "projects.keep_my_changes": "Conservar mis cambios",
   "projects.project_changed_on_disk": "Otro programa modificó {name}. Puedes volver a cargar el proyecto y descartar los cambios sin guardar, o conservarlos.",

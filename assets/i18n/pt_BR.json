@@ -2743,7 +2743,7 @@
   "joinery.depth_per_board": "Profundidade da cavidade por peça",
   "joinery.insert_count": "Quantidade de elementos de união",
   "joinery.insert_width": "Largura do elemento de união",
-  "joinery.pocket_layout_note": "As cavidades se encontram no meio do volume compartilhado. A largura percorre a junta; a espessura usa o eixo restante. Os elementos de união soltos são peças separadas e não são gerados.",
+  "joinery.pocket_layout_note": "A profundidade das cavidades é medida a partir da face de contato ou do meio da sobreposição. A largura percorre a junta; a espessura usa o eixo restante. Os elementos de união soltos são peças separadas e não são gerados.",
   "joinery.slot_thickness": "Espessura da ranhura",
   "sidebar.floating_dimension_input": "Caixa de medidas flutuante",
   "cli.agent_edit": "Edição do agente",

@@ -20,6 +20,7 @@ impl JoineryExtension {
             geometry: self.overlap,
             bounds: self.bounds,
             tee: TeeContact::from_bounds(self.overlap, self.bounds),
+            contact_axis: None,
         }
     }
 

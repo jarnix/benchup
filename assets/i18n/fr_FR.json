@@ -2743,7 +2743,7 @@
   "joinery.depth_per_board": "Profondeur de logement par planche",
   "joinery.insert_count": "Nombre d'inserts",
   "joinery.insert_width": "Largeur des inserts",
-  "joinery.pocket_layout_note": "Les logements se rejoignent au milieu du volume commun. La largeur est transversale à l'assemblage ; l'épaisseur suit l'axe restant. Les inserts rapportés sont des pièces séparées et ne sont pas générés.",
+  "joinery.pocket_layout_note": "La profondeur des logements se mesure à partir de la face de contact ou du milieu du chevauchement. La largeur est transversale à l'assemblage ; l'épaisseur suit l'axe restant. Les inserts rapportés sont des pièces séparées et ne sont pas générés.",
   "joinery.slot_thickness": "Épaisseur de la fente",
   "sidebar.floating_dimension_input": "Saisie flottante des cotes",
   "cli.agent_edit": "Modification par l'agent",

@@ -2895,7 +2895,7 @@
   "joinery.depth_per_board": "Chiều sâu lỗ mộng trên mỗi tấm",
   "joinery.insert_count": "Số lượng chi tiết chèn",
   "joinery.insert_width": "Chiều rộng chi tiết chèn",
-  "joinery.pocket_layout_note": "Các lỗ mộng gặp nhau ở giữa phần thể tích chung. Chiều rộng được đo ngang qua mối ghép, còn chiều dày được đo theo trục còn lại. Các chi tiết chèn rời là những bộ phận riêng và cần được tạo riêng.",
+  "joinery.pocket_layout_note": "Chiều sâu của lỗ mộng được đo từ mặt tiếp xúc hoặc từ giữa phần chồng lấn. Chiều rộng được đo ngang qua mối ghép, còn chiều dày được đo theo trục còn lại. Các chi tiết chèn rời là những bộ phận riêng và cần được tạo riêng.",
   "joinery.slot_thickness": "Độ dày rãnh",
   "projects.keep_my_changes": "Giữ các thay đổi của tôi",
   "projects.project_changed_on_disk": "Một chương trình khác đã thay đổi {name}. Bạn có thể tải lại và bỏ các thay đổi chưa lưu hoặc giữ các thay đổi của mình.",
