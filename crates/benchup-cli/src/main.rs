@@ -7,7 +7,7 @@ mod launch;
 mod mcp;
 mod project;
 
-use benchup_tools::{definitions, is_mutating, mcp_tools};
+use benchup_tools::{definitions, is_catalog_tool, is_mutating, mcp_tools};
 use project::Project;
 use serde_json::{Value, json};
 use std::io::{Read, stdin, stdout};
@@ -179,38 +179,46 @@ fn pretty(value: &Value) -> String {
 
 fn tools(args: Args) -> Result<Output, String> {
     // Commands handled by the app are discoverable even without a connection.
-    let mut live_tools = mcp::live_tools().map(|mut tool| {
+    let mut session_tools = mcp::live_tools().map(|mut tool| {
         tool["live_only"] = json!(true);
         tool["changes_model"] = json!(false);
         tool
     });
+    let shared_tools = || mcp_tools().into_iter().map(|mut tool| {
+        if tool["name"].as_str().is_some_and(is_catalog_tool) {
+            tool["live_only"] = json!(true);
+            tool["changes_model"] = json!(false);
+        }
+        tool
+    });
     match args.positional.as_slice() {
         [] if args.flag("--json") => {
-            let mut list = mcp_tools();
-            list.extend(live_tools);
-            Ok(ok(Value::Array(list)))
+            Ok(ok(Value::Array(shared_tools().chain(session_tools).collect())))
         }
         [] if args.flag("--names") => {
             let mut names: Vec<String> = definitions().into_iter().map(|d| d.name).collect();
-            names.extend(live_tools.map(|tool| tool["name"].as_str().unwrap().to_owned()));
+            names.extend(session_tools.map(|tool| tool["name"].as_str().unwrap().to_owned()));
             Ok(ok(json!(names)))
         }
         [] => {
             let mut list: Vec<Value> = definitions()
                 .into_iter()
-                .map(|d| json!({"name": d.name, "changes_model": is_mutating(&d.name), "description": d.description}))
+                .map(|d| {
+                    let mut tool = json!({"name": d.name, "changes_model": is_mutating(&d.name), "description": d.description});
+                    if is_catalog_tool(&d.name) {
+                        tool["live_only"] = json!(true);
+                    }
+                    tool
+                })
                 .collect();
-            list.extend(live_tools.map(|tool| json!({
+            list.extend(session_tools.map(|tool| json!({
                 "name": tool["name"], "changes_model": false, "live_only": true, "description": tool["description"]
             })));
             Ok(ok(Value::Array(list)))
         }
-        [name] => live_tools
+        [name] => session_tools
             .find(|tool| tool["name"] == name.as_str())
-            .or_else(|| {
-                definitions().into_iter().find(|d| &d.name == name)
-                    .map(|d| json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema}))
-            })
+            .or_else(|| shared_tools().find(|tool| tool["name"] == name.as_str()))
             .map(ok)
             .ok_or(format!("unknown tool {name}; run `benchup tools` for the list")),
         _ => Err(USAGE.into()),

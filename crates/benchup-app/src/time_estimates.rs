@@ -230,17 +230,15 @@ impl EstimateCache {
         catalog: &stock_settings::Settings,
     ) -> f64 {
         self.validate(model, selected);
-        let wood: WoodMaterials = catalog
-            .wood
-            .iter()
-            .map(|stock| (stock.id, stock.definition()))
-            .collect();
+        let wood = catalog.wood_definitions();
         if self
             .area
             .as_ref()
             .is_none_or(|(previous, _)| *previous != wood)
         {
-            let area = treatment_areas(model, selected, &wood);
+            let area = treatment_areas(model, selected, |owner, parents| {
+                object_has_wood_material(model, owner, parents, &wood)
+            });
             self.area = Some((wood, area));
         }
         self.area.as_ref().unwrap().1.values().sum()
@@ -333,7 +331,7 @@ fn object_has_wood_material(
 fn treatment_areas(
     model: &Model,
     selected: &BTreeSet<u64>,
-    wood: &WoodMaterials,
+    include: impl Fn(u64, &BTreeMap<u64, u64>) -> bool,
 ) -> std::collections::BTreeMap<u64, f64> {
     let expanded = model.expand_entities(selected);
     let parents: std::collections::BTreeMap<_, _> = model
@@ -348,12 +346,77 @@ fn treatment_areas(
         let Some(owner) = parents.get(&face.id).copied() else {
             continue;
         };
+        if !include(owner, &parents) {
+            continue;
+        }
         let area = model.face_area(face);
-        if object_has_wood_material(model, owner, &parents, wood) && area.is_finite() && area > 0. {
+        if area.is_finite() && area > 0. {
             *areas.entry(owner).or_default() += area;
         }
     }
     areas
+}
+
+/// Live quotes use the project's cutting layout and the device's finishing
+/// defaults for catalog wood. Object recipes override the defaults.
+pub(super) fn agent_costs(
+    model: &Model,
+    selected: &BTreeSet<u64>,
+    catalog: &stock_settings::Settings,
+    layout: crate::cutting_layout::Settings,
+    defaults: &Settings,
+) -> serde_json::Value {
+    use crate::cutting_plan::CuttingPlan;
+    use serde_json::json;
+
+    let code = currency::code(&catalog.currency);
+    let factor = 10_f64.powi(currency::decimals(code) as i32);
+    let money = |amount: f64| {
+        let scaled = amount * factor;
+        if scaled.is_finite() { scaled.round() / factor } else { amount }
+    };
+    let (plan, unassigned) = CuttingPlan::assigned_materials(model, selected, layout);
+    let mut partial = plan.skipped > 0 || unassigned > 0;
+    let mut wood_subtotal = 0.;
+    let wood: Vec<_> = plan.material_requirements(layout).into_iter().map(|row| {
+        let price = catalog.wood_price(row.material_id, &row.material);
+        let amount = price.map(|price| price * row.quantity as f64);
+        wood_subtotal += amount.unwrap_or_default();
+        partial |= price.is_none() || row.excluded > 0;
+        let [thickness_mm, width_mm, length_mm] = row.material.dimensions.map(|size| size as f64 / 10.);
+        json!({
+            "material_id": row.material_id, "name": row.material.name,
+            "thickness_mm": thickness_mm, "width_mm": width_mm, "length_mm": length_mm,
+            "quantity": row.quantity, "excluded_parts": row.excluded,
+            "price_per_piece": price, "amount": amount.map(money),
+        })
+    }).collect();
+    let mut finishing_subtotal = 0.;
+    let default_wood = defaults.any_enabled().then(|| catalog.wood_definitions());
+    let areas = treatment_areas(model, selected, |owner, parents| {
+        model.objects[&owner].surface_treatment_override().is_some()
+            || default_wood.as_ref().is_some_and(|wood| object_has_wood_material(model, owner, parents, wood))
+    });
+    let finishing: Vec<_> = finishing_costs(model, &areas, defaults, &catalog.finishes)
+        .into_iter().map(|cost| {
+            finishing_subtotal += cost.amount.unwrap_or_default();
+            partial |= cost.amount.is_none();
+            json!({
+                "product_id": cost.product_id, "name": cost.name,
+                "containers": cost.containers, "price_per_container": cost.price,
+                "amount": cost.amount.map(money), "issue": cost.issue,
+            })
+        }).collect();
+    let subtotal = wood_subtotal + finishing_subtotal;
+    partial |= !subtotal.is_finite();
+    json!({
+        "available": true, "currency": code, "partial": partial,
+        "wood_subtotal": money(wood_subtotal),
+        "finishing_subtotal": money(finishing_subtotal),
+        "subtotal": money(subtotal),
+        "wood": wood, "finishing": finishing,
+        "unassigned_parts": unassigned, "skipped_parts": plan.skipped,
+    })
 }
 
 fn object_tasks(

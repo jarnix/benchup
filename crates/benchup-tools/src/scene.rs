@@ -324,6 +324,9 @@ pub fn finish_json(model: &Model, id: u64) -> Option<Value> {
             return json!(false);
         }
         let mut out = json!({"coats": s.coats, "minutes_per_m2": s.minutes_per_m2, "drying_hours": s.drying_hours});
+        if let Some(product_id) = s.product_id {
+            out["product_id"] = json!(product_id);
+        }
         if let Some(hours) = s.final_drying_hours {
             out["final_drying_hours"] = json!(hours);
         }

@@ -69,6 +69,60 @@ fn viewport_tools_are_discoverable_and_require_live_mode() {
 }
 
 #[test]
+fn file_recipes_keep_catalog_links_across_rebuilds() {
+    let stock = benchup_core::MaterialId::new_v4();
+    let finish = benchup_core::MaterialId::new_v4();
+    let recipe: String = [
+        json!({"tool": "create_stock_material", "arguments": {
+            "id": stock, "name": "Oak", "thickness_mm": 18, "width_mm": 40, "length_mm": 2500
+        }}),
+        json!({"tool": "create_board", "arguments": board("Rail", [0., 0., 0.], [600., 40., 18.])}),
+        json!({"tool": "set_material", "arguments": {"ids": ["$2.created[0]"], "material_id": "$1.material_id"}}),
+        json!({"tool": "set_finish", "arguments": {"ids": ["$2.created[0]"], "varnish": {"product_id": finish}}}),
+        json!({"tool": "get_estimate"}),
+    ].iter().map(|call| format!("{call}\n")).collect();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = new_project(dir.path());
+        let output = benchup(&["call", &path, "--batch", "-"], Some(&recipe));
+        let result = json_out(&output);
+        assert!(output.status.success(), "{result}");
+        assert_eq!(result["results"][4]["wood"][0]["minimum_stock_pieces"], 1);
+        assert_eq!(result["results"][4]["costs"]["available"], false);
+        assert!(result["results"][4]["costs"]["note"].as_str().unwrap().contains("Price unavailable"));
+        let bytes = std::fs::read(&path).unwrap();
+        let doc = files::decode(&bytes).unwrap();
+        let rail = doc.model.objects.values().find(|object| object.name == "Rail").unwrap();
+        assert_eq!(rail.stock_material_id, Some(stock));
+        assert_eq!(rail.surface_treatment.varnish.product_id, Some(finish));
+
+        let update = json!({"id": stock, "name": "Wrong size", "thickness_mm": 22, "width_mm": 40, "length_mm": 2500});
+        let conflict = benchup(&["call", &path, "create_stock_material", &update.to_string()], None);
+        assert_eq!(conflict.status.code(), Some(1));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn purchasing_catalog_tools_are_live_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = new_project(dir.path());
+    let catalog_tools = ["list_stock_catalog", "set_stock_price", "set_finish_product"];
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let output = benchup(&["mcp", &path], Some(&format!("{list}\n")));
+    let file_tools = json_out(&output);
+    for name in catalog_tools {
+        let schema = json_out(&benchup(&["tools", name], None));
+        assert_eq!(schema["live_only"], true);
+        assert_eq!(schema["changes_model"], false);
+        assert!(file_tools["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["name"] != name));
+        let output = benchup(&["call", &path, name], None);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(json_out(&output)["error"].as_str().unwrap().contains("only available in live mode"));
+    }
+}
+
+#[test]
 fn a_call_edits_the_file_as_one_undo_step() {
     let dir = tempfile::tempdir().unwrap();
     let path = new_project(dir.path());

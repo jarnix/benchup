@@ -108,6 +108,9 @@ const TOOLS: &[(&str, bool)] = &[
     ("get_object", false),
     ("get_selection", false),
     ("list_stock_materials", false),
+    ("list_stock_catalog", false),
+    ("set_stock_price", false),
+    ("set_finish_product", false),
     ("check_model", false),
     ("get_cut_list", false),
     ("get_guide", false),
@@ -160,6 +163,15 @@ pub fn is_mutating(name: &str) -> bool {
 }
 pub fn is_known(name: &str) -> bool {
     TOOLS.iter().any(|(n, _)| *n == name)
+}
+
+/// Device preference changes require live control but do not edit the model.
+pub fn changes_catalog(name: &str) -> bool {
+    matches!(name, "set_stock_price" | "set_finish_product")
+}
+
+pub fn is_catalog_tool(name: &str) -> bool {
+    name == "list_stock_catalog" || changes_catalog(name)
 }
 
 // ---------------------------------------------------------------- schemas
@@ -270,7 +282,16 @@ pub fn openai_tools() -> Vec<Value> {
 pub fn mcp_tools() -> Vec<Value> {
     definitions()
         .into_iter()
-        .map(|d| json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema}))
+        .map(|d| {
+            let mut tool = json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema});
+            if is_catalog_tool(&d.name) {
+                tool["annotations"] = json!({
+                    "readOnlyHint": !changes_catalog(&d.name),
+                    "openWorldHint": false,
+                });
+            }
+            tool
+        })
         .collect()
 }
 
@@ -333,6 +354,33 @@ pub fn definitions() -> Vec<ToolDefinition> {
             &[],
         ),
         def(
+            "list_stock_catalog",
+            "Live only. List the device's wood stock and finishing products with their stable IDs, prices, coverage and catalog currency. Pass a wood ID to set_material and a product ID to set_finish.",
+            json!({}),
+            &[],
+        ),
+        def(
+            "set_stock_price",
+            "Live only. Create or update catalog wood stock and return its material_id. Pass an existing catalog ID to edit it or a project material ID to add pricing to a recipe's stock. For new stock that isn't in the project, provide name and all three dimensions. Omitted fields keep the existing values. Currency, if supplied, sets the entire device catalog's three-letter currency without converting prices. Catalog changes persist in device settings, outside project undo.",
+            json!({"id": {"type": "string", "format": "uuid"}, "name": text(),
+                "thickness_mm": number(), "width_mm": number(), "length_mm": number(),
+                "price_per_piece": {"type": "number", "minimum": 0, "maximum": 1e9},
+                "currency": {"type": "string", "pattern": "^[A-Za-z]{3}$"}}),
+            &["price_per_piece"],
+        ),
+        def(
+            "set_finish_product",
+            "Live only. Create or update a catalog finishing product and return its product_id. Pass id to update an existing product, or a stable UUID to use in file recipes. New products require name. Coverage is square metres per configured container per coat; set it to 0 to clear it. Omitted fields keep existing values. Currency, if supplied, sets the entire device catalog's three-letter currency without converting prices. Catalog changes persist in device settings, outside project undo.",
+            json!({"id": {"type": "string", "format": "uuid"}, "name": text(),
+                "finish_type": {"type": "string", "enum": ["PreStain", "Stain", "Paint", "Varnish", "Primer", "Sealer", "Lacquer", "Oil", "Wax", "Other"], "default": "Stain"},
+                "container_size": {"type": "number", "minimum": 0.001, "maximum": 1e6, "default": 1},
+                "container_unit": {"type": "string", "enum": ["Milliliters", "Liters", "UsFluidOunces", "UsQuarts", "UsGallons", "Grams", "Kilograms"], "default": "Liters"},
+                "price_per_container": {"type": "number", "minimum": 0, "maximum": 1e9},
+                "coverage_m2_per_container": {"type": "number", "minimum": 0},
+                "currency": {"type": "string", "pattern": "^[A-Za-z]{3}$"}}),
+            &["price_per_container"],
+        ),
+        def(
             "check_model",
             "Look for problems before building: boards passing through others or overlapping without a joint, joints that cannot be cut, look reversed or lost a board, thickness that does not match the material, open solids, loose geometry, boards without material. passed is true when there are no errors or warnings (ok only says the check ran). Run it after a change. With only_new, it reports only the problems that the earlier calls of this batch (or session turn) introduced, so a dry-run batch ending with check_model{only_new:true} ignores problems that were already there.",
             json!({"only_new": {"type": "boolean"}}),
@@ -352,15 +400,15 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "create_stock_material",
-            "Add a stock material (sheet or board) to this project and return its id for material_id. Sizes in mm; length runs along the grain.",
-            json!({"name": text(), "thickness_mm": number(), "width_mm": number(), "length_mm": number()}),
+            "Add a stock material (sheet or board) to this project and return its id for material_id. Sizes in mm; length runs along the grain. Supply a stable UUID as id to keep its catalog link across recipe rebuilds. Without id, an existing material with the same name and dimensions is reused when available.",
+            json!({"id": {"type": "string", "format": "uuid"}, "name": text(), "thickness_mm": number(), "width_mm": number(), "length_mm": number()}),
             &["name", "thickness_mm", "width_mm", "length_mm"],
         ),
         def(
             "create_board",
             "Create one rectangular board as a named group. origin_mm is the minimum corner; size_mm is [x, y, z] extents. Prefer this over drawing. Returns the board id in created[0].",
             json!({"name": text(), "origin_mm": vec3(), "size_mm": vec3(),
-                "material_id": {"type": "string", "format": "uuid", "description": "id from list_stock_materials or create_stock_material"},
+                "material_id": {"type": "string", "format": "uuid", "description": "id from list_stock_materials, list_stock_catalog (live), or create_stock_material"},
                 "grain_axis": axis_enum(), "tag": tag_name(false)}),
             &["name", "origin_mm", "size_mm"],
         ),
@@ -421,9 +469,9 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "set_material",
-            "Assign a stock material to objects, or null to clear.",
+            "Assign a project or live catalog stock material to objects, or null to clear. A catalog assignment stores its ID and dimensions in the project for portable cutting lists.",
             json!({"ids": ids(), "material_id": {"type": ["string", "null"], "format": "uuid",
-                "description": "id from list_stock_materials or create_stock_material"}}),
+                "description": "id from list_stock_materials, list_stock_catalog (live), or create_stock_material"}}),
             &["ids", "material_id"],
         ),
         def(
@@ -559,6 +607,7 @@ struct MoveToArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StockArgs {
+    id: Option<MaterialId>,
     name: String,
     thickness_mm: f64,
     width_mm: f64,
@@ -1212,7 +1261,7 @@ fn move_to(model: &mut Model, a: MoveToArgs) -> Res {
     }
     Ok(modified(&set))
 }
-fn create_stock_material(model: &mut Model, env: &mut ToolEnv, a: StockArgs) -> Res {
+fn create_stock_material(model: &mut Model, env: &ToolEnv, a: StockArgs) -> Res {
     let name = checked_name(&a.name)?;
     let mut tenths = [0_u64; 3];
     for (slot, (value, what)) in tenths.iter_mut().zip([
@@ -1229,28 +1278,43 @@ fn create_stock_material(model: &mut Model, env: &mut ToolEnv, a: StockArgs) -> 
         }
         *slot = (value * 10.).round() as u64;
     }
-    if let Some((id, _)) = model
+    let material = StockMaterial {
+        name,
+        dimensions: tenths,
+    };
+    let mut done = Done::default();
+    let id = if let Some(id) = a.id {
+        if id.is_nil() {
+            return Err("id must be a non-nil UUID".into());
+        }
+        if env
+            .catalog
+            .get(&id)
+            .or_else(|| model.stock_materials.get(&id))
+            .is_some_and(|existing| existing != &material)
+        {
+            return Err(fail(
+                format!("material id {id} is already used for a different stock definition"),
+                "Use the existing name and dimensions, or choose another UUID.",
+            ));
+        }
+        id
+    } else if let Some((id, _)) = model
         .stock_materials
         .iter()
         .chain(env.catalog.iter())
-        .find(|(_, m)| m.name == name && m.dimensions == tenths)
+        .find(|(_, existing)| **existing == material)
     {
-        let mut done = Done::default();
         done.extra.insert("material_id".into(), json!(id));
         done.extra.insert(
             "note".into(),
             json!("A material with this name and size already exists; reusing it."),
         );
         return Ok(done);
-    }
-    let id = MaterialId::new_v4();
-    let material = StockMaterial {
-        name,
-        dimensions: tenths,
+    } else {
+        MaterialId::new_v4()
     };
-    model.stock_materials.insert(id, material.clone());
-    env.catalog.insert(id, material);
-    let mut done = Done::default();
+    model.stock_materials.insert(id, material);
     done.extra.insert("material_id".into(), json!(id));
     Ok(done)
 }
@@ -2426,6 +2490,12 @@ fn out_of_range(model: &Model, done: &Done) -> bool {
 /// exactly as it was; a successful one records the turn's `before` snapshot.
 pub fn execute(model: &mut Model, call: &Call, env: &mut ToolEnv) -> ToolOutcome {
     let name = call.name.as_str();
+    if is_catalog_tool(name) {
+        return error_outcome(
+            format!("{name} is only available in live mode"),
+            Some("The purchasing catalog is stored in BenchUp's device settings. Connect to the open app with --live.".into()),
+        );
+    }
     if name == "agent_activity" {
         // Answered by BenchUp itself (live mode only), never by the tool layer.
         return error_outcome(

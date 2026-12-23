@@ -189,6 +189,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(super) fn wood_definitions(
+        &self,
+    ) -> std::collections::BTreeMap<benchup_core::MaterialId, benchup_core::StockMaterial> {
+        self.wood.iter().map(|stock| (stock.id, stock.definition())).collect()
+    }
+
     pub(super) fn wood_color(
         &self,
         id: Option<benchup_core::MaterialId>,
@@ -497,13 +503,7 @@ impl BenchUpApp {
             return;
         }
         self.general_settings.stock.normalize();
-        let catalog = self
-            .general_settings
-            .stock
-            .wood
-            .iter()
-            .map(|stock| (stock.id, stock.definition()))
-            .collect();
+        let catalog = self.general_settings.stock.wood_definitions();
         let mut document_changed = self.doc.model.sync_stock_materials(&catalog);
         self.doc.history.sync_stock_materials(&catalog);
         let mut materials = std::collections::BTreeMap::new();

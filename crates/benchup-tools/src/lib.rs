@@ -28,6 +28,6 @@ pub mod viewport;
 pub const GUIDE: &str = include_str!("../../../docs/agent-guide.md");
 
 pub use ops::{
-    Call, ToolDefinition, ToolEnv, ToolOutcome, definitions, execute, is_known, is_mutating, mcp_tools,
-    openai_tools,
+    Call, ToolDefinition, ToolEnv, ToolOutcome, changes_catalog, definitions, execute, is_catalog_tool,
+    is_known, is_mutating, mcp_tools, openai_tools,
 };

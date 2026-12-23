@@ -1091,8 +1091,9 @@ const LIVE_INSTRUCTIONS: &str = "Edits the BenchUp 3D woodworking project open i
 Begin each task with agent_activity {phase: \"analyzing\"}; use phase: \"preparing\" while planning changes. \
 Always send agent_activity {phase: \"finished\"} after the final check and before your reply, including when stopping after an error. \
 The robot remains visible throughout the task, including pauses between tool calls. \
-Lengths are millimetres, Z is up. Call get_scene first to see the model. Each changing call (and each run_batch) is one undo \
-step labelled \"Agent: …\" in BenchUp's history. Every call starts in the scope the designer is in, so put enter_object and \
+Lengths are millimetres, Z is up. Call get_scene first to see the model. Project edits are one undo step per call or run_batch, \
+labelled \"Agent: …\" in BenchUp's history. Catalog edits persist in device settings outside project history. \
+Every call starts in the scope the designer is in, so put enter_object and \
 the calls that need it in one run_batch. The current selection is what the designer has selected, so \"this\" usually means \
 get_selection. When the designer is in the middle of a tool or has taken control, they are asked to grant access first; a \
 refusal comes back as an error: wait and ask them before retrying. Shared projects keep their read-only state and edit leases. \

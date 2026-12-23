@@ -109,6 +109,17 @@ benchup call --live center_view_on_origin
 
 The same tool names are available over live MCP. Call each tool on its own with no arguments. These commands leave the model, selection and undo history unchanged. `fit_selection_view` uses the designer's current selection and returns `framed: false` if it finds nothing to frame. `center_view_on_origin` keeps the current zoom and orientation.
 
+### Purchasing catalog and costs
+
+```sh
+benchup call --live list_stock_catalog
+benchup call --live set_stock_price '{"name":"Oak rail","thickness_mm":18,"width_mm":40,"length_mm":2500,"price_per_piece":5.60,"currency":"EUR"}'
+benchup call --live set_finish_product '{"name":"Clear varnish","finish_type":"Varnish","container_size":0.75,"price_per_container":18,"coverage_m2_per_container":8}'
+benchup call --live get_estimate
+```
+
+Pass the returned `material_id` to `set_material` and the `product_id` to a stage in `set_finish`. To link a file recipe to the catalog across rebuilds, pass that material UUID as `create_stock_material.id` and keep the finishing UUID in the recipe. The live estimate's `costs` field includes currency, quantities, and subtotals. A partial subtotal covers the entries that could be priced. File-mode estimates report price availability as false.
+
 For **Codex CLI**, also connect its turn-completion notification to BenchUp.
 This clears the robot and activity text when Codex replies, even if the model
 omits `agent_activity {"phase":"finished"}`. With Node 22+ and Python 3.11+:

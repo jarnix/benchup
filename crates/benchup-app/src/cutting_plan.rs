@@ -195,9 +195,17 @@ impl CuttingPlan {
     }
 
     pub(crate) fn project_materials(model: &Model, settings: LayoutSettings) -> (Self, usize) {
+        Self::assigned_materials(model, &BTreeSet::new(), settings)
+    }
+
+    pub(crate) fn assigned_materials(
+        model: &Model,
+        selected: &BTreeSet<u64>,
+        settings: LayoutSettings,
+    ) -> (Self, usize) {
         Self::collect_parts(
             model,
-            &BTreeSet::new(),
+            selected,
             true,
             LayoutSettings { show_joinery: false, ..settings },
         )

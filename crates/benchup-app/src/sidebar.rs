@@ -4823,6 +4823,33 @@ mod preference_tests {
     }
 
     #[test]
+    fn live_catalog_edits_persist_without_a_project_edit() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let (ok, result) = app.run_agent_request("run_batch", &serde_json::json!({"calls": [
+            {"tool": "set_stock_price", "arguments": {
+                "name": "Oak", "thickness_mm": 18, "width_mm": 40, "length_mm": 2500,
+                "price_per_piece": 5.6, "currency": "EUR"
+            }},
+            {"tool": "set_finish_product", "arguments": {
+                "name": "Oil", "finish_type": "Oil", "price_per_container": 15,
+                "coverage_m2_per_container": 10
+            }}
+        ]}), &ctx);
+        assert!(ok, "{result}");
+        assert!(!app.project.modified);
+        assert!(app.doc.model.stock_materials.is_empty());
+        assert_eq!(app.doc.history.position(), 0);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.general_settings.stock, app.general_settings.stock);
+    }
+
+    #[test]
     fn currency_search_saves_immediately_and_restores_without_model_edits() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);

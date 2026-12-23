@@ -156,6 +156,9 @@ fn handle(message: &Value, backend: &mut dyn Backend, client: &mut String) -> Op
         "ping" => ok(json!({})),
         "tools/list" => {
             let mut tools = benchup_tools::mcp_tools();
+            if !backend.is_live() {
+                tools.retain(|tool| !tool["name"].as_str().is_some_and(benchup_tools::is_catalog_tool));
+            }
             tools.push(render_view_tool());
             tools.extend(session_tools());
             if backend.is_live() { tools.extend(live_tools()); }

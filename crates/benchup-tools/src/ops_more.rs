@@ -34,6 +34,7 @@ fn step_schema() -> Value {
         "minutes_per_m2": {"type": "number", "minimum": 0},
         "drying_hours": {"type": "number", "minimum": 0},
         "final_drying_hours": {"type": "number", "minimum": 0},
+        "product_id": {"type": ["string", "null"], "format": "uuid", "description": "ID from list_stock_catalog or set_finish_product. Null clears the link."},
         "tint_rgb": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255}, "minItems": 3, "maxItems": 3},
         "strength": {"type": "integer", "minimum": 0, "maximum": 100},
         "sheen": {"type": "string", "enum": ["matte", "satin", "gloss"]}},
@@ -134,7 +135,7 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "get_estimate",
-            "Estimate time for all boards or the objects in ids, using default allowances, and report wood area, volume and pieces. glue_area_m2 is the wood glue coverage after machining, with matching coverage on both sides counted once.",
+            "Estimate time for all boards or the objects in ids, using default allowances, and report wood area, volume and pieces. glue_area_m2 is the wood glue coverage after machining, with matching coverage on both sides counted once. Live mode also gives wood and finishing costs, catalog currency, and whether the subtotal is partial. File mode reports prices as unavailable.",
             json!({"ids": ids()}),
             &[],
         ),
@@ -1848,6 +1849,8 @@ struct StepArgs {
     minutes_per_m2: Option<f64>,
     drying_hours: Option<f64>,
     final_drying_hours: Option<f64>,
+    #[serde(default, deserialize_with = "finish_product_link")]
+    product_id: Option<Option<MaterialId>>,
     tint_rgb: Option<[u8; 3]>,
     strength: Option<u8>,
     sheen: Option<SheenArg>,
@@ -1864,8 +1867,20 @@ pub(super) struct FinishArgs {
     varnish: Option<StepArgs>,
 }
 
+fn finish_product_link<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<MaterialId>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
 fn apply_step(step: &mut Step, a: &StepArgs, what: &str) -> Result<(), Fail> {
     step.enabled = a.enabled.unwrap_or(true);
+    if let Some(product_id) = a.product_id {
+        if product_id.is_some_and(|id| id.is_nil()) {
+            return Err(format!("{what}.product_id must be a non-nil UUID").into());
+        }
+        step.product_id = product_id;
+    }
     if let Some(coats) = a.coats {
         if !(1..=100).contains(&coats) {
             return Err(fail(
@@ -2197,9 +2212,11 @@ pub(super) fn get_estimate(model: &Model, a: EstimateArgs) -> Res {
             "by_category": {"finishing_work_minutes": round1(finishing_work), "finishing_wait_minutes": round1(finishing_wait),
                 "joinery_work_minutes": round1(joint_work), "router_work_minutes": round1(router_work)}},
         "wood": crate::review::cut_list_for(model, scope.as_ref())["materials"].clone(),
+        "costs": {"available": false, "currency": null, "partial": true,
+            "note": "Price unavailable in file mode. Run get_estimate in live mode to use the device catalog."},
         "note": "BenchUp's default allowances: joints by kind, router 5 min setup per profile plus 1 min per metre, finishing per m² and coat. \
                  The last coat of a stage waits its final drying time. elapsed_hours adds work and drying, as if done one after the other. \
-                 Boards without set_finish use the defaults, which sand and finish nothing. Rates and prices edited in the app are not stored in the project.",
+                 Boards without set_finish use the defaults, which sand and finish nothing.",
     });
     if finished == 0 {
         out["hint"] =
