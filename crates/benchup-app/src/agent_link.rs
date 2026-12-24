@@ -1211,7 +1211,7 @@ impl BenchUpApp {
             || self.gesture.as_ref().is_some_and(|gesture| {
                 !matches!(
                     gesture.kind,
-                    GestureKind::Navigate { .. } | GestureKind::DrawingNavigate | GestureKind::Compass { .. }
+                    GestureKind::Navigate { .. } | GestureKind::Pan | GestureKind::DrawingNavigate | GestureKind::Compass { .. }
                 )
             })
     }

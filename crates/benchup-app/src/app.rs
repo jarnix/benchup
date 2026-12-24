@@ -327,6 +327,8 @@ impl CompassAxis {
 enum GestureKind {
     Compass { pivot: Option<DVec3>, dragged: bool },
     Navigate { pivot: Option<DVec3> },
+    /// Left drag while Space was held.
+    Pan,
     DrawingNavigate,
     Select { additive: bool },
     Line,
@@ -352,6 +354,16 @@ struct GeometryClipboard {
 struct PastePreview {
     clipboard: GeometryClipboard,
     point: DVec3,
+}
+/// Holding Space longer than this without clicking is not a tap.
+const SPACE_TAP_SECONDS: f64 = 0.5;
+
+/// Space held to pan with the left button.
+#[derive(Clone, Copy)]
+struct PanKey {
+    pressed_at: f64,
+    /// A button was pressed while Space was held, so its release is not a tap.
+    used: bool,
 }
 struct Gesture {
     button: egui::PointerButton,
@@ -596,8 +608,11 @@ pub struct BenchUpApp {
     orbit_key_down: bool,
     /// The held V key has moved the camera, so its release is not a tap.
     orbit_key_moved: bool,
-    /// Accepted V transitions, replayed in order with this frame's pointer events.
-    orbit_key_transitions: Vec<egui::Event>,
+    pan_key: Option<PanKey>,
+    /// `pan_key` is held at the pointer event being replayed in the viewport.
+    pan_key_down: bool,
+    /// Accepted V and Space transitions, replayed in order with this frame's pointer events.
+    navigation_key_transitions: Vec<egui::Event>,
     viewport_pointer: Option<Pos2>,
     viewport: Rect,
     touch_zoom: viewports::TouchZoom,
@@ -851,7 +866,9 @@ impl BenchUpApp {
             drawing_orbit_pivot: None,
             orbit_key_down: false,
             orbit_key_moved: false,
-            orbit_key_transitions: Vec::new(),
+            pan_key: None,
+            pan_key_down: false,
+            navigation_key_transitions: Vec::new(),
             viewport_pointer: None,
             viewport: Rect::NOTHING,
             touch_zoom: Default::default(),
@@ -3049,10 +3066,13 @@ impl BenchUpApp {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
-        // Hold-to-orbit ends whenever text entry, a dialog, or Walk owns the
-        // keyboard; it is restored below only when viewport shortcuts apply.
+        // Hold-to-orbit and hold-to-pan end whenever text entry, a dialog, or
+        // Walk owns the keyboard; they are restored below only when viewport
+        // shortcuts apply.
         let orbit_key_was_down = std::mem::take(&mut self.orbit_key_down);
-        self.orbit_key_transitions.clear();
+        let pan_key = self.pan_key.take();
+        self.pan_key_down = false;
+        self.navigation_key_transitions.clear();
         // Track Ctrl through dialogs and shortcut early returns. When modeling
         // input is allowed, replay modifier events from the previous state.
         let pull_modifier_was_down = self.push_pull_modifier_down;
@@ -3290,6 +3310,8 @@ impl BenchUpApp {
             return;
         }
         self.orbit_key_down = orbit_key_was_down && self.general_settings.hold_v_to_orbit;
+        self.pan_key = pan_key.filter(|_| self.general_settings.hold_space_to_pan);
+        self.pan_key_down = self.pan_key.is_some();
         // Track text ownership here, but defer navigation and tap actions until
         // the viewport replays the corresponding pointer/key event sequence.
         let mut orbit_key_down = self.orbit_key_down;
@@ -3335,6 +3357,9 @@ impl BenchUpApp {
                     )
             }
             _ => false,
+        });
+        let space_pressed = events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: Key::Space, pressed: true, .. })
         });
         self.push_pull_modifier_down = pull_modifier_was_down;
         for event in events {
@@ -3382,7 +3407,7 @@ impl BenchUpApp {
                     ..
                 } if self.orbit_key_available(modifiers) => {
                     orbit_key_down = true;
-                    self.orbit_key_transitions.push(event);
+                    self.navigation_key_transitions.push(event);
                 }
                 egui::Event::Key {
                     key: Key::V,
@@ -3390,10 +3415,49 @@ impl BenchUpApp {
                     ..
                 } if orbit_key_down => {
                     orbit_key_down = false;
-                    self.orbit_key_transitions.push(event);
+                    self.navigation_key_transitions.push(event);
                 }
                 // The held orbit key must not type into a pending dimension.
                 egui::Event::Text(text) if orbit_key_down && text.eq_ignore_ascii_case("v") => {}
+                egui::Event::Key {
+                    key: Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if self.pan_key_available(modifiers) => {
+                    self.pan_key = Some(PanKey {
+                        pressed_at: ctx.input(|i| i.time),
+                        used: self.panning(),
+                    });
+                    self.navigation_key_transitions.push(event);
+                }
+                egui::Event::Key {
+                    key: Key::Space,
+                    pressed: false,
+                    ..
+                } => {
+                    if let Some(pan_key) = self.pan_key.take() {
+                        self.navigation_key_transitions.push(event);
+                        // Decide taps here rather than in the viewport, which
+                        // ignores input while a view animates.
+                        let held = ctx.input(|i| i.time) - pan_key.pressed_at;
+                        if !pan_key.used && held <= SPACE_TAP_SECONDS {
+                            self.tap_navigation_key(Key::Space, ctx);
+                        }
+                    }
+                }
+                egui::Event::PointerButton { pressed: true, .. } => {
+                    if let Some(pan_key) = &mut self.pan_key {
+                        pan_key.used = true;
+                    }
+                }
+                // Space's key event decides between a tap and a pan. Its text may
+                // come first, and repeats while the key is held.
+                egui::Event::Text(text)
+                    if text == " "
+                        && (space_pressed || self.pan_key.is_some())
+                        && !self.dimension_has_typed_value() => {}
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -3519,8 +3583,8 @@ impl BenchUpApp {
                     }
                 }
                 egui::Event::Text(text) if self.precision_available() => {
-                    // Some backends deliver Space as text before its key event,
-                    // or as text alone. Do not seed an empty dimension with it.
+                    // Some backends deliver Space as text alone. Do not seed an
+                    // empty dimension with it.
                     if text == " " && !self.dimension_has_typed_value() {
                         self.set_tool(Tool::Select);
                         continue;
@@ -3554,6 +3618,10 @@ impl BenchUpApp {
             }
         }
         self.push_pull_modifier_down = ctx.input(|i| i.modifiers.ctrl);
+        // The release is missing when another window took it.
+        if !ctx.input(|i| i.key_down(Key::Space)) {
+            self.pan_key = None;
+        }
     }
 
     /// Plain V, or Shift + V for panning, starts hold-to-orbit. Command
@@ -3562,6 +3630,25 @@ impl BenchUpApp {
         self.general_settings.hold_v_to_orbit
             && !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt)
             && !(self.precision_available() && !self.length_input.is_empty())
+    }
+
+    /// Space pans with the left button from any tool. During another drag it
+    /// keeps its own shortcut, and it belongs to a dimension being typed.
+    fn pan_key_available(&self, modifiers: egui::Modifiers) -> bool {
+        self.general_settings.hold_space_to_pan
+            && !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt)
+            && (self.gesture.is_none() || self.panning())
+            && !(self.precision_available() && self.dimension_has_typed_value())
+    }
+
+    /// A tapped navigation key keeps its own shortcut, with the same precedence
+    /// as ordinary keys: a tool first, then the volume toggle.
+    fn tap_navigation_key(&mut self, key: Key, ctx: &egui::Context) {
+        if let Some(tool) = self.general_settings.tool_for_key(key) {
+            self.set_tool(tool);
+        } else if self.general_settings.volume.hotkey() == Some(key) {
+            self.toggle_printer_volume(ctx);
+        }
     }
 
     fn icon_button(
@@ -4626,7 +4713,9 @@ impl BenchUpApp {
         if let Some(status) = self.shared_status(ctx.input(|i| i.time)) {
             return status.into();
         }
-        let message = if orbit_key {
+        let message = if self.pan_key_down || self.panning() {
+            tr!("app.hold_space_pan_status")
+        } else if orbit_key {
             tr!("app.hold_v_orbit_status")
         } else if drawing_orbit {
             tr!("app.move_the_cursor_to_orbit_hold_shift_to")
@@ -6286,12 +6375,20 @@ impl BenchUpApp {
         (lo + hi) * 0.5
     }
 
+    /// Space + left drag is moving the view.
+    fn panning(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| matches!(g.kind, GestureKind::Pan))
+    }
+
     fn navigating(&self) -> bool {
         self.drawing_orbit_down
+            || self.pan_key_down
             || self.gesture.as_ref().is_some_and(|g| {
                 matches!(
                     g.kind,
-                    GestureKind::Navigate { .. } | GestureKind::Compass { dragged: true, .. }
+                    GestureKind::Navigate { .. }
+                        | GestureKind::Pan
+                        | GestureKind::Compass { dragged: true, .. }
                 )
             })
     }
@@ -6318,6 +6415,7 @@ impl BenchUpApp {
                     && !matches!(
                         gesture.kind,
                         GestureKind::Navigate { .. }
+                            | GestureKind::Pan
                             | GestureKind::Compass { .. }
                             | GestureKind::Freehand { .. }
                             | GestureKind::DrawingNavigate
@@ -6545,35 +6643,34 @@ impl BenchUpApp {
         // cannot turn one pending pointer position into hundreds of snap queries.
         // Match the accepted key events themselves: UI controls may consume
         // other events between keyboard handling and viewport replay.
-        let mut orbit_key_transitions = std::mem::take(&mut self.orbit_key_transitions);
+        let mut navigation_key_transitions = std::mem::take(&mut self.navigation_key_transitions);
         let mut events = events
             .into_iter()
             .filter(|event| !matches!(event, egui::Event::MouseMoved(_)))
             .peekable();
         while let Some(event) = events.next() {
             if let egui::Event::Key {
-                key: Key::V,
+                key: key @ (Key::V | Key::Space),
                 pressed,
                 modifiers,
                 ..
             } = &event
-                && let Some(index) = orbit_key_transitions
+                && let Some(index) = navigation_key_transitions
                     .iter()
                     .position(|key_event| key_event == &event)
             {
-                orbit_key_transitions.drain(..=index);
+                navigation_key_transitions.drain(..=index);
+                if *key == Key::Space {
+                    self.pan_key_down = *pressed;
+                    refresh_pointer = true;
+                    continue;
+                }
                 let was_down = self.orbit_key_down;
                 self.orbit_key_down = *pressed;
                 if *pressed {
                     self.orbit_key_moved = false;
                 } else if was_down && !self.orbit_key_moved {
-                    // A tap keeps V's own shortcut, with the same precedence as
-                    // ordinary keys: a tool first, then the volume toggle.
-                    if let Some(tool) = self.general_settings.tool_for_key(Key::V) {
-                        self.set_tool(tool);
-                    } else if self.general_settings.volume.hotkey() == Some(Key::V) {
-                        self.toggle_printer_volume(ctx);
-                    }
+                    self.tap_navigation_key(Key::V, ctx);
                 }
                 refresh_pointer = true;
                 self.update_drawing_orbit(*modifiers);
@@ -6629,7 +6726,7 @@ impl BenchUpApp {
                         }
                         continue;
                     }
-                    if self.tool == Tool::Orbit && self.setting_orbit_focus {
+                    if self.tool == Tool::Orbit && self.setting_orbit_focus && !self.pan_key_down {
                         if button == egui::PointerButton::Primary {
                             self.prepare_picking();
                             if let Some(snap) = self.infer_snap(pos, None, None, false) {
@@ -6677,7 +6774,12 @@ impl BenchUpApp {
                     if self.gesture.is_some() {
                         continue;
                     }
-                    let kind = if button == egui::PointerButton::Middle
+                    let kind = if self.pan_key_down && button == egui::PointerButton::Primary {
+                        self.selection_click = None;
+                        self.hover = None;
+                        self.flip_hover = None;
+                        GestureKind::Pan
+                    } else if button == egui::PointerButton::Middle
                         || (button == egui::PointerButton::Primary && self.tool == Tool::Orbit)
                     {
                         self.hover = None;
@@ -6767,7 +6869,9 @@ impl BenchUpApp {
                     let mouse_navigation = self.gesture.as_ref().is_some_and(|gesture| {
                         matches!(
                             gesture.kind,
-                            GestureKind::Navigate { .. } | GestureKind::Compass { .. }
+                            GestureKind::Navigate { .. }
+                                | GestureKind::Pan
+                                | GestureKind::Compass { .. }
                         )
                     });
                     // Modifier navigation follows hover motion as well as drags.
@@ -6796,6 +6900,10 @@ impl BenchUpApp {
                                     pivot,
                                     Some(gesture.button),
                                 );
+                            }
+                            GestureKind::Pan => {
+                                self.pan_viewport(dv(pos - gesture.last));
+                                self.camera_changed(ctx);
                             }
                             GestureKind::Erase { ids } => {
                                 ids.extend(self.sweep_erase(gesture.last, pos));
@@ -6831,6 +6939,7 @@ impl BenchUpApp {
                         match gesture.kind {
                             GestureKind::Compass { .. }
                             | GestureKind::Navigate { .. }
+                            | GestureKind::Pan
                             | GestureKind::DrawingNavigate => {}
                             GestureKind::Select { additive } => {
                                 let dragged = gesture.start.distance(pos) > 4.;
@@ -7034,6 +7143,7 @@ impl BenchUpApp {
         if self.orbit_key_down && !ctx.input(|i| i.key_down(Key::V)) {
             self.orbit_key_down = false;
         }
+        self.pan_key_down = self.pan_key.is_some();
         self.update_drawing_orbit(ctx.input(|i| i.modifiers));
         // Menus and other overlays can cover the viewport without pointer motion.
         let over_compass = ctx
@@ -7073,6 +7183,10 @@ impl BenchUpApp {
         if self.orbit_key_down && self.drawing_orbit_down {
             return;
         }
+        if self.panning() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            return;
+        }
         if self.tool == Tool::Walk && self.walk.person.is_some() {
             if response.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -7098,6 +7212,10 @@ impl BenchUpApp {
                 .as_ref()
                 .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Compass { .. }))
         {
+            return;
+        }
+        if self.pan_key_down {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
             return;
         }
         if self.tool == Tool::Orbit && self.setting_orbit_focus && !self.navigating() {
