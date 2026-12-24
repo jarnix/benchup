@@ -29,7 +29,10 @@ type WoodMaterials =
 
 #[path = "estimate_dashboard.rs"]
 mod dashboard;
-pub(super) use dashboard::{BreakdownCategory, OperationAllowances, Pricing, QuoteOptions, QuoteRender};
+pub(super) use dashboard::{
+    BreakdownCategory, EstimateSettings, OperationAllowances, Pricing, QuoteOptions, QuoteRender,
+    agent_breakdown,
+};
 
 pub(super) use benchup_core::surface_treatment::{Duration, Settings, Step};
 
@@ -203,6 +206,8 @@ pub(super) struct EstimateCache {
     )>,
     #[cfg(test)]
     material_recomputations: usize,
+    /// Set for one report on a model that cannot change meanwhile.
+    single_use: bool,
 }
 
 struct MaterialEstimate {
@@ -211,7 +216,16 @@ struct MaterialEstimate {
 }
 
 impl EstimateCache {
+    /// For a single report, such as an agent's estimate. It keeps no copy of
+    /// the model to compare later reads against.
+    fn single_use() -> Self {
+        Self { single_use: true, ..Self::default() }
+    }
+
     fn validate(&mut self, model: &Model, selected: &BTreeSet<u64>) {
+        if self.single_use {
+            return;
+        }
         let model_changed = self.source.as_ref().is_none_or(|(source, _)| source != model);
         if model_changed {
             self.glue_area = None;

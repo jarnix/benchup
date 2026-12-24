@@ -154,6 +154,8 @@ mod web_viewport_benchmark;
 
 #[path = "agent_catalog.rs"]
 mod agent_catalog;
+#[path = "agent_workshop.rs"]
+mod agent_workshop;
 #[path = "agent_link.rs"]
 mod agent_link;
 #[path = "credentials.rs"]

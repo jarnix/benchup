@@ -7,8 +7,8 @@ const QUOTE_PAPER: Color32 = crate::theme::PAPER;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(in crate::app) struct QuoteOptions {
-    single: bool,
-    image: bool,
+    pub(super) single: bool,
+    pub(super) image: bool,
 }
 impl Default for QuoteOptions {
     fn default() -> Self {
