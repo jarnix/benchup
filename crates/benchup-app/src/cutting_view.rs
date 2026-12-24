@@ -529,6 +529,9 @@ fn swatch(ui: &mut egui::Ui, color: Color32) {
     ui.painter().rect_filled(rect, 2., color);
 }
 
+/// Wider than the hover outline of the same color.
+const SELECTED_PIECE_WIDTH: f32 = 3.;
+
 fn draw_sheet(
     ui: &mut egui::Ui,
     stock: &cutting_layout::Stock,
@@ -637,12 +640,13 @@ fn draw_sheet(
             );
         }
     }
-    // Outlines go on top so neighbouring pieces do not cover them.
+    // Outlines go on top so neighbouring pieces do not cover them. They use the
+    // ink that reads on this material, because green marks reusable offcuts.
     for piece in outlines {
         painter.rect_stroke(
             piece,
             0.,
-            Stroke::new(2., colors.green),
+            Stroke::new(SELECTED_PIECE_WIDTH, ink),
             egui::StrokeKind::Inside,
         );
     }
