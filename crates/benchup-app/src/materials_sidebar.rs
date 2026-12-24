@@ -238,7 +238,7 @@ fn missing_materials_warning(ui: &mut egui::Ui) -> egui::Response {
                 ui.add(
                     egui::Label::new(
                         RichText::new(tr!("design.materials_missing_from_settings"))
-                            .strong()
+                            .semibold()
                             .color(text),
                     )
                     .wrap(),
@@ -336,7 +336,7 @@ fn field(
         if column == 0 {
             ui.text_label(
                 RichText::new(label)
-                    .size(13.)
+                    .size(text_size::BODY)
                     .color(PartsTextColors::for_ui(ui).muted),
             );
         } else {
@@ -704,7 +704,7 @@ impl BenchUpApp {
                                 .painter()
                                 .layout_no_wrap(
                                     badge.into(),
-                                    FontId::proportional(10.),
+                                    FontId::proportional(text_size::TINY),
                                     colors.paper,
                                 )
                                 .size()
@@ -716,7 +716,7 @@ impl BenchUpApp {
                             ui.allocate_ui_with_layout(
                                 egui::vec2(name_width, 16.),
                                 egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| compact_label(ui, RichText::new(name).size(13.)),
+                                |ui| compact_label(ui, RichText::new(name).size(text_size::BODY)),
                             );
                             egui::Frame::NONE
                                 .fill(colors.accent)
@@ -724,17 +724,19 @@ impl BenchUpApp {
                                 .inner_margin(egui::Margin::symmetric(5, 0))
                                 .show(ui, |ui| {
                                     ui.text_label(
-                                        RichText::new(badge).size(10.).color(colors.paper),
+                                        RichText::new(badge)
+                                            .size(text_size::TINY)
+                                            .color(colors.paper),
                                     );
                                 });
                         } else {
-                            compact_label(ui, RichText::new(name).size(13.));
+                            compact_label(ui, RichText::new(name).size(text_size::BODY));
                         }
                     });
                     compact_label(
                         ui,
                         RichText::new(stock_description(material, &self.general_settings.stock))
-                            .size(11.)
+                            .size(text_size::SMALL)
                             .color(secondary),
                     );
                 }
@@ -744,15 +746,20 @@ impl BenchUpApp {
                         compact_label(
                             ui,
                             RichText::new(tr!("design.part_count", count = material.usage.parts))
-                                .strong()
-                                .size(13.),
+                                .semibold()
+                                .size(text_size::BODY),
                         );
                         let amount = if material.usage.parts == 0 {
                             tr!("design.unused").into()
                         } else {
                             material_quantity(material)
                         };
-                        compact_label(ui, RichText::new(amount).size(12.).color(secondary));
+                        compact_label(
+                            ui,
+                            RichText::new(amount)
+                                .size(text_size::SECONDARY)
+                                .color(secondary),
+                        );
                     });
                 }
             });
@@ -820,7 +827,7 @@ impl BenchUpApp {
         let colors = PartsTextColors::for_ui(ui);
         ui.text_label(
             RichText::new(tr!("design.including_waste"))
-                .size(11.)
+                .size(text_size::SMALL)
                 .color(colors.muted),
         );
         let total: f64 = rows.values().map(|row| row.usage.cost).sum();
@@ -864,7 +871,8 @@ impl BenchUpApp {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                         compact_label(
                             ui,
-                            RichText::new(format!("{} · {cost}", material_quantity(row))).strong(),
+                            RichText::new(format!("{} · {cost}", material_quantity(row)))
+                                .semibold(),
                         );
                     });
                 }
@@ -889,7 +897,7 @@ impl BenchUpApp {
                     "design.unassigned_parts",
                     count = self.materials_cache.unassigned
                 ))
-                .size(12.)
+                .size(text_size::SECONDARY)
                 .color(accent),
             );
         }
@@ -899,7 +907,7 @@ impl BenchUpApp {
                     "time_estimates.assigned_items_omitted",
                     count = self.materials_cache.skipped
                 ))
-                .size(12.)
+                .size(text_size::SECONDARY)
                 .color(accent),
             );
         }
@@ -908,7 +916,7 @@ impl BenchUpApp {
                 RichText::new(tr!(
                     "time_estimates.some_cuts_need_larger_stock_their_cost_is"
                 ))
-                .size(12.)
+                .size(text_size::SECONDARY)
                 .color(accent),
             );
         }
@@ -918,7 +926,7 @@ impl BenchUpApp {
                     "time_estimates.stock_pieces_without_price",
                     count = unpriced
                 ))
-                .size(12.)
+                .size(text_size::SECONDARY)
                 .color(accent),
             );
         }
@@ -1093,9 +1101,11 @@ impl BenchUpApp {
                             let selected = treatments
                                 .iter()
                                 .all(|settings| grit_enabled(settings, grit));
-                            let button = egui::Button::new(RichText::new(grit.to_string()).size(12.))
-                                .selected(selected)
-                                .min_size(egui::vec2(if grit < 100 { 36. } else { 42. }, 26.));
+                            let button = egui::Button::new(
+                                RichText::new(grit.to_string()).size(text_size::SECONDARY),
+                            )
+                            .selected(selected)
+                            .min_size(egui::vec2(if grit < 100 { 36. } else { 42. }, 26.));
                             let response = ui.add(button);
                             response.widget_info(|| {
                                 egui::WidgetInfo::selected(

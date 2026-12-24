@@ -344,13 +344,8 @@ impl BenchUpApp {
                 return;
             }
             let input_id = ui.make_persistent_id(("cut_allowance_input", id, current));
-            input = selection_toolbar::dimension_field(
-                ui,
-                input_id,
-                &display,
-                editable,
-                None,
-                |ui, edit| {
+            input =
+                selection_toolbar::dimension_field(ui, input_id, &display, editable, |ui, edit| {
                     ui.add(edit.desired_width(ui.available_width()))
                         .accessible_name(label)
                         .on_hover_text(hint)

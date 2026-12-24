@@ -1131,7 +1131,7 @@ impl Outliner<'_> {
                     let dimensions = measurement.map(|value| {
                         egui::WidgetText::from(
                             RichText::new(value)
-                                .size(12.)
+                                .size(text_size::SECONDARY)
                                 .color(dim_color),
                         )
                         .into_galley(
@@ -1520,17 +1520,18 @@ impl Outliner<'_> {
             let faint = PartsTextColors::for_ui(ui).faint;
             let heading = if self.grouping != PartsGrouping::Shape {
                 RichText::new(label)
-                    .font(crate::theme::sidebar_title_font(ui.style()))
-                    .variation(b"wght", 700.)
-                    .color(faint)
+                    .semibold()
+                    .color(crate::theme::ControlPalette::for_ui(ui).muted)
             } else {
-                RichText::new(label.to_uppercase())
-                    .size(11.)
-                    .strong()
-                    .color(faint)
+                section_label(ui, label)
             };
             ui.add(egui::Label::new(heading).truncate());
-            ui.label(RichText::new(count.to_string()).size(11.).color(faint));
+            ui.label(
+                RichText::new(count.to_string())
+                    .size(text_size::SMALL)
+                    .medium()
+                    .color(faint),
+            );
         });
         let id = ui.make_persistent_id(&key);
         let header = heading.response.rect;
@@ -3058,7 +3059,7 @@ fn component_library_row(
         egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), width, style)
     };
     let action = text(
-        RichText::new(tr!("sidebar.place_instance")).strong(),
+        RichText::new(tr!("sidebar.place_instance")).semibold(),
         egui::TextStyle::Small,
         rect.width() * 0.3,
     );
@@ -3068,7 +3069,11 @@ fn component_library_row(
     );
     let x = rect.left() + 46.;
     let name_width = (action_rect.left() - x - 8.).max(0.);
-    let title = text(RichText::new(name).strong(), egui::TextStyle::Body, name_width);
+    let title = text(
+        RichText::new(name).semibold(),
+        egui::TextStyle::Body,
+        name_width,
+    );
     let truncated = title.elided;
     let detail = text(RichText::new(instances), egui::TextStyle::Small, name_width);
     let y = center.y - (title.size().y + detail.size().y + 2.) * 0.5;
@@ -3154,7 +3159,11 @@ impl BenchUpApp {
     fn component_library(&mut self, ui: &mut egui::Ui, list_height: f32, focus_search: bool) {
         const SCROLL_KEY: &str = "parts/component_library";
         let colors = crate::theme::ControlPalette::for_ui(ui);
-        ui.text_label(RichText::new(tr!("outliner.place_component")).size(18.).strong());
+        ui.text_label(
+            RichText::new(tr!("outliner.place_component"))
+                .size(text_size::TITLE)
+                .semibold(),
+        );
 
         let mut definitions = BTreeMap::new();
         for object in self.doc.model.objects.values() {
@@ -3473,7 +3482,11 @@ impl BenchUpApp {
             ));
             let colors = Palette::for_ui(ui);
             let label = tr!("outliner.drag_move_objects", count = payload.ids.len());
-            let text = painter.layout_no_wrap(label, FontId::proportional(12.), colors.ink);
+            let text = painter.layout_no_wrap(
+                label,
+                FontId::proportional(text_size::SECONDARY),
+                colors.ink,
+            );
             let rect = Rect::from_min_size(
                 pointer + egui::vec2(16., 16.),
                 text.size() + egui::vec2(16., 10.),

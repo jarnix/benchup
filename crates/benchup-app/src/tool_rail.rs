@@ -296,8 +296,12 @@ impl BenchUpApp {
             let palette = Palette::for_ui(ui);
             (palette.paper, palette.ink, Stroke::new(1., palette.border))
         };
-        let mut job =
-            egui::text::LayoutJob::simple(message.into_owned(), FontId::proportional(12.), ink, width);
+        let mut job = egui::text::LayoutJob::simple(
+            message.into_owned(),
+            FontId::proportional(text_size::SECONDARY),
+            ink,
+            width,
+        );
         job.wrap.max_rows = 3;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
         let size = galley.size() + egui::vec2(24., 10.) + Vec2::splat(2. * border.width);
@@ -994,7 +998,12 @@ fn paint_rail_button(
     color: Color32,
     icon: impl FnOnce(&egui::Painter, Rect),
 ) {
-    let mut job = tool_label_layout(label, shortcut, FontId::proportional(11.), color);
+    let mut job = tool_label_layout(
+        label,
+        shortcut,
+        FontId::proportional(text_size::SMALL),
+        color,
+    );
     job.halign = egui::Align::Center;
     job.wrap.max_width = BUTTON_SIZE.x - 6.;
     job.wrap.max_rows = 2;

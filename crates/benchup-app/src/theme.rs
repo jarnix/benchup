@@ -27,20 +27,71 @@ pub(crate) fn warning_colors(dark: bool) -> (Color32, Color32) {
 }
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
-const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
-pub(crate) const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
-const ROBOTO_FONT: &str = "benchup.roboto";
 
-pub fn project_title_font() -> FontFamily {
-    FontFamily::Name(PROJECT_TITLE_FONT.into())
+/// The interface type scale, in points. PDF pages, printed drawings and text
+/// placed in the model keep their own sizes.
+pub(crate) mod text_size {
+    /// Badges and initials inside small shapes.
+    pub(crate) const TINY: f32 = 10.;
+    /// Uppercase labels, units, captions and secondary lines in dense rows.
+    pub(crate) const SMALL: f32 = 11.;
+    /// Supporting text beside body text.
+    pub(crate) const SECONDARY: f32 = 12.;
+    pub(crate) const BODY: f32 = 13.;
+    /// Card and group titles, and the project name.
+    pub(crate) const SUBTITLE: f32 = 15.;
+    /// Measurements that are edited in place.
+    pub(crate) const VALUE: f32 = 16.;
+    /// Page, dialog and selection titles.
+    pub(crate) const TITLE: f32 = 18.;
+    /// Headline numbers in reports.
+    pub(crate) const FIGURE: f32 = 22.;
+    pub(crate) const HEADING: f32 = 26.;
+    pub(crate) const DISPLAY: f32 = 42.;
 }
 
-pub(crate) fn sidebar_title_font(style: &egui::Style) -> FontId {
-    style
-        .text_styles
-        .get(&TextStyle::Name(SIDEBAR_TITLE_FONT.into()))
-        .cloned()
-        .unwrap_or_else(|| TextStyle::Button.resolve(style))
+const INTER_MEDIUM: &str = "benchup.inter.medium";
+const INTER_SEMIBOLD: &str = "benchup.inter.semibold";
+const MEDIUM_WEIGHT: f32 = 500.;
+const SEMIBOLD_WEIGHT: f32 = 600.;
+
+/// Weight 500 for text that is painted with a `FontId`.
+pub(crate) fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(INTER_MEDIUM.into()))
+}
+
+/// Weight 600 for text that is painted with a `FontId`.
+pub(crate) fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(INTER_SEMIBOLD.into()))
+}
+
+/// Font weights for rich text. egui's `strong()` only changes the color.
+pub(crate) trait TextWeight {
+    fn medium(self) -> Self;
+    fn semibold(self) -> Self;
+}
+
+impl TextWeight for egui::RichText {
+    fn medium(self) -> Self {
+        self.variation(b"wght", MEDIUM_WEIGHT)
+    }
+
+    fn semibold(self) -> Self {
+        self.variation(b"wght", SEMIBOLD_WEIGHT)
+    }
+}
+
+pub(crate) fn semibold_text(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).size(size).semibold()
+}
+
+/// The small uppercase label above a group of rows, controls or columns.
+pub(crate) fn section_label(ui: &egui::Ui, text: &str) -> egui::RichText {
+    egui::RichText::new(text.to_uppercase())
+        .size(text_size::SMALL)
+        .semibold()
+        .extra_letter_spacing(0.06 * text_size::SMALL)
+        .color(ControlPalette::for_ui(ui).muted)
 }
 
 // UI colors are independent of the colors used for model geometry and inference.
@@ -542,40 +593,53 @@ impl FacePalette {
 }
 
 const CJK_FONT: &str = "benchup.chinese";
+const INTER_FONT: &str = "benchup.inter";
+const ROBOTO_FONT: &str = "benchup.roboto";
 
 fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        PROJECT_TITLE_FONT.into(),
-        egui::FontData::from_static(include_bytes!(
-            "../../../assets/fonts/NotoSansDisplay-ExtraBold.ttf"
-        ))
-        .into(),
-    );
+    // Inter replaces egui's text fonts. Its symbol fonts remain as fallbacks.
+    let mut fallback = fonts.families[&FontFamily::Proportional].clone();
+    fallback.retain(|font| font != "Ubuntu-Light");
+    for unused in ["Ubuntu-Light", "Hack"] {
+        fonts.font_data.remove(unused);
+    }
+    if let Some(font) = crate::fonts::cjk() {
+        fonts.font_data.insert(CJK_FONT.into(), font.clone().into());
+        fallback.push(CJK_FONT.into());
+    }
+    // PDF exports embed Roboto, so it also covers Greek and Cyrillic names here.
     fonts.font_data.insert(
         ROBOTO_FONT.into(),
         egui::FontData::from_static(crate::fonts::ROBOTO).into(),
     );
-    let cjk = crate::fonts::cjk();
-    if let Some(font) = cjk {
-        fonts.font_data.insert(CJK_FONT.into(), font.clone().into());
-    }
-    for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        let fallback = fonts.families.entry(family).or_default();
-        if cjk.is_some() {
-            fallback.push(CJK_FONT.into());
+    fallback.push(ROBOTO_FONT.into());
+
+    for (font, weight, families) in [
+        // The default digits are tabular, so measurements need no other face.
+        (
+            INTER_FONT,
+            None,
+            vec![FontFamily::Proportional, FontFamily::Monospace],
+        ),
+        (INTER_MEDIUM, Some(MEDIUM_WEIGHT), vec![medium(0.).family]),
+        (
+            INTER_SEMIBOLD,
+            Some(SEMIBOLD_WEIGHT),
+            vec![semibold(0.).family],
+        ),
+    ] {
+        let mut data = egui::FontData::from_static(crate::fonts::INTER);
+        if let Some(weight) = weight {
+            data.tweak.coords.push(b"wght", weight);
         }
-        fallback.push(ROBOTO_FONT.into());
+        fonts.font_data.insert(font.into(), data.into());
+        for family in families {
+            let mut faces = fallback.clone();
+            faces.insert(0, font.into());
+            fonts.families.insert(family, faces);
+        }
     }
-    let mut title_fonts = fonts.families[&FontFamily::Proportional].clone();
-    title_fonts.insert(0, PROJECT_TITLE_FONT.into());
-    fonts.families.insert(project_title_font(), title_fonts);
-    let mut sidebar_fonts = fonts.families[&FontFamily::Proportional].clone();
-    sidebar_fonts.retain(|font| font != ROBOTO_FONT);
-    sidebar_fonts.insert(0, ROBOTO_FONT.into());
-    fonts
-        .families
-        .insert(FontFamily::Name(SIDEBAR_TITLE_FONT.into()), sidebar_fonts);
     fonts
 }
 
@@ -618,8 +682,12 @@ fn install_cjk_font_provider(ctx: &egui::Context) {
     }));
 }
 
-pub fn apply(ctx: &egui::Context) {
+pub(crate) fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
+}
+
+pub fn apply(ctx: &egui::Context) {
+    install_fonts(ctx);
     #[cfg(target_arch = "wasm32")]
     if !crate::fonts::cjk_is_full() {
         install_cjk_font_provider(ctx);
@@ -699,27 +767,19 @@ fn style(dark: bool) -> egui::Style {
     style.spacing.button_padding = egui::vec2(10., 5.);
     style.spacing.interact_size = egui::vec2(32., 32.);
     style.spacing.icon_spacing = 6.;
-    style
-        .text_styles
-        .insert(TextStyle::Body, FontId::new(13., FontFamily::Proportional));
-    style.text_styles.insert(
-        TextStyle::Button,
-        FontId::new(13., FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        TextStyle::Name(SIDEBAR_TITLE_FONT.into()),
-        FontId::new(13., FontFamily::Name(SIDEBAR_TITLE_FONT.into())),
-    );
-    style
-        .text_styles
-        .insert(TextStyle::Small, FontId::new(11., FontFamily::Proportional));
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::new(20., FontFamily::Proportional),
-    );
+    for (text_style, size) in [
+        (TextStyle::Small, text_size::SMALL),
+        (TextStyle::Body, text_size::BODY),
+        (TextStyle::Button, text_size::BODY),
+        (TextStyle::Heading, text_size::TITLE),
+    ] {
+        style
+            .text_styles
+            .insert(text_style, FontId::proportional(size));
+    }
     style.text_styles.insert(
         TextStyle::Monospace,
-        FontId::new(12., FontFamily::Monospace),
+        FontId::monospace(text_size::SECONDARY),
     );
     style
 }
@@ -728,6 +788,125 @@ fn style(dark: bool) -> egui::Style {
 mod tests {
     use super::*;
     use crate::test_ui::ContextExt as _;
+
+    fn laid_out_width(ctx: &egui::Context, text: egui::RichText) -> f32 {
+        let mut width = 0.;
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            width = egui::WidgetText::from(text.clone())
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    TextStyle::Body,
+                )
+                .size()
+                .x;
+        });
+        width
+    }
+
+    #[test]
+    fn regular_medium_and_semibold_are_distinct_and_rich_text_matches_painted_text() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let text = || egui::RichText::new("Hamburgefonstiv").size(40.);
+        let painted = [FontId::proportional(40.), medium(40.), semibold(40.)]
+            .map(|font| laid_out_width(&ctx, text().font(font)));
+        let rich =
+            [text(), text().medium(), text().semibold()].map(|text| laid_out_width(&ctx, text));
+        assert!(painted[0] + 1. < painted[1], "{painted:?}");
+        assert!(painted[1] + 1. < painted[2], "{painted:?}");
+        for (painted, rich) in painted.into_iter().zip(rich) {
+            assert!((painted - rich).abs() < 0.1, "{painted} != {rich}");
+        }
+    }
+
+    #[test]
+    fn digits_share_one_width_in_every_interface_weight() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        for size in [text_size::SMALL, text_size::BODY, text_size::FIGURE] {
+            for font in [
+                FontId::proportional(size),
+                FontId::monospace(size),
+                medium(size),
+                semibold(size),
+            ] {
+                let width = |digit: char| {
+                    let text = digit.to_string().repeat(20);
+                    laid_out_width(&ctx, egui::RichText::new(text).font(font.clone()))
+                };
+                let expected = width('0');
+                for digit in '1'..='9' {
+                    assert!((width(digit) - expected).abs() < 0.1, "{digit} in {font:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_catalog_character_has_a_glyph_in_every_interface_weight() {
+        use skrifa::MetadataProvider as _;
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |_| {});
+        let inter = skrifa::FontRef::new(crate::fonts::INTER).unwrap();
+        let inter = inter.charmap();
+        let catalogs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/i18n");
+        let mut count = 0;
+        for entry in std::fs::read_dir(catalogs).unwrap() {
+            let path = entry.unwrap().path();
+            let catalog = std::fs::read_to_string(&path).unwrap();
+            let chinese = path.file_stem().unwrap() == "zh_CN";
+            let messages: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&catalog).unwrap();
+            let mut texts = Vec::new();
+            for message in messages.values() {
+                match message {
+                    serde_json::Value::Object(forms) => {
+                        texts.extend(forms.values().filter_map(|form| form.as_str()));
+                    }
+                    message => texts.extend(message.as_str()),
+                }
+            }
+            count += 1;
+            // Section labels are uppercase, so check both cases.
+            let characters: std::collections::BTreeSet<_> = texts
+                .iter()
+                .flat_map(|text| {
+                    text.chars()
+                        .chain(text.chars().flat_map(char::to_uppercase))
+                })
+                .filter(|ch| !ch.is_control())
+                .collect();
+            for ch in characters {
+                for font in [FontId::proportional(13.), medium(13.), semibold(13.)] {
+                    assert!(
+                        ctx.fonts_mut(|fonts| fonts.has_glyph(&font, ch)),
+                        "{path:?} needs {ch:?} in {font:?}"
+                    );
+                }
+                // Every catalog names Chinese in its own script.
+                assert!(
+                    chinese || ch >= '\u{2e80}' || inter.map(ch).is_some(),
+                    "Inter needs {ch:?} for {path:?}; run scripts/subset_ui_font.py"
+                );
+            }
+        }
+        assert!(count >= 7);
+    }
+
+    #[test]
+    fn inter_has_no_contextual_alternates() {
+        // They would draw "->" as an arrow and the x in "10x20" as a
+        // multiplication sign instead of the characters that were typed.
+        use skrifa::raw::TableProvider as _;
+        let inter = skrifa::FontRef::new(crate::fonts::INTER).unwrap();
+        let features = inter.gsub().unwrap().feature_list().unwrap();
+        for record in features.feature_records() {
+            assert_ne!(record.feature_tag(), skrifa::Tag::new(b"calt"));
+        }
+    }
 
     #[test]
     fn checkboxes_keep_their_hit_area_and_render_checked_and_mixed_states_in_menus() {

@@ -38,7 +38,7 @@ fn tag_color_picker(ui: &mut egui::Ui, name: &str, color: &mut Color32) -> bool 
             }
             ui.add(
                 crate::natural_text::Label::new(
-                    RichText::new(tr!("tag_menu.color_2", name)).strong(),
+                    RichText::new(tr!("tag_menu.color_2", name)).semibold(),
                 )
                 .truncate(),
             );

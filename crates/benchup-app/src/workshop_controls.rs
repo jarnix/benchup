@@ -5,17 +5,7 @@ pub(super) const ITEM_SPACING_Y: f32 = 6.;
 pub(super) const LIST_HEADING_TOP_SPACING: f32 = 10.;
 
 pub(super) fn controls(ui: &mut egui::Ui) {
-    let family = crate::theme::sidebar_title_font(ui.style()).family;
     let style = ui.style_mut();
-    for (kind, size) in [
-        (egui::TextStyle::Body, 13.),
-        (egui::TextStyle::Button, 13.),
-        (egui::TextStyle::Small, 11.5),
-    ] {
-        style
-            .text_styles
-            .insert(kind, FontId::new(size, family.clone()));
-    }
     style.spacing.item_spacing = egui::vec2(6., ITEM_SPACING_Y);
     style.spacing.button_padding = egui::vec2(8., 4.);
     style.spacing.interact_size.y = 28.;
@@ -29,25 +19,17 @@ pub(super) fn muted(ui: &egui::Ui) -> Color32 {
     ControlPalette::for_ui(ui).muted
 }
 
-pub(super) fn label_font(size: f32) -> FontId {
-    FontId::new(
-        size,
-        egui::FontFamily::Name(crate::theme::SIDEBAR_TITLE_FONT.into()),
-    )
-}
-
 pub(super) fn group_heading(ui: &mut egui::Ui, title: &str, unit: Option<&str>) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 18.;
-        ui.label(
-            RichText::new(title.to_uppercase())
-                .font(label_font(11.))
-                .strong()
-                .color(muted(ui)),
-        );
+        ui.label(section_label(ui, title));
         if let Some(unit) = unit {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(unit.trim()).size(11.).color(muted(ui)));
+                ui.label(
+                    RichText::new(unit.trim())
+                        .size(text_size::SMALL)
+                        .color(muted(ui)),
+                );
             });
         }
     });
@@ -73,11 +55,23 @@ pub(super) fn tile_grid<T: Copy>(
         let rows = choices.len().div_ceil(columns_that_fit).max(1);
         let columns = choices.len().div_ceil(rows).max(1);
         let width = ((available + GAP) / columns as f32 - GAP).max(1.);
-        let choices: Vec<_> = choices.iter().map(|&choice| (choice, label(choice))).collect();
-        let label_height = choices.iter()
-            .map(|&(_, label)| ui.painter().layout(
-                label.to_owned(), label_font(11.), Color32::WHITE, (width - 8.).max(1.),
-            ).size().y)
+        let choices: Vec<_> = choices
+            .iter()
+            .map(|&choice| (choice, label(choice)))
+            .collect();
+        let label_height = choices
+            .iter()
+            .map(|&(_, label)| {
+                ui.painter()
+                    .layout(
+                        label.to_owned(),
+                        FontId::proportional(text_size::SMALL),
+                        Color32::WHITE,
+                        (width - 8.).max(1.),
+                    )
+                    .size()
+                    .y
+            })
             .fold(0., f32::max);
         let height = (label_height + TILE_ICON_SIZE + TILE_ICON_GAP + 8.).ceil().max(54.);
         for row in choices.chunks(columns) {
@@ -140,7 +134,7 @@ pub(super) fn tile(
         .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
     let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
-        label_font(11.),
+        FontId::proportional(text_size::SMALL),
         ink,
         (size.x - 8.).max(1.),
     );
@@ -230,12 +224,11 @@ pub(super) fn list_row_with_metadata(
         Palette::sidebar_fill(ui),
         ui.visuals().widgets.noninteractive.bg_stroke,
     );
-    let family = crate::theme::sidebar_title_font(ui.style()).family;
     painter.text(
         center,
         Align2::CENTER_CENTER,
         badge,
-        FontId::new(11., family.clone()),
+        FontId::proportional(text_size::SMALL),
         colors.muted,
     );
     let x = rect.left() + 40.;
@@ -243,7 +236,7 @@ pub(super) fn list_row_with_metadata(
     let content_right = if !metadata.is_empty() && rect.width() >= 150. {
         let galley = painter.layout_no_wrap(
             metadata.to_owned(),
-            FontId::new(11., family.clone()),
+            FontId::proportional(text_size::SMALL),
             colors.muted,
         );
         let left = right - galley.size().x;
@@ -271,7 +264,7 @@ pub(super) fn list_row_with_metadata(
         egui::pos2(x, title_y),
         Align2::LEFT_CENTER,
         title,
-        FontId::new(13., family.clone()),
+        medium(text_size::BODY),
         colors.ink,
     );
     if !detail.is_empty() {
@@ -279,18 +272,17 @@ pub(super) fn list_row_with_metadata(
             egui::pos2(x, rect.bottom() - 13.),
             Align2::LEFT_CENTER,
             detail,
-            FontId::new(11.5, family),
+            FontId::proportional(text_size::SMALL),
             colors.muted,
         );
     }
     response.on_hover_text(title)
 }
 
-pub(super) fn section_title(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
+pub(super) fn section_title(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text)
-        .font(crate::theme::sidebar_title_font(ui.style()))
-        .size(15.)
-        .variation(b"wght", 700.)
+        .size(text_size::SUBTITLE)
+        .semibold()
 }
 
 pub(super) fn report_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
@@ -326,13 +318,19 @@ pub(super) fn report_page(
                     .auto_shrink([false, false]),
             );
             let output = area.show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(28, 24)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-                    ui.text_label(egui::RichText::new(title)
-                        .font(sidebar_title_font(ui.style())).size(18.).variation(b"wght", 700.).color(colors.ink));
-                    contents(ui);
-                });
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(28, 24))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                        ui.text_label(
+                            egui::RichText::new(title)
+                                .size(text_size::TITLE)
+                                .semibold()
+                                .color(colors.ink),
+                        );
+                        contents(ui);
+                    });
             });
             sidebar::remember_scroll(ui.ctx(), scroll_key, output.state.clamped_offset());
         });

@@ -1465,7 +1465,11 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 if ui
                     .put(
                         rect,
-                        egui::Link::new(RichText::new(tr!("design.add")).size(12.).color(colors.accent)),
+                        egui::Link::new(
+                            RichText::new(tr!("design.add"))
+                                .size(text_size::SECONDARY)
+                                .color(colors.accent),
+                        ),
                     )
                     .on_hover_text(tr!("design.add_material"))
                     .clicked()

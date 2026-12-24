@@ -283,7 +283,7 @@ impl BenchUpApp {
                 }
                 _ => {
                     cell.with_layout(Layout::top_down(Align::Max), |ui| {
-                        ui.label(weighted(ui, money(currency, amount), 13., 600.));
+                        ui.label(semibold_text(money(currency, amount), 13.));
                     });
                 }
             });
@@ -454,7 +454,7 @@ fn estimate_totals(
                 if column == 0 {
                     let text = RichText::new(label);
                     cell.label(if emphasis {
-                        text.size(15.).strong()
+                        text.size(15.).semibold()
                     } else {
                         text.weak()
                     });
@@ -467,7 +467,7 @@ fn estimate_totals(
                         17.
                     };
                     cell.with_layout(Layout::top_down(Align::Max), |ui| {
-                        ui.label(weighted(ui, &value, size, 650.));
+                        ui.label(semibold_text(&value, size));
                     });
                 }
             });
@@ -540,7 +540,7 @@ fn value(text: &str) -> &str {
     if text.is_empty() { "—" } else { text }
 }
 fn caption(ui: &mut Ui, text: &str) {
-    ui.label(weighted(ui, text.to_uppercase(), 10., 600.).color(crate::theme::MUTED));
+    ui.label(semibold_text(text.to_uppercase(), 10.).color(crate::theme::MUTED));
 }
 fn labelled(ui: &mut Ui, title: &str, text: &str) {
     caption(ui, title);
@@ -581,11 +581,11 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                             let (rect, _) =
                                 ui.allocate_exact_size(egui::Vec2::splat(26.), Sense::hover());
                             crate::icons::logo(ui.painter(), rect);
-                            ui.label(weighted(ui, "BenchUp", 17., 700.));
+                            ui.label(semibold_text("BenchUp", 17.));
                             ui.add_space(36.);
                             ui.vertical(|ui| {
                                 caption(ui, tr!("estimate_page.quote"));
-                                ui.label(weighted(ui, &q.name, 13., 600.));
+                                ui.label(semibold_text(&q.name, 13.));
                             });
                         });
                     };
@@ -630,7 +630,7 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                         }
                     };
                     let describe = |ui: &mut Ui| {
-                        ui.label(weighted(ui, &q.name, 18., 600.));
+                        ui.label(semibold_text(&q.name, 18.));
                         ui.label(&q.description);
                     };
                     if width > 490. && app.quote_options.image {
@@ -663,7 +663,7 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                         ui.separator();
                     }
                     if !q.warning.is_empty() {
-                        ui.label(weighted(ui, &q.warning, 13., 600.).color(crate::theme::ACCENT));
+                        ui.label(semibold_text(&q.warning, 13.).color(crate::theme::ACCENT));
                     }
                     ui.with_layout(Layout::top_down(Align::Max), |ui| {
                         ui.allocate_ui_with_layout(
@@ -674,11 +674,11 @@ pub(super) fn quote_preview(ui: &mut Ui, app: &mut BenchUpApp, d: &Data) {
                                     if i == 2 {
                                         ui.separator();
                                         ui.horizontal(|ui| {
-                                            ui.label(weighted(ui, label, 16., 700.));
+                                            ui.label(semibold_text(label, 16.));
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
-                                                    ui.label(weighted(ui, amount, 16., 700.));
+                                                    ui.label(semibold_text(amount, 16.));
                                                 },
                                             );
                                         });

@@ -336,7 +336,7 @@ impl BenchUpApp {
         let defect = self.paint_defect(&p, rect, members, offsets);
         let mut occupied = Vec::<Rect>::with_capacity(6);
         let mut chip = |point: Pos2, text: String, color: Color32, alert: bool| {
-            let text = p.layout_no_wrap(text, FontId::proportional(11.), color);
+            let text = p.layout_no_wrap(text, FontId::proportional(text_size::SMALL), color);
             let size = text.size() + egui::vec2(13., 6.);
             let inset = (size * 0.5 + egui::Vec2::splat(4.)).min(rect.size() * 0.5);
             let place = |dy| Rect::from_center_size(rect.shrink2(inset).clamp(point + egui::vec2(0., dy)), size);
