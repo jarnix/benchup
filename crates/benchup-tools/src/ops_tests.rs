@@ -505,8 +505,8 @@ fn openai_and_mcp_adapters_keep_the_wire_shapes() {
         assert_eq!(mcp[i]["description"], d.description.as_str());
         assert_eq!(mcp[i]["inputSchema"], d.input_schema);
         let read_only_hint = match d.name.as_str() {
-            "list_stock_catalog" => Some(true),
-            "set_stock_price" | "set_finish_product" => Some(false),
+            "list_stock_catalog" | "get_cutting_plan" | "get_estimate_settings" => Some(true),
+            "set_stock_price" | "set_finish_product" | "set_cutting_options" | "set_estimate_settings" => Some(false),
             _ => None,
         };
         let tool = mcp[i].as_object().unwrap();
@@ -521,6 +521,33 @@ fn openai_and_mcp_adapters_keep_the_wire_shapes() {
             assert!(!tool.contains_key("annotations"));
         }
     }
+}
+
+#[test]
+fn workshop_report_tools_need_the_open_app_and_name_every_joint_kind_and_profile() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let before = model.clone();
+    for name in ["get_cutting_plan", "set_cutting_options", "get_estimate_settings", "set_estimate_settings"] {
+        assert!(is_known(name) && is_live_only(name) && is_workshop_tool(name) && !is_mutating(name));
+        assert_eq!(changes_settings(name), name.starts_with("set_"));
+        let outcome = execute(&mut model, &Call::new("1", name, json!({})), &mut env);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.result["error"], format!("{name} is only available in live mode"));
+        assert!(outcome.result["hint"].as_str().unwrap().contains("--live"));
+    }
+    assert_eq!(model, before);
+    assert!(env.before.is_none(), "a refused call starts no edit");
+
+    let schema = definitions().into_iter().find(|d| d.name == "set_estimate_settings").unwrap().input_schema;
+    for field in ["joinery_minutes", "joint_supplies"] {
+        let kinds = schema["properties"][field]["properties"].as_object().unwrap();
+        assert_eq!(kinds.len(), benchup_core::joinery::JointKind::ALL.len());
+        assert!(kinds.contains_key("dowel") && kinds.contains_key("pocket_screw"));
+        assert_eq!(schema["properties"][field]["additionalProperties"], false);
+    }
+    let profiles = schema["properties"]["router_supplies"]["properties"].as_object().unwrap();
+    assert_eq!(profiles.len(), 8);
+    assert!(!profiles.contains_key("none"), "an edge without a profile has nothing to estimate");
 }
 
 #[test]

@@ -936,7 +936,7 @@ fn theme_toggle_applies_before_the_next_frame() {
         };
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect.width() == h.size.x && (rect.rect.height() - 64.).abs() <= 1.
+                if rect.rect.width() == h.size.x && (rect.rect.height() - APP_BAR_HEIGHT).abs() <= 1.
                     && rect.fill == toolbar_fill)
         }));
     }
@@ -12300,4 +12300,93 @@ fn plan_stage_scrolls_from_the_toolbar_while_the_right_footer_stays_fixed() {
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     assert!(find_text_position(&frame, tr!("plan.plan_with")).is_none_or(|p| p.y < toolbar.y - 1.));
     assert_eq!(text_position(&frame, tr!("common.export_pdf")), footer);
+}
+
+#[test]
+fn header_and_part_rows_keep_their_compact_heights() {
+    let mut h = Harness::new();
+    let names = ["Alpha", "Bravo", "Charlie", "Delta"];
+    let parts = names.map(|name| {
+        let index = h.app.doc.model.objects.len();
+        let min = DVec3::X * index as f64 * 2.;
+        let part = ui_solid_box(&mut h.app.doc.model, min, min + DVec3::ONE);
+        h.app.doc.model.objects.get_mut(&part).unwrap().name = name.into();
+        part
+    });
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let bar = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.rect.min == Pos2::ZERO
+                    && rect.rect.width() == h.size.x
+                    && rect.rect.height() < 100. =>
+            {
+                Some(rect.rect.height())
+            }
+            _ => None,
+        })
+        .unwrap();
+    // The panel's own separator line takes the last point.
+    assert_eq!(bar + 1., 56.);
+
+    let rows = names.map(|name| text_position(&output, name));
+    for pair in rows.windows(2) {
+        assert!(
+            ((pair[1].y - pair[0].y).abs() - 29.).abs() < 0.01,
+            "{rows:?}"
+        );
+    }
+    // The whole row stays clickable, up to its top and bottom edges.
+    for (row, part) in rows.into_iter().zip(parts) {
+        for offset in [-12.5, 12.5] {
+            h.app.selected.clear();
+            h.click(row + egui::vec2(0., offset));
+            h.frame(vec![], egui::Modifiers::NONE);
+            assert_eq!(h.app.selected, BTreeSet::from([part]), "{row:?} {offset}");
+        }
+    }
+}
+
+#[test]
+fn part_selection_count_and_action_share_the_row_in_long_languages() {
+    for (language, width) in [
+        ("fr_FR", 300.),
+        ("vi_VN", 300.),
+        ("fr_FR", 260.),
+        ("en_US", 300.),
+    ] {
+        let mut h = Harness::new();
+        h.app.general_settings.language = language.into();
+        benchup_core::i18n::set_language(language);
+        let part = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+        h.app.selected = BTreeSet::from([part]);
+        let output = h.ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            h.app.outliner_contents(ui, false);
+        });
+        let bounds = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{language}: {label}"))
+        };
+        let count = bounds(&tr!("design.parts_selected", count = 1));
+        let action = bounds(tr!("design.select_identical"));
+        assert!(
+            count.right() < action.left(),
+            "{language}: {count:?} {action:?}"
+        );
+        assert!(action.right() <= width + 20., "{language}: {action:?}");
+        assert!((count.center().y - action.center().y).abs() < 2.);
+    }
+    benchup_core::i18n::set_language("en_US");
 }

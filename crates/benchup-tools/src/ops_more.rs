@@ -27,6 +27,28 @@ fn glue_polygons_schema() -> Value {
         "type": "array", "items": vec3(), "minItems": 3, "maxItems": MAX_POINTS
     }})
 }
+fn joint_kind_names() -> Vec<&'static str> {
+    benchup_core::joinery::JointKind::ALL.into_iter().map(scene::joint_kind_name).collect()
+}
+/// Every profile the Router can cut; `none` marks an edge without one.
+fn router_profile_names() -> Vec<&'static str> {
+    Profile::ALL.into_iter().filter(|profile| *profile != Profile::None).map(scene::profile_name).collect()
+}
+fn per_kind_schema(names: &[&str], maximum: f64) -> Value {
+    let properties: serde_json::Map<String, Value> = names
+        .iter()
+        .map(|name| ((*name).to_owned(), json!({"type": "number", "minimum": 0, "maximum": maximum})))
+        .collect();
+    json!({"type": "object", "additionalProperties": false, "properties": properties})
+}
+fn cutting_allowance_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false, "properties": {
+        "minutes_per_part": {"type": "number", "minimum": 0, "maximum": 1e9},
+        "supplies_per_part": {"type": "number", "minimum": 0, "maximum": 1e9}}})
+}
+fn quote_text() -> Value {
+    json!({"type": "string", "maxLength": MAX_QUOTE_TEXT})
+}
 fn step_schema() -> Value {
     json!({"type": "object", "properties": {
         "enabled": {"type": "boolean"},
@@ -135,8 +157,57 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
         ),
         def(
             "get_estimate",
-            "Estimate time for all boards or the objects in ids, using default allowances, and report wood area, volume and pieces. glue_area_m2 is the wood glue coverage after machining, with matching coverage on both sides counted once. Live mode also gives wood and finishing costs, catalog currency, and whether the subtotal is partial. File mode reports prices as unavailable.",
+            "Estimate time for all boards or the objects in ids, using default allowances, and report wood area, volume and pieces. glue_area_m2 is the wood glue coverage after machining, with matching coverage on both sides counted once. Live mode also gives wood and finishing costs, catalog currency, and whether the subtotal is partial. Without ids, live mode adds breakdown: the Estimate stage's report for the whole project, with the designer's rates from get_estimate_settings, operations by category, supplies, waste and the cost, net and gross totals. File mode reports prices as unavailable.",
             json!({"ids": ids()}),
+            &[],
+        ),
+        def(
+            "get_cutting_plan",
+            "Live only. The Cut list stage's cutting plan for the visible parts with an assigned stock material, or only for the objects in ids. For each material it lists the marked parts with their blank sizes, the stock pieces to buy, the pieces that fit no stock piece, waste and cost. It also returns the layout options in use and the totals. placements: true adds where each piece lies on every stock piece (x_mm along the stock length, y_mm across its width) and the reusable offcuts.",
+            json!({"ids": ids(), "placements": {"type": "boolean", "default": false}}),
+            &[],
+        ),
+        def(
+            "set_cutting_options",
+            "Live only. Change the Cut list stage's layout options and return them. kerf_mm is the saw cut width between pieces. edge_trim_mm removes a margin from each edge of sheet goods at least 600 mm wide. strategy is fewest (fewest stock pieces), rip_first (full-length rips, then crosscuts) or largest_offcut. allow_rotation lets pieces turn 90 degrees, and respect_grain keeps the part grain along the stock length. show_joinery draws joints on the layouts and show_used_area_cost adds the cost of only the area used. Omitted options keep their values. They persist in device settings, outside project undo, and also change the purchase quantities of get_estimate.",
+            json!({"kerf_mm": {"type": "number", "minimum": 0, "maximum": 100},
+                "edge_trim_mm": {"type": "number", "minimum": 0, "maximum": 100},
+                "strategy": {"type": "string", "enum": ["fewest", "rip_first", "largest_offcut"]},
+                "allow_rotation": {"type": "boolean"}, "respect_grain": {"type": "boolean"},
+                "show_joinery": {"type": "boolean"}, "show_used_area_cost": {"type": "boolean"}}),
+            &[],
+        ),
+        def(
+            "get_estimate_settings",
+            "Live only. The Estimate stage's settings: pricing (labour rate per hour, markup and VAT in percent, price rounding step), minutes per joint by kind, router setup minutes per profile and minutes per metre, cutting minutes and supplies per part for solid wood, sheet goods and other stock, supplies per joint and per routed metre, and the quote's options and texts. Amounts are in the catalog currency.",
+            json!({}),
+            &[],
+        ),
+        def(
+            "set_estimate_settings",
+            "Live only. Change the Estimate stage's settings and return all of them. Only the values you pass change. pricing.hourly_rate null clears the labour rate, and rounding is 0 (off), 1, 5, 10 or 50. joinery_minutes, joint_supplies and router_supplies take a value per joint kind or router profile. quote.line_items is itemized or single. The quote texts (client, client_email, validity, reference, issuer, issuer_email, payment, description, notes) are saved in the open project; everything else persists in device settings. None of it is part of project undo.",
+            json!({
+                "pricing": {"type": "object", "additionalProperties": false, "properties": {
+                    "hourly_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1e9},
+                    "markup_percent": {"type": "number", "minimum": 0, "maximum": 10000},
+                    "vat_percent": {"type": "number", "minimum": 0, "maximum": 100},
+                    "rounding": {"type": "integer", "enum": [0, 1, 5, 10, 50]}}},
+                "joinery_minutes": per_kind_schema(&joint_kind_names(), 1e6),
+                "router": {"type": "object", "additionalProperties": false, "properties": {
+                    "setup_minutes": {"type": "number", "minimum": 0, "maximum": 1e6},
+                    "minutes_per_meter": {"type": "number", "minimum": 0, "maximum": 1e6}}},
+                "cutting": {"type": "object", "additionalProperties": false, "properties": {
+                    "solid_wood": cutting_allowance_schema(), "sheet_goods": cutting_allowance_schema(),
+                    "other_stock": cutting_allowance_schema()}},
+                "joint_supplies": per_kind_schema(&joint_kind_names(), 1e9),
+                "router_supplies": per_kind_schema(&router_profile_names(), 1e9),
+                "quote": {"type": "object", "additionalProperties": false, "properties": {
+                    "line_items": {"type": "string", "enum": ["itemized", "single"]},
+                    "image": {"type": "boolean"},
+                    "client": quote_text(), "client_email": quote_text(), "validity": quote_text(),
+                    "reference": quote_text(), "issuer": quote_text(), "issuer_email": quote_text(),
+                    "payment": quote_text(), "description": quote_text(), "notes": quote_text()}},
+            }),
             &[],
         ),
         def(

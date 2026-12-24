@@ -104,10 +104,13 @@ fn file_recipes_keep_catalog_links_across_rebuilds() {
 }
 
 #[test]
-fn purchasing_catalog_tools_are_live_only() {
+fn purchasing_catalog_and_workshop_report_tools_are_live_only() {
     let dir = tempfile::tempdir().unwrap();
     let path = new_project(dir.path());
-    let catalog_tools = ["list_stock_catalog", "set_stock_price", "set_finish_product"];
+    let catalog_tools = [
+        "list_stock_catalog", "set_stock_price", "set_finish_product",
+        "get_cutting_plan", "set_cutting_options", "get_estimate_settings", "set_estimate_settings",
+    ];
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let output = benchup(&["mcp", &path], Some(&format!("{list}\n")));
     let file_tools = json_out(&output);

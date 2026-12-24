@@ -95,6 +95,269 @@ fn a_recipe_material_can_be_priced_in_place() {
     assert_eq!(results[5]["costs"]["subtotal"], 15.);
 }
 
+/// Preferences as the app writes them, to restore in another app.
+#[derive(Default)]
+struct Storage(std::collections::BTreeMap<String, String>);
+
+impl eframe::Storage for Storage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+impl Setup {
+    /// Another app started from the preferences this one saves now.
+    fn restarted(&mut self) -> BenchUpApp {
+        let mut storage = Storage::default();
+        self.app.persist_inspector_changes(&self.ctx, Some(&mut storage), false);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&self.ctx, Some(&storage));
+        restored
+    }
+
+    /// Three 600 × 300 × 18 mm shelves cut from one priced plywood sheet.
+    fn plywood_shelves(&mut self) -> Vec<u64> {
+        let reply = self.call("run_batch", json!({"calls": [
+            {"tool": "set_stock_price", "arguments": {
+                "name": "Birch ply", "thickness_mm": 18, "width_mm": 1220, "length_mm": 2440,
+                "price_per_piece": 40, "currency": "EUR"
+            }},
+            {"tool": "create_board", "arguments": board("Shelf", 0.)},
+            {"tool": "create_board", "arguments": board("Shelf", 1000.)},
+            {"tool": "create_board", "arguments": board("Shelf", 2000.)},
+            {"tool": "set_material", "arguments": {
+                "ids": ["$2.created", "$3.created", "$4.created"], "material_id": "$1.material_id"
+            }}
+        ]}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        self.app.general_settings.stock.wood[0].wood_type = stock_settings::WoodType::Plywood;
+        (1..4).map(|call| reply["result"]["results"][call]["created"][0].as_u64().unwrap()).collect()
+    }
+}
+
+#[test]
+fn live_cutting_plan_reports_the_cut_list_stage_and_its_options_persist() {
+    let mut setup = Setup::paired();
+    let empty = setup.call("get_cutting_plan", json!({}));
+    assert_eq!(empty["ok"], true, "{empty}");
+    assert_eq!(empty["result"]["materials"], json!([]));
+    assert_eq!(empty["result"]["note"], tr!("cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock"));
+
+    let shelves = setup.plywood_shelves();
+    let history = labels(&setup.app);
+    let plan = setup.call("get_cutting_plan", json!({"placements": true}));
+    assert_eq!(plan["ok"], true, "{plan}");
+    let plan = &plan["result"];
+    assert_eq!(plan["scope"], "project");
+    assert_eq!(plan["currency"], "EUR");
+    assert_eq!(plan["options"], json!({
+        "kerf_mm": 3.0, "edge_trim_mm": 0.0, "strategy": "fewest", "allow_rotation": true,
+        "respect_grain": true, "show_joinery": true, "show_used_area_cost": false
+    }));
+    // The numbers are the stage's own: one sheet holds the three shelves.
+    let view = cutting_view::compute(&setup.app.doc.model, &BTreeSet::new(), setup.app.project.cutting_plan_layout).unwrap();
+    let totals = cutting_view::totals(&view, &setup.app.general_settings.stock);
+    assert_eq!((totals.pieces, totals.materials), (3, 1));
+    assert_eq!(plan["totals"]["pieces"], 3);
+    assert_eq!(plan["totals"]["stock_pieces"], 1);
+    assert_eq!(plan["totals"]["net_area_m2"], 0.54);
+    assert_eq!(plan["totals"]["waste_percent"], (totals.waste.unwrap() * 10.).round() / 10.);
+    assert_eq!(plan["totals"]["material_cost"], 40.);
+    assert_eq!(plan["totals"]["partial"], false);
+    let material = &plan["materials"][0];
+    assert_eq!(material["name"], "Birch ply");
+    assert_eq!(material["length_mm"], 2440.);
+    assert_eq!((material["stock_pieces"].clone(), material["amount"].clone()), (json!(1), json!(40.)));
+    let part = &material["parts"][0];
+    assert_eq!(part["mark"], "P001");
+    assert_eq!(part["quantity"], 3);
+    let mut cut: Vec<u64> = part["ids"].as_array().unwrap().iter().map(|id| id.as_u64().unwrap()).collect();
+    cut.sort_unstable();
+    assert_eq!(cut, shelves);
+    assert_eq!([&part["length_mm"], &part["width_mm"], &part["thickness_mm"]], [&json!(600.), &json!(300.), &json!(18.)]);
+    let placements = material["stock"][0]["placements"].as_array().unwrap();
+    assert_eq!(placements.len(), 3);
+    let mut placed: Vec<u64> = placements.iter().map(|placed| placed["id"].as_u64().unwrap()).collect();
+    placed.sort_unstable();
+    assert_eq!(placed, shelves);
+    assert!(placements.iter().all(|placed| placed["mark"] == "P001" && placed["length_mm"] == 600.));
+    assert!(!material["stock"][0]["offcuts"].as_array().unwrap().is_empty(), "most of the sheet is left");
+    assert_eq!(labels(&setup.app), history, "reading the plan is not an edit");
+
+    // Placements are only listed on request, and ids narrow the plan to those parts.
+    let scoped = setup.call("get_cutting_plan", json!({"ids": [shelves[0]]}));
+    assert_eq!(scoped["result"]["scope"], "ids");
+    assert_eq!(scoped["result"]["totals"]["pieces"], 1);
+    assert!(scoped["result"]["materials"][0]["stock"][0].get("placements").is_none());
+    for bad in [json!({"ids": []}), json!({"ids": [999_999]}), json!({"sheets": 2})] {
+        assert_eq!(setup.call("get_cutting_plan", bad.clone())["ok"], false, "{bad}");
+    }
+
+    // A dry run and a failed batch leave the options alone.
+    let defaults = setup.app.project.cutting_plan_layout;
+    let change = json!({"kerf_mm": 4.5, "edge_trim_mm": 2, "strategy": "rip_first", "allow_rotation": false, "show_used_area_cost": true});
+    let dry = setup.call("run_batch", json!({"dry_run": true, "calls": [
+        {"tool": "set_cutting_options", "arguments": change}, {"tool": "get_cutting_plan"}
+    ]}));
+    assert_eq!(dry["ok"], true, "{dry}");
+    assert_eq!(dry["result"]["results"][1]["options"]["kerf_mm"], 4.5, "later calls see the tentative options");
+    assert_eq!(setup.app.project.cutting_plan_layout, defaults);
+    let failed = setup.call("run_batch", json!({"calls": [
+        {"tool": "set_cutting_options", "arguments": change}, {"tool": "set_cutting_options", "arguments": {"kerf_mm": 500}}
+    ]}));
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert_eq!(setup.app.project.cutting_plan_layout, defaults);
+    for bad in [json!({}), json!({"strategy": "nesting"}), json!({"edge_trim_mm": -1}), json!({"sheet_width_mm": 600})] {
+        assert_eq!(setup.call("set_cutting_options", bad.clone())["ok"], false, "{bad}");
+    }
+    assert_eq!(setup.app.project.cutting_plan_layout, defaults);
+
+    let applied = setup.call("set_cutting_options", change);
+    assert_eq!(applied["ok"], true, "{applied}");
+    assert_eq!(applied["result"]["options"]["strategy"], "rip_first");
+    let layout = setup.app.project.cutting_plan_layout;
+    assert_eq!((layout.kerf_mm, layout.edge_trim_mm, layout.allow_rotation), (4.5, 2., false));
+    assert_eq!(layout.strategy, crate::cutting_layout::Strategy::RipFirst);
+    assert!(layout.respect_grain && layout.show_joinery, "omitted options keep their values");
+    assert!(setup.app.project.cutting_plan_used_area_cost);
+    assert_eq!(labels(&setup.app), history, "options are not part of project undo");
+    let plan = setup.call("get_cutting_plan", json!({}));
+    assert_eq!(plan["result"]["options"]["edge_trim_mm"], 2.);
+    assert_eq!(plan["result"]["totals"]["used_area_cost"], 7.26);
+
+    // Saved without a model edit, so they survive a restart.
+    let restored = setup.restarted();
+    assert_eq!(restored.project.cutting_plan_layout, layout);
+    assert!(restored.project.cutting_plan_used_area_cost);
+}
+
+#[test]
+fn live_estimate_settings_drive_the_breakdown_and_persist() {
+    let mut setup = Setup::paired();
+    let shelves = setup.plywood_shelves();
+    let history = labels(&setup.app);
+    let defaults = setup.call("get_estimate_settings", json!({}));
+    assert_eq!(defaults["ok"], true, "{defaults}");
+    let defaults = &defaults["result"];
+    assert_eq!(defaults["currency"], "EUR");
+    assert_eq!(defaults["pricing"], json!({"hourly_rate": null, "markup_percent": 0.0, "vat_percent": 0.0, "rounding": 0}));
+    assert_eq!(defaults["joinery_minutes"]["mortise_tenon"], 15.);
+    assert_eq!(defaults["joinery_minutes"].as_object().unwrap().len(), 12);
+    assert_eq!(defaults["router"], json!({"setup_minutes": 5.0, "minutes_per_meter": 1.0}));
+    assert_eq!(defaults["cutting"]["sheet_goods"], json!({"minutes_per_part": 0.0, "supplies_per_part": 0.0}));
+    assert_eq!(defaults["quote"]["line_items"], "itemized");
+    assert_eq!(setup.call("get_estimate_settings", json!({"pricing": {}}))["ok"], false);
+    // Labour that takes no time costs nothing, so the totals need no rate yet.
+    let idle = &setup.call("get_estimate", json!({}))["result"]["breakdown"];
+    assert_eq!(idle["labour"], json!({"work_minutes": 0.0, "wait_minutes": 0.0, "hourly_rate": null, "cost": 0.0}));
+    assert_eq!(idle["totals"]["cost"], 40.);
+
+    // Without a labour rate, labour that takes time has no cost.
+    let change = json!({
+        "pricing": {"hourly_rate": 60, "markup_percent": 10, "vat_percent": 20},
+        "joinery_minutes": {"mortise_tenon": 30, "dowel": 4},
+        "router": {"setup_minutes": 2},
+        "cutting": {"sheet_goods": {"minutes_per_part": 2, "supplies_per_part": 0.5}},
+        "joint_supplies": {"domino": 0.4},
+        "router_supplies": {"roundover": 0.2},
+        "quote": {"line_items": "single", "image": false, "client": " Ana Ruiz ", "reference": "Q-17", "validity": "30 days"}
+    });
+    let dry = setup.call("run_batch", json!({"dry_run": true, "calls": [
+        {"tool": "set_estimate_settings", "arguments": change}, {"tool": "get_estimate"}
+    ]}));
+    assert_eq!(dry["ok"], true, "{dry}");
+    assert_eq!(dry["result"]["results"][1]["breakdown"]["totals"]["net"], 52.25, "later calls see the tentative settings");
+    assert!(setup.app.estimate_pricing == Default::default() && setup.app.doc.quote.reference.is_empty());
+    let failed = setup.call("run_batch", json!({"calls": [
+        {"tool": "set_estimate_settings", "arguments": change},
+        {"tool": "set_estimate_settings", "arguments": {"pricing": {"rounding": 7}}}
+    ]}));
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert!(setup.app.estimate_pricing == Default::default() && setup.app.doc.quote.reference.is_empty());
+    for bad in [
+        json!({}), json!({"pricing": {"vat_percent": 101}}), json!({"joinery_minutes": {"glue_up": 5}}),
+        json!({"router_supplies": {"none": 1}}), json!({"quote": {"notes": "line\nbreak"}}),
+        json!({"quote": {"line_items": "summary"}}), json!({"labour": 40}),
+    ] {
+        assert_eq!(setup.call("set_estimate_settings", bad.clone())["ok"], false, "{bad}");
+    }
+    assert!(setup.app.estimate_pricing == Default::default());
+
+    let applied = setup.call("set_estimate_settings", change);
+    assert_eq!(applied["ok"], true, "{applied}");
+    let settings = &applied["result"];
+    assert_eq!(settings["pricing"], json!({"hourly_rate": 60.0, "markup_percent": 10.0, "vat_percent": 20.0, "rounding": 0}));
+    assert_eq!(settings["joinery_minutes"]["mortise_tenon"], 30.);
+    assert_eq!(settings["joinery_minutes"]["half_lap"], 8., "other kinds keep their allowance");
+    assert_eq!(settings["router"], json!({"setup_minutes": 2.0, "minutes_per_meter": 1.0}));
+    assert_eq!(settings["joint_supplies"]["domino"], 0.4);
+    assert_eq!(settings["router_supplies"]["roundover"], 0.2);
+    assert_eq!(settings["quote"]["client"], "Ana Ruiz");
+    assert_eq!(settings, &setup.call("get_estimate_settings", json!({}))["result"]);
+    assert_eq!(setup.app.joinery_rates.minutes(benchup_core::joinery::JointKind::Dowel), 4.);
+    assert_eq!(setup.app.router_rates.setup_minutes, 2.);
+    assert_eq!(setup.app.doc.quote.reference, "Q-17");
+    assert_eq!(setup.app.doc.quote.validity, "30 days");
+    assert_eq!(setup.app.doc.drawings.client, "Ana Ruiz");
+    assert!(setup.app.project.modified, "the quote texts are saved with the project");
+    assert_eq!(labels(&setup.app), history, "settings are not part of project undo");
+
+    // One 40 EUR sheet, three parts cut at 2 minutes and 0.50 of supplies each,
+    // an hour of labour at 60, 10% markup and 20% VAT.
+    let estimate = setup.call("get_estimate", json!({}));
+    assert_eq!(estimate["ok"], true, "{estimate}");
+    let breakdown = &estimate["result"]["breakdown"];
+    assert_eq!(breakdown["currency"], "EUR");
+    assert_eq!(breakdown["partial"], false);
+    assert_eq!(breakdown["materials"]["subtotal"], 40.);
+    assert_eq!(breakdown["materials"]["wood"][0]["quantity"], 1);
+    assert_eq!(breakdown["supplies"], 1.5);
+    assert_eq!(breakdown["labour"], json!({"work_minutes": 6.0, "wait_minutes": 0.0, "hourly_rate": 60.0, "cost": 6.0}));
+    assert_eq!(breakdown["operations"], json!([{
+        "category": "cutting", "operation": "sheet_goods", "quantity": 3.0, "unit": "parts",
+        "minutes_per_unit": 2.0, "supplies_per_unit": 0.5, "work_minutes": 6.0, "wait_minutes": 0.0,
+        "supplies": 1.5, "cost": 7.5
+    }]));
+    assert_eq!(breakdown["totals"], json!({"cost": 47.5, "net": 52.25, "gross": 62.7}));
+    assert_eq!(breakdown["waste_percent"]["sheet_goods"], 81.9);
+    assert!(breakdown["waste_percent"]["solid_wood"].is_null());
+    assert_eq!(breakdown["pricing"], settings["pricing"]);
+    assert_eq!(estimate["result"]["costs"]["subtotal"], 40., "the catalog costs are still reported");
+    let scoped = setup.call("get_estimate", json!({"ids": [shelves[0]]}));
+    assert!(scoped["result"].get("breakdown").is_none(), "the stage's report covers the whole project");
+
+    let cleared = setup.call("set_estimate_settings", json!({"pricing": {"hourly_rate": null, "rounding": 10}}));
+    assert_eq!(cleared["result"]["pricing"]["hourly_rate"], Value::Null);
+    assert_eq!(cleared["result"]["pricing"]["markup_percent"], 10., "omitted values keep theirs");
+    let totals = &setup.call("get_estimate", json!({}))["result"]["breakdown"]["totals"];
+    assert!(totals["cost"].is_null() && totals["gross"].is_null(), "{totals}");
+
+    // Preferences are saved without a model edit; the texts stay in the project.
+    let restored = setup.restarted();
+    assert!(restored.estimate_pricing == setup.app.estimate_pricing);
+    assert!(restored.estimate_operation_allowances == setup.app.estimate_operation_allowances);
+    assert!(restored.joinery_rates == setup.app.joinery_rates && restored.router_rates == setup.app.router_rates);
+    assert!(restored.quote_options == setup.app.quote_options);
+    assert!(restored.doc.quote.reference.is_empty(), "another project has its own quote");
+
+    // A view-only project keeps its quote texts; device settings still change.
+    setup.share();
+    setup.app.simulate_shared_access("view", BTreeSet::new(), BTreeSet::new());
+    assert!(setup.app.shared_view_only());
+    let refused = setup.call("set_estimate_settings", json!({"pricing": {"vat_percent": 5}, "quote": {"reference": "Q-18"}}));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(setup.app.doc.quote.reference, "Q-17");
+    let allowed = setup.call("set_estimate_settings", json!({"pricing": {"vat_percent": 5}, "quote": {"reference": "Q-17"}}));
+    assert_eq!(allowed["result"]["pricing"]["vat_percent"], 5., "{allowed}");
+}
+
 #[test]
 fn live_viewport_actions_frame_the_model_and_selection_without_an_edit() {
     let mut setup = Setup::paired();

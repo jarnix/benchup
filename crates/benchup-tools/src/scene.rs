@@ -608,23 +608,28 @@ fn joint_geometry(
 
 /// Stable scene names for all joint kinds (mortise_tenon, tongue_groove, ...).
 pub fn joint_kind(connection: &benchup_core::connections::Connection) -> &'static str {
-    use benchup_core::joinery::JointKind;
     match &connection.operation {
-        ConnectionOperation::Joinery(settings) => match settings.kind {
-            JointKind::MortiseTenon => "mortise_tenon",
-            JointKind::HalfLap => "half_lap",
-            JointKind::TongueGroove => "tongue_groove",
-            JointKind::Rabbet => "rabbet",
-            JointKind::Dovetail => "dovetail",
-            JointKind::Finger => "finger",
-            JointKind::Biscuit => "biscuit",
-            JointKind::PocketScrew => "pocket_screw",
-            JointKind::Dowel => "dowel",
-            JointKind::Domino => "domino",
-            JointKind::Groove => "groove",
-            JointKind::LooseTongue => "loose_tongue",
-        },
+        ConnectionOperation::Joinery(settings) => joint_kind_name(settings.kind),
         ConnectionOperation::Fasteners(_) => "fasteners",
+    }
+}
+
+/// The name of a joint kind in the scene and in the estimate settings.
+pub fn joint_kind_name(kind: benchup_core::joinery::JointKind) -> &'static str {
+    use benchup_core::joinery::JointKind;
+    match kind {
+        JointKind::MortiseTenon => "mortise_tenon",
+        JointKind::HalfLap => "half_lap",
+        JointKind::TongueGroove => "tongue_groove",
+        JointKind::Rabbet => "rabbet",
+        JointKind::Dovetail => "dovetail",
+        JointKind::Finger => "finger",
+        JointKind::Biscuit => "biscuit",
+        JointKind::PocketScrew => "pocket_screw",
+        JointKind::Dowel => "dowel",
+        JointKind::Domino => "domino",
+        JointKind::Groove => "groove",
+        JointKind::LooseTongue => "loose_tongue",
     }
 }
 
