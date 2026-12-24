@@ -3698,14 +3698,15 @@ mod preference_tests {
     }
 
     #[test]
-    fn grid_and_wood_joinery_save_without_model_edits_and_default_on() {
+    fn grid_and_wood_joinery_defaults_and_persistence_without_model_edits() {
         let old: DisplaySettings = serde_json::from_str("{}").unwrap();
         assert!(old.grid);
         assert!(old.grid_fade_beyond_model);
-        assert!(old.wood_joinery);
+        assert!(!old.wood_joinery);
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert!(!app.doc.display.wood_joinery);
         for enabled in [true, false] {
             app.doc.display.grid = enabled;
             app.doc.display.grid_fade_beyond_model = enabled;
