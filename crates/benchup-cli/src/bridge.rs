@@ -521,15 +521,20 @@ fn authenticate(
                         hello = Some((role, name));
                     }
                     (Some((role, name)), Some("prove")) => {
-                        let peer_nonce = frame.get("nonce").and_then(Value::as_str).unwrap_or("");
+                        let Some(peer_nonce) = frame
+                            .get("nonce")
+                            .and_then(Value::as_str)
+                            .filter(|nonce| pairing::valid_nonce(nonce))
+                        else {
+                            reject(ws, TOKEN_MISMATCH);
+                            return None;
+                        };
                         let proof = frame.get("proof").and_then(Value::as_str).unwrap_or("");
                         let expected = match role {
                             Role::App => pairing::app_proof(token, &bridge_nonce, peer_nonce),
                             Role::Client => pairing::client_proof(token, &bridge_nonce, peer_nonce),
                         };
-                        if !pairing::valid_nonce(peer_nonce)
-                            || !pairing::proofs_match(proof, &expected)
-                        {
+                        if !pairing::proofs_match(proof, &expected) {
                             reject(ws, TOKEN_MISMATCH);
                             return None;
                         }
