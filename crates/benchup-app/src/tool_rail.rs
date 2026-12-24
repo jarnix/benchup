@@ -508,7 +508,7 @@ impl BenchUpApp {
             let rect = slide(ui, tools[index], content_left, "tool_rail_selection");
             ui.painter().set(
                 selection_shape,
-                egui::Shape::rect_filled(rect, 10, colors.subtle),
+                egui::Shape::rect_filled(rect, 10, colors.selected),
             );
         }
         if let Some(x) = insertion_x {
@@ -544,11 +544,7 @@ impl BenchUpApp {
                     content_left,
                     ("navigation_rail_selection", self.main_section),
                 );
-                let fill = if shaping {
-                    Palette::for_ui(ui).selected
-                } else {
-                    ControlPalette::for_ui(ui).subtle
-                };
+                let fill = ControlPalette::for_ui(ui).selected;
                 ui.painter().set(selection, egui::Shape::rect_filled(rect, 10, fill));
             }
             self.paint_rail_slot(ui, &response, item, None, active, false);
@@ -643,16 +639,9 @@ impl BenchUpApp {
             ui.painter().rect_filled(rect, 10, colors.hover);
         }
         if placeholder || response.has_focus() || response.is_pointer_button_down_on() {
-            ui.painter().rect_stroke(
-                rect,
-                10,
-                Stroke::new(1., colors.focus),
-                egui::StrokeKind::Inside,
-            );
+            colors.paint_focus_at(ui.painter(), rect, 10);
         }
-        let color = if active && self.main_section == MainSection::Shaping {
-            colors.focus
-        } else if active || highlighted {
+        let color = if active || highlighted {
             colors.ink
         } else {
             colors.muted

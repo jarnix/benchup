@@ -97,30 +97,21 @@ pub(super) fn tile(
     });
     let colors = ControlPalette::for_ui(ui);
     let (ink, fill, stroke) = if selected {
-        // Keep the workshop accent on hover. A heavier inset border distinguishes
-        // keyboard focus without changing the tile's size or hit target.
-        let accent = colors.focus;
+        // Keep the selection tint on hover. The focus border and ring distinguish
+        // the keyboard position without changing the tile's size or hit target.
+        let green = Palette::for_ui(ui).green;
         let pressed = response.is_pointer_button_down_on();
-        let (ink, hover) = if ui.visuals().dark_mode {
-            (accent, Palette::for_ui(ui).selected)
-        } else {
-            // Increase contrast for the small label against the tinted surface.
-            (
-                accent.lerp_to_gamma(colors.ink, 0.23),
-                colors.surface.lerp_to_gamma(accent, 0.16),
-            )
-        };
         let fill = if response.hovered() || pressed {
-            hover
+            colors.selected.lerp_to_gamma(green, 0.08)
         } else {
-            colors.surface.lerp_to_gamma(hover, 0.65)
+            colors.selected
         };
-        let width = if response.has_focus() || pressed {
-            2.
+        let border = if response.has_focus() || pressed {
+            colors.focus
         } else {
-            1.
+            green
         };
-        (ink, fill, Stroke::new(width, accent))
+        (colors.ink, fill, Stroke::new(1., border))
     } else {
         let (fill, stroke) = colors.choice(response.widget_state(), false);
         let ink = if response.hovered() {
@@ -132,6 +123,7 @@ pub(super) fn tile(
     };
     ui.painter()
         .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
+    colors.paint_focus(ui, &response, 8);
     let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
         FontId::proportional(text_size::SMALL),
@@ -205,11 +197,7 @@ pub(super) fn list_row_with_metadata(
     }
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
     let fill = if selected {
-        if metadata.is_empty() {
-            colors.subtle
-        } else {
-            colors.surface.lerp_to_gamma(colors.focus, 0.14)
-        }
+        colors.selected
     } else if response.hovered() {
         colors.hover
     } else {
@@ -348,7 +336,7 @@ mod tests {
     use crate::test_ui::ContextExt as _;
 
     #[test]
-    fn selected_workshop_tile_keeps_its_accent_on_hover_and_focus() {
+    fn selected_workshop_tile_stays_green_and_takes_the_focus_border() {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx);
@@ -395,16 +383,18 @@ mod tests {
                     .unwrap();
                 (center, frame, label)
             };
+            let green = crate::theme::Palette::new(theme == egui::Theme::Dark).green;
             let (pos, (fill, border), label) = paint(vec![], false, true);
-            assert_eq!(border, Stroke::new(1., colors.focus));
-            assert!(fill.r() > fill.g() && label.r() > label.g());
+            assert_eq!(border, Stroke::new(1., green));
+            assert_eq!(label, colors.ink);
+            assert!(fill.g() > fill.r());
             let (_, (hover, stroke), hovered_label) =
                 paint(vec![egui::Event::PointerMoved(pos)], true, true);
             assert_eq!(stroke, border);
             assert_eq!(hovered_label, label);
-            assert!(hover.r() > hover.g() && hover != fill);
+            assert!(hover.g() > hover.r() && hover != fill);
             let (_, (_, focused), _) = paint(vec![egui::Event::PointerGone], false, true);
-            assert_eq!(focused, Stroke::new(2., colors.focus));
+            assert_eq!(focused, Stroke::new(1., colors.focus));
             let (_, (_, disabled), _) = paint(vec![], false, false);
             assert!(disabled.color.a() < border.color.a());
         }

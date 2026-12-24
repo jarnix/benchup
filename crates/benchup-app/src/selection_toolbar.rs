@@ -942,7 +942,7 @@ fn footer(
             ui.painter().rect_stroke(
                 rect,
                 8,
-                Stroke::new(1.5, colors.accent),
+                Stroke::new(1.5, colors.ink),
                 egui::StrokeKind::Inside,
             );
         }

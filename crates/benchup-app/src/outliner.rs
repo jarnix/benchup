@@ -3043,12 +3043,7 @@ fn component_library_row(
         painter.rect_filled(rect, 8, colors.hover);
     }
     if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            8,
-            Stroke::new(1., colors.focus),
-            egui::StrokeKind::Inside,
-        );
+        colors.paint_focus_at(painter, rect, 8);
     }
 
     let center = egui::pos2(rect.left() + 23., rect.center().y);

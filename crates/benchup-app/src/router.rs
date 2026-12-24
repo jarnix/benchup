@@ -305,6 +305,7 @@ fn paint_rim_section(
     area: Rect,
     section: &RimSection,
     colors: ControlPalette,
+    active: Color32,
 ) {
     let right = area.right() - 54.;
     let left = area.left() + 36.;
@@ -364,7 +365,7 @@ fn paint_rim_section(
     ));
     for (i, points) in paths {
         let color = if i == section.active {
-            colors.focus
+            active
         } else {
             colors.muted
         };
@@ -1634,6 +1635,7 @@ impl BenchUpApp {
                                 rect,
                                 section,
                                 ControlPalette::for_ui(ui),
+                                Palette::for_ui(ui).green,
                             );
                         } else {
                             profile_icon(

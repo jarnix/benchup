@@ -106,7 +106,6 @@ pub struct Palette {
     pub surface: Color32,
     pub green: Color32,
     pub hovered: Color32,
-    pub selected: Color32,
 }
 
 impl Palette {
@@ -139,7 +138,6 @@ impl Palette {
                 surface: Color32::from_rgb(35, 43, 37),
                 green: Color32::from_rgb(143, 187, 151),
                 hovered: Color32::from_rgb(51, 64, 53),
-                selected: Color32::from_rgb(83, 49, 41),
             }
         } else {
             Self {
@@ -152,7 +150,6 @@ impl Palette {
                 surface: Color32::WHITE,
                 green: GREEN,
                 hovered: Color32::from_rgb(235, 239, 229),
-                selected: Color32::from_rgb(248, 229, 218),
             }
         }
     }
@@ -185,7 +182,12 @@ pub(crate) struct ControlPalette {
     pub hover_border: Color32,
     pub subtle: Color32,
     pub hover: Color32,
+    /// Fill of a selected row or tool. Red stays for errors and deletion.
+    pub selected: Color32,
+    /// Border of a focused, pressed or open control.
     pub focus: Color32,
+    /// Soft ring around `focus`.
+    pub focus_ring: Color32,
     pub primary_hover: Color32,
 }
 
@@ -217,7 +219,11 @@ impl ControlPalette {
             } else {
                 Color32::from_rgb(237, 235, 231)
             },
-            focus: colors.accent,
+            selected: colors
+                .surface
+                .lerp_to_gamma(colors.green, if dark { 0.26 } else { 0.18 }),
+            focus: colors.ink,
+            focus_ring: colors.ink.gamma_multiply(if dark { 0.22 } else { 0.14 }),
             primary_hover: if dark {
                 colors.ink.lerp_to_gamma(Color32::WHITE, 0.18)
             } else {
@@ -228,12 +234,35 @@ impl ControlPalette {
 
     pub(crate) fn paint_focus(self, ui: &egui::Ui, response: &egui::Response, radius: u8) {
         if response.has_focus() || response.is_pointer_button_down_on() {
-            ui.painter().rect_stroke(
-                response.rect,
-                radius,
-                Stroke::new(1., self.focus),
-                egui::StrokeKind::Inside,
-            );
+            self.paint_focus_at(ui.painter(), response.rect, radius);
+        }
+    }
+
+    pub(crate) fn paint_focus_at(self, painter: &egui::Painter, rect: egui::Rect, radius: u8) {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(FOCUS_RING_WIDTH, self.focus_ring),
+            egui::StrokeKind::Outside,
+        );
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1., self.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// The same ring for controls that are painted by a frame.
+    pub(crate) fn frame_ring(self, state: WidgetState) -> egui::Shadow {
+        if state != WidgetState::Active {
+            return egui::Shadow::NONE;
+        }
+        egui::Shadow {
+            offset: [0, 0],
+            blur: 0,
+            spread: FOCUS_RING_WIDTH as u8,
+            color: self.focus_ring,
         }
     }
 
@@ -253,7 +282,9 @@ impl ControlPalette {
         frame.content_ui.visuals_mut().button_frame = false;
         let response = contents(&mut frame.content_ui);
         if editable {
-            frame.frame.stroke = self.outline(response.widget_state());
+            let state = response.widget_state();
+            frame.frame.stroke = self.outline(state);
+            frame.frame.shadow = self.frame_ring(state);
         }
         frame.end(ui);
         response
@@ -287,6 +318,7 @@ impl ControlPalette {
     }
 }
 
+const FOCUS_RING_WIDTH: f32 = 3.;
 const CHECKED: &str = "benchup.checked";
 const SELECT_BOX: &str = "benchup.select-box";
 const BORDERLESS_SELECT_BOX: &str = "benchup.borderless-select-box";
@@ -399,6 +431,11 @@ impl StyleProvider<ButtonStyle> for ControlStyle {
             layout.frame = layout
                 .frame
                 .fill(fill)
+                .shadow(if borderless {
+                    egui::Shadow::NONE
+                } else {
+                    colors.frame_ring(state)
+                })
                 .apply_stroke_and_expansion_without_layout_shift(stroke, 0.);
             layout.text_style.color = colors.ink;
         } else if args.classes.has_class(&egui::Button::CLASS_SELECTED)
@@ -426,6 +463,9 @@ impl StyleProvider<ButtonStyle> for ControlStyle {
                 .frame
                 .apply_stroke_and_expansion_without_layout_shift(colors.outline(args.state), 0.);
         }
+        if args.state == WidgetState::Active && layout.frame.stroke.width > 0. {
+            layout.frame.shadow = colors.frame_ring(args.state);
+        }
         style
     }
 }
@@ -441,6 +481,7 @@ impl StyleProvider<TextEditStyle> for ControlStyle {
             style.atom_layout.frame = style
                 .atom_layout
                 .frame
+                .shadow(colors.frame_ring(args.state))
                 .apply_stroke_and_expansion_without_layout_shift(colors.outline(args.state), 0.);
         }
         style
@@ -736,7 +777,7 @@ fn style(dark: bool) -> egui::Style {
     visuals.faint_bg_color = colors.canvas;
     visuals.extreme_bg_color = colors.surface;
     visuals.text_edit_bg_color = Some(controls.surface);
-    visuals.selection.bg_fill = colors.selected;
+    visuals.selection.bg_fill = controls.selected;
     visuals.selection.stroke = Stroke::new(1., controls.focus);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., colors.border);
@@ -1061,6 +1102,107 @@ mod tests {
                 matches!(&shape.shape, egui::Shape::Rect(rect)
                     if rect.rect.contains(centers[4]) && rect.fill == colors.subtle && rect.stroke == Stroke::NONE)
             }));
+        }
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |color: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn focus_and_selection_colors_are_readable_and_never_red() {
+        for dark in [false, true] {
+            let (colors, controls) = (Palette::new(dark), ControlPalette::new(dark));
+            assert_ne!(controls.focus, colors.accent);
+            assert!(controls.selected.g() > controls.selected.r());
+            assert!(contrast(controls.focus, controls.surface) > 4.5);
+            assert!(contrast(controls.ink, controls.selected) > 4.5);
+            let visuals = style(dark).visuals;
+            assert_eq!(visuals.selection.bg_fill, controls.selected);
+            assert_eq!(visuals.selection.stroke.color, controls.focus);
+        }
+    }
+
+    fn collect_rects<'a>(shape: &'a egui::Shape, rects: &mut Vec<&'a egui::epaint::RectShape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_rects(s, rects)),
+            egui::Shape::Rect(rect) => rects.push(rect),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn focused_fields_buttons_and_open_select_boxes_share_the_ink_border_and_ring() {
+        for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+            for control in 0..4 {
+                let ctx = egui::Context::default();
+                apply(&ctx);
+                ctx.set_theme(theme);
+                let (colors, accent) = (ControlPalette::new(dark), Palette::new(dark).accent);
+                let mut text = "Board".to_owned();
+                let mut value = 12.5;
+                let mut frame = |events, focus: bool| {
+                    let mut center = egui::Pos2::ZERO;
+                    let output = ctx.run_test_ui(
+                        egui::RawInput {
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let response = match control {
+                                0 => ui.button("Save"),
+                                1 => ui.text_edit_singleline(&mut text),
+                                2 => ui.add(egui::DragValue::new(&mut value)),
+                                _ => {
+                                    select_box("material")
+                                        .selected_text("Oak")
+                                        .show_ui(ui, |ui| ui.label("Pine"))
+                                        .response
+                                }
+                            };
+                            center = response.rect.center();
+                            if focus {
+                                response.request_focus();
+                            }
+                        },
+                    );
+                    (output, center)
+                };
+                let (_, center) = frame(vec![], control < 3);
+                if control == 3 {
+                    let press = |pressed| egui::Event::PointerButton {
+                        pos: center,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    frame(vec![egui::Event::PointerMoved(center), press(true)], false);
+                    frame(vec![press(false)], false);
+                    frame(vec![egui::Event::PointerGone], false);
+                }
+                let (output, center) = frame(vec![], false);
+                let mut rects = Vec::new();
+                for shape in &output.shapes {
+                    collect_rects(&shape.shape, &mut rects);
+                }
+                rects.retain(|rect| rect.rect.contains(center));
+                assert!(
+                    rects
+                        .iter()
+                        .any(|rect| rect.stroke == Stroke::new(1., colors.focus)),
+                    "control {control} has no focus border in {theme:?}: {rects:?}"
+                );
+                assert!(
+                    rects.iter().any(|rect| rect.fill == colors.focus_ring),
+                    "control {control} has no ring in {theme:?}: {rects:?}"
+                );
+                assert!(rects.iter().all(|rect| rect.stroke.color != accent));
+            }
         }
     }
 }

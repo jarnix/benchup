@@ -57,7 +57,7 @@ fn frame(ctx: &egui::Context, app: &mut BenchUpApp, time: f64) -> Rect {
             _ => {}
         }
     }
-    let selected = ControlPalette::new(ctx.global_style().visuals.dark_mode).subtle;
+    let selected = ControlPalette::new(ctx.global_style().visuals.dark_mode).selected;
     let mut backgrounds = Vec::new();
     for shape in output.shapes {
         find(&shape.shape, selected, &mut backgrounds);

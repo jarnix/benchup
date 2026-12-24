@@ -787,7 +787,7 @@ impl BenchUpApp {
                         row.expand2(egui::vec2(0., 3.)),
                         9,
                         if selected {
-                            colors.selected
+                            ControlPalette::for_ui(ui).selected
                         } else {
                             colors.hovered
                         },

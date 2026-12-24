@@ -928,8 +928,8 @@ impl<S: DockSection> SidebarLayout<S> {
                 painter.rect(
                     target.preview.shrink(2.),
                     6,
-                    colors.accent.linear_multiply(0.15),
-                    Stroke::new(2., colors.accent),
+                    colors.green.linear_multiply(0.15),
+                    Stroke::new(2., colors.green),
                     egui::StrokeKind::Inside,
                 );
             }

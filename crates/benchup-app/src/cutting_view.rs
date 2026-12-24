@@ -209,7 +209,7 @@ pub(crate) fn show(
             for row in &section.rows {
                 let chosen = row_selected(row, selected);
                 let fill = if chosen {
-                    Some(colors.selected)
+                    Some(crate::theme::ControlPalette::for_ui(ui).selected)
                 } else {
                     (hovered_before == Some((index, row.mark))).then_some(colors.hovered)
                 };
@@ -639,7 +639,12 @@ fn draw_sheet(
     }
     // Outlines go on top so neighbouring pieces do not cover them.
     for piece in outlines {
-        painter.rect_stroke(piece, 0., Stroke::new(2., colors.accent), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            piece,
+            0.,
+            Stroke::new(2., colors.green),
+            egui::StrokeKind::Inside,
+        );
     }
     let Some((row, object, piece)) = hovered else {
         if let Some(label) = offcut_hint {

@@ -270,7 +270,7 @@ impl BenchUpApp {
                 .read_response(id)
                 .is_some_and(|r| r.hovered() || r.has_focus());
             let fill = if active {
-                Some(colors.selected)
+                Some(crate::theme::ControlPalette::for_ui(ui).selected)
             } else {
                 hovered.then_some(colors.hovered)
             };

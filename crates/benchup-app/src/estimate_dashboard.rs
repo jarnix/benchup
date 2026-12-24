@@ -1434,14 +1434,7 @@ fn switch_mode(ui: &mut Ui, p: Paper, quote: &mut bool) {
                 rect,
                 6.,
                 if selected { p.panel } else { p.hovered },
-                Stroke::new(
-                    1.,
-                    if response.has_focus() {
-                        p.accent
-                    } else {
-                        p.line
-                    },
-                ),
+                Stroke::new(1., if response.has_focus() { p.ink } else { p.line }),
                 egui::StrokeKind::Inside,
             );
         }

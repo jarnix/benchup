@@ -681,11 +681,7 @@ impl SectionContents<Section> for Sections<'_> {
                                     3,
                                     Stroke::new(
                                         1.,
-                                        if selected {
-                                            colors.accent
-                                        } else {
-                                            colors.border
-                                        },
+                                        if selected { colors.ink } else { colors.border },
                                     ),
                                     egui::StrokeKind::Inside,
                                 );

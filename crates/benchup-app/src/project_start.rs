@@ -350,7 +350,7 @@ fn card(ui: &mut egui::Ui, index: usize, template: &Template, unit: LengthUnit) 
         ui.painter().rect_stroke(
             response.rect,
             12,
-            Stroke::new(1.5, colors.accent),
+            Stroke::new(1.5, colors.ink),
             egui::StrokeKind::Inside,
         );
     }
