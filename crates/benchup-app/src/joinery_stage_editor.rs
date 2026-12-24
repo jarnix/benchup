@@ -266,11 +266,6 @@ impl BenchUpApp {
         } else {
             self.joinery_dialog.preview = None;
         }
-        palette::group_separator(ui);
-        ui.control_checkbox(
-            &mut self.doc.display.joinery_preview,
-            tr!("joinery.preview_cuts"),
-        );
         if let Some(stock) = self
             .joinery_dialog
             .orientations
@@ -385,7 +380,7 @@ impl BenchUpApp {
             }
         }
         let s = self.draft_settings();
-        if s.kind != JointKind::MortiseTenon || !self.doc.display.joinery_preview {
+        if s.kind != JointKind::MortiseTenon {
             return;
         }
         let d = s.depth_axis;

@@ -1407,7 +1407,6 @@
   "joinery.solid": "Solide",
   "joinery.choose_board": "Choisir une pièce",
   "joinery.named_board": "{name} (#{id})",
-  "joinery.preview_cuts": "Aperçu des coupes",
   "joinery.orientation": "Orientation",
   "joinery.orientation_project_axes": "Axes du projet",
   "joinery.orientation_first_board_axes": "Axes de la première pièce",

@@ -1407,7 +1407,6 @@
   "joinery.solid": "Khối đặc",
   "joinery.choose_board": "Chọn tấm gỗ",
   "joinery.named_board": "{name} (#{id})",
-  "joinery.preview_cuts": "Xem trước đường cắt",
   "joinery.orientation": "Hướng",
   "joinery.orientation_project_axes": "Trục dự án",
   "joinery.orientation_first_board_axes": "Trục của tấm thứ nhất",

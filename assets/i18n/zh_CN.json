@@ -1407,7 +1407,6 @@
   "joinery.solid": "实体",
   "joinery.choose_board": "选择板件",
   "joinery.named_board": "{name} (#{id})",
-  "joinery.preview_cuts": "预览切削",
   "joinery.orientation": "方向",
   "joinery.orientation_project_axes": "项目坐标轴",
   "joinery.orientation_first_board_axes": "第一块板材的坐标轴",

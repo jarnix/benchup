@@ -366,7 +366,6 @@ mod tests {
             app.viewport = rect;
             app.open_joinery(&ctx);
             if !saved {
-                app.doc.display.joinery_preview = true;
                 app.refresh_joint_preview();
                 app.focus_stage_joint(&ctx);
             }

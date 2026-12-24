@@ -1407,7 +1407,6 @@
   "joinery.solid": "Solido",
   "joinery.choose_board": "Scegli una tavola",
   "joinery.named_board": "{name} (#{id})",
-  "joinery.preview_cuts": "Anteprima dei tagli",
   "joinery.orientation": "Orientamento",
   "joinery.orientation_project_axes": "Assi del progetto",
   "joinery.orientation_first_board_axes": "Assi della prima tavola",

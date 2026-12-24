@@ -1143,7 +1143,7 @@ impl BenchUpApp {
     pub(super) fn stage_orbit_center(&self) -> Option<DVec3> {
         if self.main_section != MainSection::Joinery { return None; }
         let members = self.joinery_edit_members()?;
-        let extended = self.doc.display.joinery_preview.then(|| self.draft_extension(members)).flatten();
+        let extended = self.draft_extension(members);
         let stock = extended.map(JoineryExtension::options)
             .or_else(|| self.joinery_dialog.orientations.entries.get(&members).and_then(|e| e.stock))
             .or_else(|| self.doc.model.prepare_joinery(members).ok())?;
@@ -1418,7 +1418,6 @@ impl BenchUpApp {
                 if Self::menu_checkbox(ui, &mut exploded, tr!("joinery.explode")).changed() {
                     self.toggle_joinery_explosion();
                 }
-                Self::menu_checkbox(ui, &mut self.doc.display.joinery_preview, tr!("joinery.preview_cuts"));
                 if let Some(id) = self.saved_joint_for_pair(pair) {
                     ui.separator();
                     self.joinery_delete_menu_item(ui, id, tr!("joinery.delete_joint"));
@@ -1662,8 +1661,6 @@ impl BenchUpApp {
         self.joinery_dialog.initial_creation.get_or_insert_with(|| (self.joinery.settings.clone(), self.joinery.reverse));
         self.update_joint_scope(&ctx);
         if eligible && self.refresh_joint_preview() { ctx.request_repaint(); }
-        palette::group_separator(ui);
-        ui.control_checkbox(&mut self.doc.display.joinery_preview, tr!("joinery.preview_cuts"));
         let valid = self.joinery_dialog.preview.as_ref().is_some_and(|p| p.result.is_ok());
         if self.inspect_joint(revision).is_some() && valid {
             warning(ui, self.defect_message());
@@ -1697,7 +1694,7 @@ impl BenchUpApp {
         }
     }
     fn active_joint_preview(&self) -> Option<&Preview> {
-        if !self.joint_editor_active() || !self.doc.display.joinery_preview || self.history_preview.is_some()
+        if !self.joint_editor_active() || self.history_preview.is_some()
             || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()) { return None; }
         let members = self.joinery_edit_members()?;
         let preview = self.joinery_dialog.preview.as_ref()?;
@@ -2032,7 +2029,6 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1024., 720.));
         app.viewport = rect;
         app.open_joinery(&ctx);
-        app.doc.display.joinery_preview = true;
         app.refresh_joint_preview();
         app.focus_stage_joint(&ctx);
         app.view_transition = None;
@@ -2040,11 +2036,9 @@ mod tests {
         app.doc.camera.distance = 0.7;
         let stock = app.doc.model.clone();
         let mut assembled = None;
-        for (t, yaw, visible) in [(0., 1., true), (0.52, 1., true), (0.28, 1., true),
-            (1., 1., true), (1., 1.6, true), (0., 1., true), (1., 1., false)]
+        for (t, yaw) in [(0., 1.), (0.52, 1.), (0.28, 1.), (1., 1.), (1., 1.6), (0., 1.)]
         {
             app.doc.camera.yaw = yaw;
-            app.doc.display.joinery_preview = visible;
             app.joinery_dialog.separation = t;
             let output = ctx.run_test_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() },
                 |ui| { app.paint_scene(ui, rect); app.stage_joint_labels(ui, rect); });
@@ -2054,7 +2048,6 @@ mod tests {
             }).collect::<Vec<_>>();
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             let names = labels.iter().map(|(s,_)| s.as_str()).collect::<Vec<_>>();
-            if !visible { assert_eq!(names, ["Leg", "Rail"]); continue; }
             assert_eq!(names, ["20.0", "50.0", "50.0", "Leg", "Rail"]);
             let positions = [labels[3].1, labels[4].1];
             let start = assembled.get_or_insert(positions);
@@ -2158,7 +2151,6 @@ mod tests {
             app.viewport = rect;
             app.open_joinery(&ctx);
             if !saved {
-                app.doc.display.joinery_preview = true;
                 assert!(app.refresh_joint_preview());
                 assert!(app.active_joint_preview().is_some());
                 app.focus_stage_joint(&ctx);
@@ -2668,7 +2660,6 @@ mod tests {
             kind: JointKind::HalfLap, trim: TrimBoard::First, trim_axis: Some(0),
             clearance: 0., ..Default::default()
         };
-        app.doc.display.joinery_preview = true;
         app.doc.display.wood_joinery = true;
         (app, ctx, members)
     }
@@ -2726,16 +2717,15 @@ mod tests {
     }
 
     #[test]
-    fn stale_disabled_invalid_and_closed_drafts_restore_the_committed_viewport() {
+    fn stale_invalid_and_closed_drafts_restore_the_committed_viewport() {
         let (mut app, ctx, _) = trim_preview_fixture();
+        let mut saved_display = serde_json::to_value(&app.doc.display).unwrap();
+        saved_display["joinery_preview"] = serde_json::Value::Bool(false);
+        app.doc.display = serde_json::from_value(saved_display).unwrap();
         let stock = triangles(&app.doc.model);
         app.refresh_joint_preview();
         let preview = rendered_triangles(&mut app, &ctx);
         assert_ne!(preview, stock);
-        app.doc.display.joinery_preview = false;
-        assert_eq!(rendered_triangles(&mut app, &ctx), stock);
-        app.doc.display.joinery_preview = true;
-        assert_eq!(rendered_triangles(&mut app, &ctx), preview);
         app.joinery.settings.keep_end = KeepEnd::Upper;
         assert!(app.joint_highlight_preview_key().is_none());
         assert_eq!(rendered_triangles(&mut app, &ctx), stock, "do not render an out-of-date trim");
