@@ -100,7 +100,7 @@ test('browser language detection works without storage and avoids Traditional Ch
         [['zh-Hans'], 'zh_CN'], [['de-DE'], 'en_US']]) {
         const requests = [];
         await runStartup({getElementById: () => ({setAttribute() {}})}, async url => {
-            requests.push(url);
+            if (url.startsWith('assets/i18n/')) requests.push(url);
             return {ok: true, json: async () => catalog};
         }, {languages, storageBlocked: true});
         assert.deepEqual(requests, [`assets/i18n/${expected}.json`]);
@@ -111,8 +111,8 @@ test('a missing translated startup catalog falls back to English', async () => {
     const requests = [];
     const document = {getElementById: () => ({setAttribute() {}})};
     await runStartup(document, async url => {
-        requests.push(url);
-        return {ok: requests.length === 2, json: async () => catalog};
+        if (url.startsWith('assets/i18n/')) requests.push(url);
+        return {ok: url === 'assets/i18n/en_US.json', json: async () => catalog};
     }, {language: 'vi_VN'});
     assert.deepEqual(requests, ['assets/i18n/vi_VN.json', 'assets/i18n/en_US.json']);
 });
