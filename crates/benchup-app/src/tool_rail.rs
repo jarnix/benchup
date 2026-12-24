@@ -987,16 +987,7 @@ fn paint_rail_button(
     color: Color32,
     icon: impl FnOnce(&egui::Painter, Rect),
 ) {
-    let mut job = tool_label_layout(
-        label,
-        shortcut,
-        FontId::proportional(text_size::SMALL),
-        color,
-    );
-    job.halign = egui::Align::Center;
-    job.wrap.max_width = BUTTON_SIZE.x - 6.;
-    job.wrap.max_rows = 2;
-    let galley = ui.painter().layout_job(job);
+    let galley = tool_label_galley(ui, label, shortcut, color, BUTTON_SIZE.x - 6., 2);
     let icon_size = 20.;
     let label_gap = 4.;
     let top = rect.center().y - (icon_size + label_gap + galley.size().y) * 0.5;
@@ -1010,6 +1001,45 @@ fn paint_rail_button(
         galley,
         color,
     );
+}
+
+/// A centered label below a tool icon. It wraps between words, and shrinks a
+/// little before a long word would break.
+pub(super) fn tool_label_galley(
+    ui: &egui::Ui,
+    label: &str,
+    shortcut: &str,
+    color: Color32,
+    width: f32,
+    max_rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    const MINIMUM_SIZE: f32 = 9.;
+    let fits = |size: f32| {
+        // Ideographic text can wrap between any two characters.
+        label
+            .split(|ch: char| ch.is_whitespace() || ch >= '\u{2e80}')
+            .all(|word| {
+                let font = FontId::proportional(size);
+                ui.painter()
+                    .layout_no_wrap(word.to_owned(), font, color)
+                    .size()
+                    .x
+                    <= width
+            })
+    };
+    let mut size = text_size::SMALL;
+    while size > MINIMUM_SIZE && !fits(size) {
+        size -= 0.5;
+    }
+    let mut job = tool_label_layout(label, shortcut, FontId::proportional(size), color);
+    job.halign = egui::Align::Center;
+    job.wrap.max_width = width;
+    job.wrap.max_rows = max_rows;
+    if !fits(size) {
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+    }
+    ui.painter().layout_job(job)
 }
 
 pub(super) fn tool_label_layout(

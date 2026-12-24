@@ -142,3 +142,35 @@ fn image_appears_after_text_and_shares_its_toolbar_slot() {
     assert_eq!(app.measurement_tool, Tool::Image);
     assert_eq!(app.drawing_tool, Tool::Rectangle);
 }
+
+#[test]
+fn tool_labels_never_break_inside_a_word_in_any_language() {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    for language in [
+        "en_US", "es_419", "fr_FR", "it_IT", "pt_BR", "vi_VN", "zh_CN",
+    ] {
+        benchup_core::i18n::set_language(language);
+        let labels = Tool::ALL
+            .into_iter()
+            .map(Tool::label)
+            .chain(benchup_core::router::Profile::ALL.map(|profile| profile.label()))
+            .chain([tr!("drill.tool"), tr!("sketch.tool"), tr!("tools.advanced")]);
+        for label in labels {
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                let galley = tool_rail::tool_label_galley(ui, label, "", Color32::WHITE, 58., 2);
+                for rows in galley.rows.windows(2) {
+                    let edge = [rows[0].glyphs.last(), rows[1].glyphs.first()]
+                        .map(|glyph| glyph.map_or(' ', |glyph| glyph.chr));
+                    assert!(
+                        edge.iter()
+                            .any(|&ch| ch.is_whitespace() || ch >= '\u{2e80}'),
+                        "{language}: {label:?} breaks at {edge:?}"
+                    );
+                }
+                assert!(galley.size().x <= 64., "{language}: {label:?}");
+            });
+        }
+    }
+    benchup_core::i18n::set_language("en_US");
+}

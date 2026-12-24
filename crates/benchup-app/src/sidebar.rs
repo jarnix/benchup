@@ -6714,7 +6714,11 @@ fn nested_inspector_header(ui: &egui::Ui) -> bool {
 }
 
 fn inspector_header_height(ui: &egui::Ui, nested: bool) -> f32 {
-    let (padding, minimum) = if nested { (8., 28.) } else { (16., 36.) };
+    let (padding, minimum) = if nested {
+        (6., 26.)
+    } else {
+        (12., HEADER_ACTION_SIZE)
+    };
     (ui.text_style_height(&egui::TextStyle::Button) + padding).max(minimum)
 }
 

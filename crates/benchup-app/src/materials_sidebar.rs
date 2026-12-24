@@ -140,6 +140,14 @@ fn money(catalog: &StockCatalog, amount: f64) -> String {
     format!("{symbol} {}", currency::format_value(code, amount))
 }
 
+fn material_amount(row: &MaterialRow) -> String {
+    if row.usage.parts == 0 {
+        tr!("design.unused").into()
+    } else {
+        material_quantity(row)
+    }
+}
+
 fn material_quantity(row: &MaterialRow) -> String {
     if matches!(
         row.kind,
@@ -674,11 +682,36 @@ impl BenchUpApp {
                 .and_then(|id| inherited_material(&self.doc.model, id).0)
         });
         let editable = self.shared_edit_allowed(ui.ctx()) && self.history_preview.is_none();
+        const CELL_PADDING: f32 = 7.;
+        let text_width = |ui: &egui::Ui, text: String, font: FontId| {
+            ui.painter()
+                .layout_no_wrap(text, font, Color32::WHITE)
+                .size()
+                .x
+        };
+        // Counts stay whole in every language; long material names elide instead.
+        let counts = rows
+            .values()
+            .map(|material| {
+                let count = tr!("design.part_count", count = material.usage.parts);
+                text_width(ui, count, semibold(text_size::BODY)).max(text_width(
+                    ui,
+                    material_amount(material),
+                    FontId::proportional(text_size::SECONDARY),
+                ))
+            })
+            .fold(0., f32::max)
+            .ceil()
+            + 2. * CELL_PADDING;
         let mut table = InspectorTable::new(
             ui.available_width(),
-            [Column::fixed(52.), Column::flex(0.68), Column::flex(0.32)],
+            [
+                Column::fixed(52.),
+                Column::flex(1.),
+                Column::fixed(counts.min(ui.available_width() * 0.4)),
+            ],
         )
-        .cell_padding(7.);
+        .cell_padding(CELL_PADDING);
         if rows.is_empty() {
             ui.text_weak(tr!("design.no_project_materials"));
         }
@@ -749,14 +782,9 @@ impl BenchUpApp {
                                 .semibold()
                                 .size(text_size::BODY),
                         );
-                        let amount = if material.usage.parts == 0 {
-                            tr!("design.unused").into()
-                        } else {
-                            material_quantity(material)
-                        };
                         compact_label(
                             ui,
-                            RichText::new(amount)
+                            RichText::new(material_amount(material))
                                 .size(text_size::SECONDARY)
                                 .color(secondary),
                         );
@@ -817,7 +845,7 @@ impl BenchUpApp {
                     material_tools::MaterialTool::Assign
                 });
             }
-            ui.add_space(9.);
+            ui.add_space(4.);
         }
     }
 

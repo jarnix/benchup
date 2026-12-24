@@ -7,6 +7,9 @@ use egui::{AtomExt as _, collapsing_header::CollapsingState};
 use std::collections::BTreeMap;
 
 const MATERIAL_SWATCH_SIZE: f32 = 12.;
+// Rows in the parts tree repeat every 29 points, one of which separates highlights.
+const PART_ROW_HEIGHT: f32 = 28.;
+const PART_ROW_GAP: f32 = 1.;
 const ROOT_GEOMETRY_SECTION: &str = "outliner_geometry/None";
 
 #[derive(Clone, Copy)]
@@ -1203,16 +1206,28 @@ impl Outliner<'_> {
                     minimum_height,
                 ));
                 let row = Rect::from_x_y_ranges(row_left..=row_right, row.y_range());
-                ui.place(
-                    row,
-                    egui::Button::selectable(selected, contents)
-                        .min_size(row.size())
-                        .gap(column_gap)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(8)
-                        .truncate()
-                        .sense(sense),
-                )
+                let mut button = egui::Button::selectable(selected, contents)
+                    .min_size(row.size())
+                    .gap(column_gap)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(8)
+                    .truncate()
+                    .sense(sense);
+                if selected {
+                    button = button.fill(crate::theme::ControlPalette::for_ui(ui).selected);
+                }
+                let response = ui.place(row, button);
+                // The button already has the focus ring. Rows only lack the border.
+                if response.has_focus() || response.is_pointer_button_down_on() {
+                    let focus = crate::theme::ControlPalette::for_ui(ui).focus;
+                    ui.painter().rect_stroke(
+                        response.rect,
+                        8,
+                        Stroke::new(1., focus),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                response
             })
             .inner;
         if response.secondary_clicked()
@@ -2850,7 +2865,8 @@ mod tests {
         };
         let (output, mut previous_height) = frame(&mut app, 0., vec![]);
         let pos = text_position(&output, "Geometry").unwrap();
-        let selected_fill = ctx.global_style().visuals.selection.bg_fill;
+        let selected_fill =
+            crate::theme::ControlPalette::new(ctx.global_style().visuals.dark_mode).selected;
         let row_highlighted = |output: &egui::FullOutput| {
             output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Rect(rect)
@@ -3345,18 +3361,45 @@ impl BenchUpApp {
             } else {
                 tr!("design.parts_selected", count = selected)
             };
-            ui.text_label(RichText::new(summary).color(text_colors.muted));
+            let action = tr!("design.select_identical");
+            let text_width = |ui: &egui::Ui, text: &str| {
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(text.into(), font, Color32::WHITE);
+                galley.size().x.ceil()
+            };
+            // Both texts share the row. The count gives way only beyond half of it,
+            // and the action elides in whatever remains.
+            let available = (ui.available_width() - ui.spacing().item_spacing.x).max(0.);
+            let action_width = text_width(ui, action);
+            let summary_width =
+                text_width(ui, &summary).min((available - action_width).max(available * 0.5));
+            ui.scope(|ui| {
+                ui.set_max_width(summary_width);
+                ui.add(
+                    crate::natural_text::Label::new(
+                        RichText::new(summary).color(text_colors.muted),
+                    )
+                    .truncate(),
+                );
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let elided = ui.available_width() < action_width;
                 let enabled = !identical.is_empty();
                 ui.visuals_mut().hyperlink_color = if enabled {
                     colors.accent
                 } else {
                     text_colors.muted
                 };
-                if ui
-                    .add_enabled(enabled, egui::Link::new(tr!("design.select_identical")))
-                    .clicked()
-                {
+                let mut response = ui.add_enabled(enabled, egui::Link::new(action));
+                if elided {
+                    response = response
+                        .on_hover_text(action)
+                        .on_disabled_hover_text(action);
+                }
+                if response.clicked() {
                     self.selected.extend(identical);
                     self.hover = None;
                 }
@@ -3422,7 +3465,10 @@ impl BenchUpApp {
         )
         .horizontal_scroll_offset(0.)
         .show(ui, |ui| {
-            ui.spacing_mut().indent = 20.;
+            let spacing = ui.spacing_mut();
+            spacing.indent = 20.;
+            spacing.interact_size.y = PART_ROW_HEIGHT;
+            spacing.item_spacing.y = PART_ROW_GAP;
             ui.visuals_mut().indent_has_left_vline = true;
             let right_edge = ui.max_rect().right().min(ui.clip_rect().right());
             tree.level(ui, roots, None, right_edge);

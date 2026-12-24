@@ -297,6 +297,8 @@ enum PaintTarget {
 const MIN_INSPECTOR_WIDTH: f32 = 260.;
 const MAX_INSPECTOR_WIDTH: f32 = 2000.;
 const EMPTY_INSPECTOR_WIDTH: f32 = 24.;
+const APP_BAR_HEIGHT: f32 = 56.;
+const APP_BAR_MARGIN: egui::Margin = egui::Margin::symmetric(18, 7);
 const COMPASS_SCALE: f32 = 1.3;
 const COMPASS_RADIUS: f32 = 32. * COMPASS_SCALE;
 const COMPASS_TIP_RADIUS: f32 = 7. * COMPASS_SCALE;
@@ -4383,7 +4385,7 @@ impl BenchUpApp {
         let foreground = colors.ink;
         let ctx = ui.ctx().clone();
         egui::Panel::top("top_bar")
-            .exact_size(64.)
+            .exact_size(APP_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(if dark {
@@ -4391,14 +4393,14 @@ impl BenchUpApp {
                     } else {
                         Color32::from_gray(235)
                     })
-                    .inner_margin(egui::Margin::symmetric(18, 12)),
+                    .inner_margin(APP_BAR_MARGIN),
             )
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     // Register the background first so buttons and text fields own their input.
                     let title_bar = ui.interact(
-                        ui.max_rect().expand2(egui::vec2(18., 12.)),
+                        ui.max_rect() + APP_BAR_MARGIN,
                         ui.scope_id().with("window_drag"),
                         Sense::click_and_drag(),
                     );
@@ -4906,8 +4908,8 @@ impl BenchUpApp {
             .inner_margin(egui::Margin {
                 left: sidebar::INSPECTOR_MARGIN + 6,
                 right: sidebar::INSPECTOR_MARGIN + 6,
-                top: 16,
-                bottom: 6,
+                top: 14,
+                bottom: 4,
             })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.;

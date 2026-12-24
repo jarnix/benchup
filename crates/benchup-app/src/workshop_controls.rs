@@ -61,17 +61,7 @@ pub(super) fn tile_grid<T: Copy>(
             .collect();
         let label_height = choices
             .iter()
-            .map(|&(_, label)| {
-                ui.painter()
-                    .layout(
-                        label.to_owned(),
-                        FontId::proportional(text_size::SMALL),
-                        Color32::WHITE,
-                        (width - 8.).max(1.),
-                    )
-                    .size()
-                    .y
-            })
+            .map(|&(_, label)| tile_label(ui, label, Color32::WHITE, width).size().y)
             .fold(0., f32::max);
         let height = (label_height + TILE_ICON_SIZE + TILE_ICON_GAP + 8.).ceil().max(54.);
         for row in choices.chunks(columns) {
@@ -82,6 +72,15 @@ pub(super) fn tile_grid<T: Copy>(
             });
         }
     });
+}
+
+fn tile_label(
+    ui: &egui::Ui,
+    label: &str,
+    ink: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    tool_rail::tool_label_galley(ui, label, "", ink, (width - 8.).max(1.), usize::MAX)
 }
 
 pub(super) fn tile(
@@ -124,14 +123,7 @@ pub(super) fn tile(
     ui.painter()
         .rect(rect.shrink(0.5), 8, fill, stroke, egui::StrokeKind::Inside);
     colors.paint_focus(ui, &response, 8);
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_owned(),
-        FontId::proportional(text_size::SMALL),
-        ink,
-        (size.x - 8.).max(1.),
-    );
-    job.halign = egui::Align::Center;
-    let galley = ui.painter().layout_job(job);
+    let galley = tile_label(ui, label, ink, size.x);
     let label_offset = TILE_ICON_SIZE + TILE_ICON_GAP;
     let top = rect.center().y - (label_offset + galley.size().y) * 0.5;
     paint_icon(
