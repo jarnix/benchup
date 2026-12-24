@@ -92,7 +92,7 @@ impl Cache {
     }
 }
 
-fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
+pub(super) fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
     settings
         .validate()
         .and_then(|()| cutting_plan::CuttingPlan::collect_with_layout(model, selected, settings))
@@ -330,6 +330,12 @@ impl Totals {
 
     pub(crate) fn purchase_amount(&self, currency: &str) -> String {
         self.costs.amount(currency, self.costs.whole_total)
+    }
+
+    /// The price of the whole stock pieces and of only the area cut from them.
+    /// Unpriced stock adds nothing to either.
+    pub(super) fn material_costs(&self) -> [f64; 2] {
+        [self.costs.whole_total, self.costs.used_total]
     }
 }
 

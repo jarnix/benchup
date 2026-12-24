@@ -57,7 +57,8 @@ impl Activity {
             "erase" => Self::Deleting,
             "select" | "enter_object" | "exit_to_root" => Self::Selecting,
             "check_model" => Self::Checking,
-            "get_cut_list" | "get_estimate" => Self::Estimating,
+            "get_cut_list" | "get_estimate" | "get_cutting_plan" | "set_cutting_options"
+            | "get_estimate_settings" | "set_estimate_settings" => Self::Estimating,
             "render_view" => Self::Rendering,
             _ => Self::Working,
         }

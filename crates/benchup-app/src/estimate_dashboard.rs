@@ -12,6 +12,10 @@ mod quote;
 use quote::quote_preview;
 pub(in crate::app) use quote::{QuoteOptions, QuoteRender};
 
+#[path = "estimate_agent.rs"]
+mod agent;
+pub(in crate::app) use agent::{EstimateSettings, breakdown as agent_breakdown};
+
 const BREAKDOWN_CELL_PADDING: f32 = 12.;
 const BREAKDOWN_FIELD_SIZE: egui::Vec2 = egui::vec2(86., 26.);
 
@@ -411,11 +415,27 @@ struct Data {
     finishes: Vec<FinishCost>,
     materials: f64,
     partial: bool,
-    area: String,
-    glue: String,
+    /// Wood surface to treat, in square metres.
+    area: f64,
+    /// Wood glue coverage, in square metres.
+    glue: f64,
     issue: Option<String>,
     /// Share of purchased area left over for solid wood and sheet goods.
     waste: [Option<f64>; 2],
+}
+
+/// What the report is computed from. The stage reads the app's own values; an
+/// agent's batch reads the settings it has changed so far.
+#[derive(Clone, Copy)]
+struct Inputs<'a> {
+    model: &'a Model,
+    selected: &'a BTreeSet<u64>,
+    catalog: &'a stock_settings::Settings,
+    layout: crate::cutting_layout::Settings,
+    defaults: &'a Settings,
+    joinery_rates: &'a JoineryRates,
+    router_rates: &'a RouterRates,
+    allowances: &'a OperationAllowances,
 }
 
 impl Data {
@@ -433,18 +453,30 @@ impl Data {
         snapshot
     }
     fn read(app: &mut BenchUpApp) -> Self {
-        let model = &app.doc.model;
-        let catalog = &app.general_settings.stock;
-        let area = app.estimate_cache.area(model, &app.selected, catalog);
-        let areas = &app.estimate_cache.area.as_ref().unwrap().1;
-        let mut time = time_breakdown(
-            model,
-            areas,
-            &app.time_estimates,
-            &app.joinery_rates,
-            &app.router_rates,
-        );
-        let finishes = finishing_costs(model, areas, &app.time_estimates, &catalog.finishes);
+        let inputs = Inputs {
+            model: &app.doc.model,
+            selected: &app.selected,
+            catalog: &app.general_settings.stock,
+            layout: app.project.cutting_plan_layout,
+            defaults: &app.time_estimates,
+            joinery_rates: &app.joinery_rates,
+            router_rates: &app.router_rates,
+            allowances: &app.estimate_operation_allowances,
+        };
+        Self::compute(&mut app.estimate_cache, &inputs)
+    }
+
+    fn compute(cache: &mut EstimateCache, inputs: &Inputs) -> Self {
+        let Inputs { model, selected, catalog, layout, defaults, joinery_rates, router_rates, allowances } = *inputs;
+        let area = cache.area(model, selected, catalog);
+        let glue = cache.glue_area(model, selected);
+        let finishes;
+        let mut time;
+        {
+            let areas = &cache.area.as_ref().unwrap().1;
+            time = time_breakdown(model, areas, defaults, joinery_rates, router_rates);
+            finishes = finishing_costs(model, areas, defaults, &catalog.finishes);
+        }
         let mut materials: f64 = finishes.iter().filter_map(|row| row.amount).sum();
         let mut partial = finishes.iter().any(|row| row.amount.is_none());
         let mut issue = None;
@@ -452,10 +484,7 @@ impl Data {
         let mut used = [0.; 2];
         let mut bought = [0.; 2];
         let mut cut_parts = [0; 3];
-        match app
-            .estimate_cache
-            .materials(model, &app.selected, app.project.cutting_plan_layout)
-        {
+        match cache.materials(model, selected, layout) {
             Ok(plan) => {
                 if plan.skipped > 0 {
                     partial = true;
@@ -502,7 +531,6 @@ impl Data {
                 issue = Some(message.clone());
             }
         }
-        let allowances = &app.estimate_operation_allowances;
         let cutting: Vec<_> = cut_parts
             .into_iter()
             .enumerate()
@@ -559,7 +587,7 @@ impl Data {
                 kind: OperationKind::Route(r.profile),
                 detail: tr!("shaping.edge_count", count = r.count),
                 quantity: r.meters,
-                rate: app.router_rates.minutes_per_meter,
+                rate: router_rates.minutes_per_meter,
                 supplies: Some(
                     allowances
                         .router_supplies
@@ -567,7 +595,7 @@ impl Data {
                         .copied()
                         .unwrap_or_default(),
                 ),
-                work: r.work_minutes(&app.router_rates),
+                work: r.work_minutes(router_rates),
                 wait: 0.,
             })
             .collect();
@@ -595,8 +623,8 @@ impl Data {
             waste: std::array::from_fn(|i| {
                 (bought[i] > 0.).then(|| ((1. - used[i] / bought[i]) * 100.).clamp(0., 100.))
             }),
-            area: app.doc.display.units.format_area(area),
-            glue: glue_area_value(app.estimate_cache.glue_area(model, &app.selected)),
+            area,
+            glue,
         }
     }
 
@@ -1603,11 +1631,11 @@ impl BenchUpApp {
                 } else {
                     tr!("time_estimates.visible_wood_surfaces")
                 },
-                d.area,
+                self.doc.display.units.format_area(d.area),
             ),
             tr!("time_estimates.finishing_applies_only_to_objects_assigned_a_material").into(),
             tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps").into(),
-            tr!("wood_glue.estimate_note", area = &d.glue),
+            tr!("wood_glue.estimate_note", area = glue_area_value(d.glue)),
             tr!(
                 "time_estimates.kerf_rotation",
                 self.doc
