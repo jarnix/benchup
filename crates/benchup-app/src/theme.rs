@@ -65,6 +65,11 @@ pub(crate) fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(INTER_SEMIBOLD.into()))
 }
 
+/// The face of drawing sheets. It follows the exported page, not the interface.
+pub(crate) fn print_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(PRINT_FONT.into()))
+}
+
 /// Font weights for rich text. egui's `strong()` only changes the color.
 pub(crate) trait TextWeight {
     fn medium(self) -> Self;
@@ -92,6 +97,33 @@ pub(crate) fn section_label(ui: &egui::Ui, text: &str) -> egui::RichText {
         .semibold()
         .extra_letter_spacing(0.06 * text_size::SMALL)
         .color(ControlPalette::for_ui(ui).muted)
+}
+
+/// A section label for a narrow cell. It gives up letter spacing and then a
+/// little size before a long word would break.
+pub(crate) fn section_label_within(ui: &egui::Ui, text: &str, width: f32) -> egui::RichText {
+    const MINIMUM_SIZE: f32 = 9.;
+    let upper = text.to_uppercase();
+    let widest_word = |size: f32, spacing: f32| {
+        upper
+            .split_whitespace()
+            .map(|word| {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(word.to_owned(), semibold(size), Color32::WHITE);
+                galley.size().x + spacing * word.chars().count() as f32
+            })
+            .fold(0., f32::max)
+    };
+    let label = section_label(ui, text);
+    if widest_word(text_size::SMALL, 0.06 * text_size::SMALL) <= width {
+        return label;
+    }
+    let mut size = text_size::SMALL;
+    while size > MINIMUM_SIZE && widest_word(size, 0.) > width {
+        size -= 0.5;
+    }
+    label.extra_letter_spacing(0.).size(size)
 }
 
 // UI colors are independent of the colors used for model geometry and inference.
@@ -636,15 +668,13 @@ impl FacePalette {
 const CJK_FONT: &str = "benchup.chinese";
 const INTER_FONT: &str = "benchup.inter";
 const ROBOTO_FONT: &str = "benchup.roboto";
+const PRINT_FONT: &str = "benchup.print";
 
 fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     // Inter replaces egui's text fonts. Its symbol fonts remain as fallbacks.
     let mut fallback = fonts.families[&FontFamily::Proportional].clone();
     fallback.retain(|font| font != "Ubuntu-Light");
-    for unused in ["Ubuntu-Light", "Hack"] {
-        fonts.font_data.remove(unused);
-    }
     if let Some(font) = crate::fonts::cjk() {
         fonts.font_data.insert(CJK_FONT.into(), font.clone().into());
         fallback.push(CJK_FONT.into());
@@ -655,6 +685,9 @@ fn font_definitions() -> egui::FontDefinitions {
         egui::FontData::from_static(crate::fonts::ROBOTO).into(),
     );
     fallback.push(ROBOTO_FONT.into());
+    let mut print = fallback.clone();
+    print.insert(0, "Ubuntu-Light".into());
+    fonts.families.insert(print_font(0.).family, print);
 
     for (font, weight, families) in [
         // The default digits are tabular, so measurements need no other face.
@@ -713,7 +746,7 @@ fn install_cjk_font_provider(ctx: &egui::Context) {
         // Reload the font definitions after text layout, including any cached fallback glyphs.
         wasm_bindgen_futures::spawn_local(async move {
             if crate::fonts::load_cjk(has_subset).await.is_ok() {
-                ctx.set_fonts(font_definitions());
+                reload_fonts(&ctx);
                 if crate::fonts::cjk_is_full() {
                     return;
                 }
@@ -725,6 +758,32 @@ fn install_cjk_font_provider(ctx: &egui::Context) {
 
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
+}
+
+/// Drawing sheets are rendered offscreen and keep their face when the interface
+/// font changes, so existing sheets still fit their tables and title blocks.
+pub(crate) fn install_print_fonts(ctx: &egui::Context) {
+    let mut fonts = font_definitions();
+    let print = fonts.families[&print_font(0.).family].clone();
+    let mut mono = print.clone();
+    mono.insert(0, "Hack".into());
+    fonts.families.insert(FontFamily::Proportional, print);
+    fonts.families.insert(FontFamily::Monospace, mono);
+    ctx.set_fonts(fonts);
+}
+
+/// Installs newly loaded glyphs without swapping the faces a context uses.
+#[cfg(any(target_arch = "wasm32", test))]
+fn reload_fonts(ctx: &egui::Context) {
+    let sheet = ctx.fonts(|fonts| {
+        let families = &fonts.definitions().families;
+        families[&FontFamily::Proportional] == families[&print_font(0.).family]
+    });
+    if sheet {
+        install_print_fonts(ctx);
+    } else {
+        install_fonts(ctx);
+    }
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -883,6 +942,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn drawing_sheets_keep_their_own_faces() {
+        // The test helper installs the interface fonts, so this runs without it.
+        let width = |install: &dyn Fn(&egui::Context), font: FontId| {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            let measure = || {
+                let mut width = 0.;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let text = "Side elevation 1:20".to_owned();
+                    let galley = ui
+                        .painter()
+                        .layout_no_wrap(text, font.clone(), Color32::BLACK);
+                    width = galley.size().x;
+                });
+                output.textures_delta.clear();
+                width
+            };
+            let first = measure();
+            // Fonts that finish loading later leave the faces alone.
+            if ctx.fonts(|fonts| fonts.definitions().families.contains_key(&print_font(0.).family)) {
+                reload_fonts(&ctx);
+                assert_eq!(measure(), first);
+            }
+            first
+        };
+        // egui's stock faces, which sheets have always used.
+        let stock = |ctx: &egui::Context| ctx.set_fonts(egui::FontDefinitions::default());
+        for font in [FontId::proportional(20.), FontId::monospace(20.)] {
+            let sheet = width(
+                &|ctx| {
+                    apply(ctx);
+                    install_print_fonts(ctx);
+                },
+                font.clone(),
+            );
+            assert_eq!(sheet, width(&stock, font.clone()));
+            assert_ne!(sheet, width(&apply, font));
+        }
+        // The on-screen paper preview uses the same face as the sheet.
+        assert_eq!(
+            width(&apply, print_font(20.)),
+            width(&stock, FontId::proportional(20.))
+        );
+    }
+
+    #[test]
+    fn narrow_section_labels_shrink_before_breaking_a_word() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            let word = |width| {
+                let label = section_label_within(ui, "Consommables / unité", width);
+                let longest = egui::WidgetText::from(label).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    width,
+                    egui::TextStyle::Body,
+                );
+                longest
+                    .rows
+                    .iter()
+                    .map(|row| row.text())
+                    .collect::<Vec<_>>()
+            };
+            for width in [84., 90., 100., 110.] {
+                assert!(
+                    word(width).iter().any(|row| row.contains("CONSOMMABLES")),
+                    "{width}: {:?}",
+                    word(width)
+                );
+            }
+        });
     }
 
     #[test]

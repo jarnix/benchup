@@ -278,8 +278,8 @@ impl BenchUpApp {
                 0 => dot(cell, category.color()),
                 1 => {
                     cell.spacing_mut().item_spacing.y = 0.;
-                    cell.label(name);
-                    cell.label(RichText::new(&detail).small().weak());
+                    cell.text_label(name);
+                    cell.text_label(RichText::new(&detail).small().weak());
                 }
                 _ => {
                     cell.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -453,7 +453,7 @@ fn estimate_totals(
             table.row(ui, id, |column, cell| {
                 if column == 0 {
                     let text = RichText::new(label);
-                    cell.label(if emphasis {
+                    cell.text_label(if emphasis {
                         text.size(15.).semibold()
                     } else {
                         text.weak()

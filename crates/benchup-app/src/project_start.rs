@@ -398,7 +398,7 @@ impl BenchUpApp {
                         let (badge, _) =
                             ui.allocate_exact_size(egui::vec2(34., 26.), Sense::hover());
                         ui.painter().rect_filled(badge, 6, colors.canvas);
-                        let text = semibold_text(&format!(".{extension}"), text_size::SMALL)
+                        let text = semibold_text(format!(".{extension}"), text_size::SMALL)
                             .color(colors.muted);
                         let galley = egui::WidgetText::from(text).into_galley(
                             ui,

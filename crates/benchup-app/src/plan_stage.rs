@@ -840,7 +840,7 @@ impl Panels<'_> {
                             ui.set_width((column - 30.).max(1.));
                             let title = if buy { tr!("cutting_view.stock_to_buy") } else { tr!("plan.stock") };
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(section_label(ui, &title));
+                                ui.label(section_label(ui, title));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let value = if buy { totals.purchase_amount(&stock.currency) } else { totals.pieces.to_string() };
                                     ui.label(RichText::new(value).small().weak());

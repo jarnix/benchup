@@ -180,11 +180,12 @@ impl Paper {
     }
 
     fn caption(self, ui: &mut Ui, text: &str) {
-        ui.label(section_label(ui, text).color(self.muted));
+        let width = ui.available_width();
+        ui.text_label(section_label_within(ui, text, width).color(self.muted));
     }
 
     fn detail(self, ui: &mut Ui, text: impl Into<String>) {
-        ui.label(
+        ui.text_label(
             RichText::new(text.into())
                 .size(text_size::SMALL)
                 .color(self.muted),
@@ -684,9 +685,9 @@ fn dot(ui: &mut Ui, color: Color32) {
 fn heading(ui: &mut Ui, paper: Paper, name: &str, color: Color32, total: &str) -> Rect {
     ui.horizontal_wrapped(|ui| {
         dot(ui, color);
-        ui.label(semibold_text(name, text_size::SUBTITLE));
+        ui.text_label(semibold_text(name, text_size::SUBTITLE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(semibold_text(total, text_size::BODY).color(paper.ink));
+            ui.text_label(semibold_text(total, text_size::BODY).color(paper.ink));
         });
     })
     .response
@@ -708,8 +709,8 @@ fn kpis(ui: &mut Ui, p: Paper, values: [(&str, String, String); 4]) {
                     ui.set_min_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 3.;
                     p.caption(ui, label);
-                    ui.label(semibold_text(value, text_size::FIGURE));
-                    ui.label(RichText::new(detail).size(text_size::SMALL).color(p.muted));
+                    ui.text_label(semibold_text(value, text_size::FIGURE));
+                    ui.text_label(RichText::new(detail).size(text_size::SMALL).color(p.muted));
                 });
             }
         });
@@ -757,24 +758,26 @@ fn stage_panel(ui: &mut Ui, p: Paper, data: &Data, curr: &str) {
             for (name, color, work) in stages.iter().filter(|s| s.2 > 0.) {
                 ui.horizontal(|ui| {
                     dot(ui, *color);
-                    ui.label(
+                    ui.text_label(
                         RichText::new(*name)
                             .size(text_size::SECONDARY)
                             .color(p.muted),
                     );
-                    ui.label(RichText::new(format_minutes(*work)).size(text_size::SECONDARY));
+                    ui.text_label(RichText::new(format_minutes(*work)).size(text_size::SECONDARY));
                 });
             }
         });
         if total == 0. {
-            ui.label(RichText::new(tr!("time_estimates.no_finishing_tasks")).color(p.muted));
+            ui.text_label(RichText::new(tr!("time_estimates.no_finishing_tasks")).color(p.muted));
         }
         ui.add_space(4.);
         p.caption(ui, tr!("estimate_page.drivers"));
         let driver = |ui: &mut Ui, percent: f64, note: String| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(semibold_text(format!("{percent:.0} %"), text_size::BODY).color(p.accent));
-                ui.label(note);
+                ui.text_label(
+                    semibold_text(format!("{percent:.0} %"), text_size::BODY).color(p.accent),
+                );
+                ui.text_label(note);
             });
         };
         for (percent, note) in data.drivers(curr) {
@@ -898,27 +901,27 @@ fn material_table(
         &d.stocks,
         |i, r, ui| match i {
             0 => {
-                ui.label(&r.name);
-                ui.label(RichText::new(r.detail()).small().color(p.muted));
+                ui.text_label(&r.name);
+                ui.text_label(RichText::new(r.detail()).small().color(p.muted));
             }
             1 => {
-                ui.label(r.count.to_string());
+                ui.text_label(r.count.to_string());
             }
             2 => {
                 if let Some(stock) = r.index.and_then(|idx| catalog.wood.get_mut(idx)) {
                     p.field(ui, currency::price_input(&curr, &mut stock.price));
                 } else {
-                    ui.label(tr!("time_estimates.price_unavailable"));
+                    ui.text_label(tr!("time_estimates.price_unavailable"));
                 }
             }
             5 => {
-                ui.label(money(&curr, r.price.map(|price| price * r.count as f64)));
+                ui.text_label(money(&curr, r.price.map(|price| price * r.count as f64)));
             }
             _ => {}
         },
     );
     if let Some(note) = &d.issue {
-        ui.label(RichText::new(note).color(p.muted));
+        ui.text_label(RichText::new(note).color(p.muted));
     }
     if !d.finishes.is_empty() {
         heading(
@@ -937,13 +940,13 @@ fn material_table(
             &d.finishes,
             |i, r, ui| match i {
                 0 => {
-                    ui.label(&r.name);
+                    ui.text_label(&r.name);
                     if let Some(note) = r.issue {
                         ui.small(note);
                     }
                 }
                 1 => {
-                    ui.label(
+                    ui.text_label(
                         r.containers
                             .map(|q| tr!("time_estimates.containers", count = q))
                             .unwrap_or_else(|| "—".into()),
@@ -957,18 +960,18 @@ fn material_table(
                     {
                         p.field(ui, currency::price_input(&curr, &mut product.price));
                     } else {
-                        ui.label(money(&curr, r.price));
+                        ui.text_label(money(&curr, r.price));
                     }
                 }
                 5 => {
-                    ui.label(money(&curr, r.amount));
+                    ui.text_label(money(&curr, r.amount));
                 }
                 _ => {}
             },
         );
     }
     if d.partial {
-        ui.label(
+        ui.text_label(
             RichText::new(tr!(
                 "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with"
             ))
@@ -1005,7 +1008,7 @@ fn operation_heading(
 ) -> Rect {
     ui.horizontal_wrapped(|ui| {
         dot(ui, category.color());
-        ui.label(semibold_text(category.label(), text_size::SUBTITLE));
+        ui.text_label(semibold_text(category.label(), text_size::SUBTITLE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut total = egui::text::LayoutJob::default();
             RichText::new(format!("{time} · "))
@@ -1018,7 +1021,7 @@ fn operation_heading(
                 Default::default(),
                 Align::Center,
             );
-            ui.label(total);
+            ui.text_label(total);
         });
     })
     .response
@@ -1070,7 +1073,7 @@ fn operations(
             rows,
             |column, row, ui| match column {
                 0 => {
-                    ui.label(row.kind.label());
+                    ui.text_label(row.kind.label());
                     if !row.detail.is_empty() {
                         p.detail(ui, &row.detail);
                     }
@@ -1092,7 +1095,7 @@ fn operations(
                         OperationKind::Treatment(_) => row.rate,
                     };
                     if matches!(row.kind, OperationKind::Treatment(_)) {
-                        ui.label(amount_text(rate));
+                        ui.text_label(amount_text(rate));
                     } else {
                         let max = if matches!(row.kind, OperationKind::Cut(_)) {
                             1e9
@@ -1156,11 +1159,11 @@ fn operations(
                         }
                         p.detail(ui, operation_currency(curr));
                     } else {
-                        ui.label("—");
+                        ui.text_label("—");
                     }
                 }
                 4 => {
-                    ui.label(operation_time(row.work));
+                    ui.text_label(operation_time(row.work));
                     if row.wait > 0. {
                         p.detail(
                             ui,
@@ -1173,7 +1176,7 @@ fn operations(
                     }
                 }
                 _ => {
-                    ui.label(operation_money(
+                    ui.text_label(operation_money(
                         curr,
                         operation_cost(pricing, row.work, row.supplies_cost()),
                     ));
@@ -1187,7 +1190,7 @@ fn operations(
             }
             BreakdownCategory::Router => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("time_estimates.router_setup"));
+                    ui.text_label(tr!("time_estimates.router_setup"));
                     if p.field(
                         ui,
                         egui::DragValue::new(&mut app.router_rates.setup_minutes)
@@ -1318,7 +1321,7 @@ fn pricing_fields(
                         ui.allocate_ui_with_layout(
                             egui::vec2(ui.available_width(), height),
                             Layout::right_to_left(Align::Center),
-                            |ui| ui.label(RichText::new(text).weak()),
+                            |ui| ui.text_label(RichText::new(text).weak()),
                         )
                         .response
                     })
@@ -1342,7 +1345,7 @@ fn pricing_fields(
     ] {
         table.row(ui, id, |i, cell| {
             if i == 0 {
-                cell.label(RichText::new(label).weak());
+                cell.text_label(RichText::new(label).weak());
             } else {
                 cell.with_layout(Layout::top_down_justified(Align::Max), |cell| {
                     cell.add(
@@ -1358,7 +1361,7 @@ fn pricing_fields(
     table.row(ui, "estimate_currency", |i, cell| {
         let hint = tr!("stock_settings.used_for_all_prices_and_cost_estimates_in");
         if i == 0 {
-            cell.label(RichText::new(tr!("stock_settings.currency")).weak())
+            cell.text_label(RichText::new(tr!("stock_settings.currency")).weak())
                 .on_hover_text(hint);
         } else {
             let width = cell.available_width();
@@ -1474,9 +1477,9 @@ fn facts(ui: &mut Ui, p: Paper, totals: &Totals, curr: &str, minutes: f64) {
 
 fn quote_line(ui: &mut Ui, label: &str, value: String) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(label);
+        ui.text_label(label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).semibold())
+            ui.text_label(RichText::new(value).semibold())
         });
     });
 }
