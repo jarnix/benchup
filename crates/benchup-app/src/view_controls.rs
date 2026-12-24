@@ -515,7 +515,7 @@ impl BenchUpApp {
 
     fn display_camera(&mut self, ui: &mut egui::Ui) {
         let before = self.doc.camera.clone();
-        ui.text_label(RichText::new(tr!("view_controls.projection")).strong());
+        ui.text_label(RichText::new(tr!("view_controls.projection")).semibold());
         crate::theme::segment_group(ui, |ui| {
             let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.)
                 .floor()
@@ -599,7 +599,7 @@ impl BenchUpApp {
 }
 
 fn grid_mode_control(ui: &mut egui::Ui, label: &str, value: &mut bool, choices: [&str; 2]) {
-    ui.text_label(RichText::new(label).strong());
+    ui.text_label(RichText::new(label).semibold());
     crate::theme::segment_group(ui, |ui| {
         let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.)
             .floor()
@@ -830,7 +830,7 @@ fn display_section(
         let open = restored_header_open(ui, key, default_open);
         let width = ui.available_width();
         ui.visuals_mut().collapsing_header_frame = true;
-        let section = egui::CollapsingHeader::new(RichText::new(label).strong())
+        let section = egui::CollapsingHeader::new(RichText::new(label).semibold())
             .id_salt(key)
             .default_open(default_open)
             .open(open)
@@ -843,7 +843,7 @@ fn display_section(
 }
 
 fn display_style(ui: &mut egui::Ui, display: &mut DisplaySettings) {
-    ui.text_label(RichText::new(tr!("sidebar.face_style")).strong());
+    ui.text_label(RichText::new(tr!("sidebar.face_style")).semibold());
     let colors = Palette::for_ui(ui);
     let faces = FacePalette::for_ui(ui);
     egui::Frame::new()

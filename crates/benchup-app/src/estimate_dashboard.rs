@@ -184,15 +184,16 @@ impl Paper {
     }
 
     fn caption(self, ui: &mut Ui, text: &str) {
-        ui.label(
-            weighted(ui, text.to_uppercase(), 11., 600.)
-                .strong()
-                .color(self.muted),
-        );
+        let width = ui.available_width();
+        ui.text_label(section_label_within(ui, text, width).color(self.muted));
     }
 
     fn detail(self, ui: &mut Ui, text: impl Into<String>) {
-        ui.label(RichText::new(text.into()).size(11.).color(self.muted));
+        ui.text_label(
+            RichText::new(text.into())
+                .size(text_size::SMALL)
+                .color(self.muted),
+        );
     }
 }
 
@@ -704,13 +705,6 @@ impl Data {
     }
 }
 
-fn weighted(ui: &Ui, text: impl Into<String>, size: f32, weight: f32) -> RichText {
-    RichText::new(text)
-        .font(crate::theme::sidebar_title_font(ui.style()))
-        .size(size)
-        .variation(b"wght", weight)
-}
-
 fn dot(ui: &mut Ui, color: Color32) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(10., 10.), Sense::hover());
     ui.painter().rect_filled(r, 3., color);
@@ -719,9 +713,9 @@ fn dot(ui: &mut Ui, color: Color32) {
 fn heading(ui: &mut Ui, paper: Paper, name: &str, color: Color32, total: &str) -> Rect {
     ui.horizontal_wrapped(|ui| {
         dot(ui, color);
-        ui.label(weighted(ui, name, 15., 700.));
+        ui.text_label(semibold_text(name, text_size::SUBTITLE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(weighted(ui, total, 13., 600.).color(paper.ink));
+            ui.text_label(semibold_text(total, text_size::BODY).color(paper.ink));
         });
     })
     .response
@@ -743,8 +737,8 @@ fn kpis(ui: &mut Ui, p: Paper, values: [(&str, String, String); 4]) {
                     ui.set_min_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 3.;
                     p.caption(ui, label);
-                    ui.label(weighted(ui, value, 22., 600.));
-                    ui.label(RichText::new(detail).size(11.).color(p.muted));
+                    ui.text_label(semibold_text(value, text_size::FIGURE));
+                    ui.text_label(RichText::new(detail).size(text_size::SMALL).color(p.muted));
                 });
             }
         });
@@ -792,20 +786,26 @@ fn stage_panel(ui: &mut Ui, p: Paper, data: &Data, curr: &str) {
             for (name, color, work) in stages.iter().filter(|s| s.2 > 0.) {
                 ui.horizontal(|ui| {
                     dot(ui, *color);
-                    ui.label(RichText::new(*name).size(12.).color(p.muted));
-                    ui.label(RichText::new(format_minutes(*work)).size(12.));
+                    ui.text_label(
+                        RichText::new(*name)
+                            .size(text_size::SECONDARY)
+                            .color(p.muted),
+                    );
+                    ui.text_label(RichText::new(format_minutes(*work)).size(text_size::SECONDARY));
                 });
             }
         });
         if total == 0. {
-            ui.label(RichText::new(tr!("time_estimates.no_finishing_tasks")).color(p.muted));
+            ui.text_label(RichText::new(tr!("time_estimates.no_finishing_tasks")).color(p.muted));
         }
         ui.add_space(4.);
         p.caption(ui, tr!("estimate_page.drivers"));
         let driver = |ui: &mut Ui, percent: f64, note: String| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(weighted(ui, format!("{percent:.0} %"), 13., 600.).color(p.accent));
-                ui.label(note);
+                ui.text_label(
+                    semibold_text(format!("{percent:.0} %"), text_size::BODY).color(p.accent),
+                );
+                ui.text_label(note);
             });
         };
         for (percent, note) in data.drivers(curr) {
@@ -929,27 +929,27 @@ fn material_table(
         &d.stocks,
         |i, r, ui| match i {
             0 => {
-                ui.label(&r.name);
-                ui.label(RichText::new(r.detail()).small().color(p.muted));
+                ui.text_label(&r.name);
+                ui.text_label(RichText::new(r.detail()).small().color(p.muted));
             }
             1 => {
-                ui.label(r.count.to_string());
+                ui.text_label(r.count.to_string());
             }
             2 => {
                 if let Some(stock) = r.index.and_then(|idx| catalog.wood.get_mut(idx)) {
                     p.field(ui, currency::price_input(&curr, &mut stock.price));
                 } else {
-                    ui.label(tr!("time_estimates.price_unavailable"));
+                    ui.text_label(tr!("time_estimates.price_unavailable"));
                 }
             }
             5 => {
-                ui.label(money(&curr, r.price.map(|price| price * r.count as f64)));
+                ui.text_label(money(&curr, r.price.map(|price| price * r.count as f64)));
             }
             _ => {}
         },
     );
     if let Some(note) = &d.issue {
-        ui.label(RichText::new(note).color(p.muted));
+        ui.text_label(RichText::new(note).color(p.muted));
     }
     if !d.finishes.is_empty() {
         heading(
@@ -968,13 +968,13 @@ fn material_table(
             &d.finishes,
             |i, r, ui| match i {
                 0 => {
-                    ui.label(&r.name);
+                    ui.text_label(&r.name);
                     if let Some(note) = r.issue {
                         ui.small(note);
                     }
                 }
                 1 => {
-                    ui.label(
+                    ui.text_label(
                         r.containers
                             .map(|q| tr!("time_estimates.containers", count = q))
                             .unwrap_or_else(|| "—".into()),
@@ -988,18 +988,18 @@ fn material_table(
                     {
                         p.field(ui, currency::price_input(&curr, &mut product.price));
                     } else {
-                        ui.label(money(&curr, r.price));
+                        ui.text_label(money(&curr, r.price));
                     }
                 }
                 5 => {
-                    ui.label(money(&curr, r.amount));
+                    ui.text_label(money(&curr, r.amount));
                 }
                 _ => {}
             },
         );
     }
     if d.partial {
-        ui.label(
+        ui.text_label(
             RichText::new(tr!(
                 "time_estimates.estimate_incomplete_the_priced_subtotal_excludes_items_with"
             ))
@@ -1036,20 +1036,20 @@ fn operation_heading(
 ) -> Rect {
     ui.horizontal_wrapped(|ui| {
         dot(ui, category.color());
-        ui.label(weighted(ui, category.label(), 15., 700.));
+        ui.text_label(semibold_text(category.label(), text_size::SUBTITLE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut total = egui::text::LayoutJob::default();
             RichText::new(format!("{time} · "))
-                .size(13.)
+                .size(text_size::BODY)
                 .color(p.muted)
                 .append_to(&mut total, ui.style(), Default::default(), Align::Center);
-            weighted(ui, cost, 13., 600.).color(p.ink).append_to(
+            semibold_text(cost, text_size::BODY).color(p.ink).append_to(
                 &mut total,
                 ui.style(),
                 Default::default(),
                 Align::Center,
             );
-            ui.label(total);
+            ui.text_label(total);
         });
     })
     .response
@@ -1060,7 +1060,7 @@ fn note_heading(ui: &mut Ui, p: Paper, title: &str, icon_color: Color32) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 16.), Sense::hover());
         crate::icons::sized_line_icon(ui.painter(), rect.center(), "info", icon_color, 16.);
-        ui.add(egui::Label::new(weighted(ui, title, 13., 700.).color(p.ink)).wrap());
+        ui.add(egui::Label::new(semibold_text(title, text_size::BODY).color(p.ink)).wrap());
     });
 }
 
@@ -1101,7 +1101,7 @@ fn operations(
             rows,
             |column, row, ui| match column {
                 0 => {
-                    ui.label(row.kind.label());
+                    ui.text_label(row.kind.label());
                     if !row.detail.is_empty() {
                         p.detail(ui, &row.detail);
                     }
@@ -1123,7 +1123,7 @@ fn operations(
                         OperationKind::Treatment(_) => row.rate,
                     };
                     if matches!(row.kind, OperationKind::Treatment(_)) {
-                        ui.label(amount_text(rate));
+                        ui.text_label(amount_text(rate));
                     } else {
                         let max = if matches!(row.kind, OperationKind::Cut(_)) {
                             1e9
@@ -1187,11 +1187,11 @@ fn operations(
                         }
                         p.detail(ui, operation_currency(curr));
                     } else {
-                        ui.label("—");
+                        ui.text_label("—");
                     }
                 }
                 4 => {
-                    ui.label(operation_time(row.work));
+                    ui.text_label(operation_time(row.work));
                     if row.wait > 0. {
                         p.detail(
                             ui,
@@ -1204,7 +1204,7 @@ fn operations(
                     }
                 }
                 _ => {
-                    ui.label(operation_money(
+                    ui.text_label(operation_money(
                         curr,
                         operation_cost(pricing, row.work, row.supplies_cost()),
                     ));
@@ -1218,7 +1218,7 @@ fn operations(
             }
             BreakdownCategory::Router => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("time_estimates.router_setup"));
+                    ui.text_label(tr!("time_estimates.router_setup"));
                     if p.field(
                         ui,
                         egui::DragValue::new(&mut app.router_rates.setup_minutes)
@@ -1267,7 +1267,7 @@ fn estimate_segments<T: Copy + PartialEq, L: AsRef<str>, const N: usize>(
         crate::theme::segment_group_sized(ui, 2, 24., egui::vec2(4., 2.), |ui| {
             let available = ui.available_width();
             ui.set_min_width(available);
-            let font = workshop_controls::label_font(12.);
+            let font = FontId::proportional(text_size::SECONDARY);
             let ink = Palette::for_ui(ui).ink;
             let widths = choices.each_ref().map(|(_, label)| {
                 ui.painter()
@@ -1349,7 +1349,7 @@ fn pricing_fields(
                         ui.allocate_ui_with_layout(
                             egui::vec2(ui.available_width(), height),
                             Layout::right_to_left(Align::Center),
-                            |ui| ui.label(RichText::new(text).weak()),
+                            |ui| ui.text_label(RichText::new(text).weak()),
                         )
                         .response
                     })
@@ -1373,7 +1373,7 @@ fn pricing_fields(
     ] {
         table.row(ui, id, |i, cell| {
             if i == 0 {
-                cell.label(RichText::new(label).weak());
+                cell.text_label(RichText::new(label).weak());
             } else {
                 cell.with_layout(Layout::top_down_justified(Align::Max), |cell| {
                     cell.add(
@@ -1389,7 +1389,7 @@ fn pricing_fields(
     table.row(ui, "estimate_currency", |i, cell| {
         let hint = tr!("stock_settings.used_for_all_prices_and_cost_estimates_in");
         if i == 0 {
-            cell.label(RichText::new(tr!("stock_settings.currency")).weak())
+            cell.text_label(RichText::new(tr!("stock_settings.currency")).weak())
                 .on_hover_text(hint);
         } else {
             let width = cell.available_width();
@@ -1423,7 +1423,7 @@ fn pricing_fields(
 // Allocate both tabs before painting either state. Active, hover and focus
 // only change colours, so borders and button styling cannot shift the labels.
 fn switch_mode(ui: &mut Ui, p: Paper, quote: &mut bool) {
-    let font = egui::FontId::proportional(13.);
+    let font = egui::FontId::proportional(text_size::BODY);
     let labels = [tr!("estimate_page.breakdown"), tr!("estimate_page.quote")];
     let galleys = labels.map(|label| {
         ui.painter()
@@ -1465,14 +1465,7 @@ fn switch_mode(ui: &mut Ui, p: Paper, quote: &mut bool) {
                 rect,
                 6.,
                 if selected { p.panel } else { p.hovered },
-                Stroke::new(
-                    1.,
-                    if response.has_focus() {
-                        p.accent
-                    } else {
-                        p.line
-                    },
-                ),
+                Stroke::new(1., if response.has_focus() { p.ink } else { p.line }),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1500,24 +1493,21 @@ fn facts(ui: &mut Ui, p: Paper, totals: &Totals, curr: &str, minutes: f64) {
     {
         let gap = if job.text.is_empty() { "" } else { "    " };
         RichText::new(format!("{gap}{label} "))
-            .size(12.5)
+            .size(text_size::SECONDARY)
             .color(p.muted)
             .append_to(&mut job, ui.style(), Default::default(), Align::Center);
-        weighted(ui, value, 13., 600.).color(p.ink).append_to(
-            &mut job,
-            ui.style(),
-            Default::default(),
-            Align::Center,
-        );
+        semibold_text(value, text_size::BODY)
+            .color(p.ink)
+            .append_to(&mut job, ui.style(), Default::default(), Align::Center);
     }
     ui.add(egui::Label::new(job).wrap());
 }
 
 fn quote_line(ui: &mut Ui, label: &str, value: String) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(label);
+        ui.text_label(label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).strong())
+            ui.text_label(RichText::new(value).semibold())
         });
     });
 }
@@ -1665,11 +1655,18 @@ impl BenchUpApp {
             let group = |ui: &mut Ui, (title, notes): (&str, &[String])| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
-                    ui.add(egui::Label::new(weighted(ui, title, 12., 700.).color(p.ink)).wrap());
+                    ui.add(
+                        egui::Label::new(semibold_text(title, text_size::SECONDARY).color(p.ink))
+                            .wrap(),
+                    );
                     for note in notes {
                         ui.add(
-                            egui::Label::new(RichText::new(note.as_str()).size(12.).color(p.muted))
-                                .wrap(),
+                            egui::Label::new(
+                                RichText::new(note.as_str())
+                                    .size(text_size::SECONDARY)
+                                    .color(p.muted),
+                            )
+                            .wrap(),
                         );
                     }
                 });

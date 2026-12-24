@@ -681,11 +681,7 @@ impl SectionContents<Section> for Sections<'_> {
                                     3,
                                     Stroke::new(
                                         1.,
-                                        if selected {
-                                            colors.accent
-                                        } else {
-                                            colors.border
-                                        },
+                                        if selected { colors.ink } else { colors.border },
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
@@ -1819,7 +1815,7 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
         prefs.pan = Vec2::ZERO;
     }
     ui.allocate_ui_with_layout(
-        egui::vec2(142., 38.),
+        egui::vec2(152., 38.),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {

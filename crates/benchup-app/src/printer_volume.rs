@@ -479,7 +479,7 @@ impl BenchUpApp {
         }
         let galley = painter.layout(
             tr!("app.the_model_is_outside_the_printer_or_tool_volume").to_owned(),
-            FontId::proportional(12.),
+            FontId::proportional(text_size::SECONDARY),
             ink,
             (rect.width() - 106.).clamp(160., 494.),
         );
