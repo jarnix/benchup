@@ -2391,7 +2391,9 @@ mod tests {
     }
 
     #[test]
-    fn reversed_tee_preview_is_invalid_until_the_stem_is_first() {
+    fn reversed_tee_asks_to_swap_boards_until_the_stem_is_first() {
+        use benchup_core::joinery::JointFault;
+
         let (mut app, ctx, members) = fixture();
         let stem = BTreeSet::from([members[1]]);
         app.doc.model.rotate_selection(&stem, DVec3::new(0.25, 0., 0.), DVec3::Z, 90.).unwrap();
@@ -2399,29 +2401,62 @@ mod tests {
         let original = app.doc.model.clone();
         app.main_section = MainSection::Joinery;
         app.connection_sidebar_selection(&ctx);
-        app.joinery.create_overlap = true;
         app.joinery.reverse = false;
         let render_editor = |app: &mut BenchUpApp| {
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
         };
 
-        render_editor(&mut app);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+        app.doc.camera.target = DVec3::new(0.15, 0.19, 0.02);
+        app.doc.camera.distance = 0.95;
+        let warning_rows = |app: &mut BenchUpApp, rect, message: &str| {
+            let output = ctx.run_test_ui(
+                egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+                |ui| app.stage_joint_labels(ui, rect),
+            );
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == message => Some(text.galley.rows.len()),
+                _ => None,
+            })
+        };
+        let swap = tr!("joinery.swap_first_and_second_boards");
+        let overlap = tr!("joinery.create_overlap");
+        let swap_and_overlap = tr!("joinery.swap_and_enable_create_overlap", swap = swap, overlap = overlap);
+        for create_overlap in [false, true] {
+            app.joinery.create_overlap = create_overlap;
+            render_editor(&mut app);
+            let defect = app.active_defect(members).unwrap();
+            assert_eq!(defect.fault, JointFault::ReversedTee);
+            assert_eq!(defect.member, None);
+            assert_eq!(defect.triangles.len(), 2);
+            let message = if create_overlap { swap } else { &swap_and_overlap };
+            assert_eq!(warning_rows(&mut app, rect, message), Some(1));
+            if !create_overlap {
+                let narrow = Rect::from_min_size(rect.min, egui::vec2(160., rect.height()));
+                assert!(warning_rows(&mut app, narrow, message).is_some_and(|rows| rows > 1));
+            }
+            assert!(!app.apply_joint_preview(&ctx));
+            assert_eq!(app.doc.model, original);
+        }
         let preview = app.joinery_dialog.preview.as_ref().unwrap();
         assert_eq!(preview.result.as_ref().err().map(String::as_str), Some(tr!("joinery.tee_swap_boards")));
-        assert_eq!(app.active_defect(members).map(|defect| defect.fault),
-            Some(benchup_core::joinery::JointFault::InvalidCut));
-        assert!(!app.apply_joint_preview(&ctx));
-        assert_eq!(app.doc.model, original);
 
         app.joinery.reverse = true;
-        render_editor(&mut app);
         let ordered = [members[1], members[0]];
+        app.joinery.create_overlap = false;
+        render_editor(&mut app);
+        assert_eq!(app.active_defect(ordered).map(|defect| defect.fault), Some(JointFault::NoOverlap));
+        let enable_overlap = tr!("joinery.enable_create_overlap", overlap = overlap);
+        assert_eq!(warning_rows(&mut app, rect, &enable_overlap), Some(1));
+
+        app.joinery.create_overlap = true;
+        render_editor(&mut app);
         assert!(app.joinery_dialog.preview_model().is_some());
         assert!(app.active_defect(ordered).is_none());
+        assert!(app.defect_message().is_empty());
         assert!(app.apply_joint_preview(&ctx));
 
-        // A legacy relation with the same invalid role order remains visible as
-        // an invalid cut when opened for editing.
+        // A saved joint with the same invalid order also shows the swap warning.
         let id = *app.doc.model.connections.keys().next().unwrap();
         app.doc.model.connections.get_mut(&id).unwrap().members.swap(0, 1);
         app.open_saved_joint(id, &ctx);
@@ -2430,7 +2465,8 @@ mod tests {
         let revision = app.document_revision(&ctx);
         app.inspect_joint(revision);
         assert_eq!(app.active_defect(members).map(|defect| defect.fault),
-            Some(benchup_core::joinery::JointFault::InvalidCut));
+            Some(JointFault::ReversedTee));
+        assert_eq!(warning_rows(&mut app, rect, swap), Some(1));
         assert_eq!(app.doc.model.evaluate_joinery().errors,
             vec![(id, tr!("joinery.tee_swap_boards").to_owned())]);
     }
