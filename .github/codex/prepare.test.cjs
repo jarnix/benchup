@@ -7,9 +7,9 @@ const prepare = require('./prepare.cjs');
 
 const repo = { owner: 'example', repo: 'benchup' };
 const user = { id: 11, login: 'maintainer', type: 'User' };
-const issue = { number: 42, title: 'Example', body: '@codex An untrusted description.', comments: 1 };
+const issue = { number: 42, title: 'Example', body: '@dude An untrusted description.', comments: 1 };
 const pull = { ...issue, changed_files: 1, head: { repo: { fork: true } } };
-const comment = { id: 18, user, body: '@codex Check the error path.', html_url: 'https://github.com/example/benchup/issues/42#issuecomment-18' };
+const comment = { id: 18, user, body: '@dude Check the error path.', html_url: 'https://github.com/example/benchup/issues/42#issuecomment-18' };
 const inline = {
   ...comment,
   in_reply_to_id: 17,
@@ -37,46 +37,50 @@ async function execute(eventName, payload, { role = 'maintain', reviewComment = 
   } };
   await prepare({ github, context: { eventName, payload, repo }, core: { setOutput: (key, value) => { outputs[key] = value; } } });
   if (!outputs.destination) return;
+  const request = JSON.parse(await readFile(outputs['request-file'], 'utf8'));
   return {
     destination: JSON.parse(outputs.destination),
-    prompt: await readFile(outputs['prompt-file'], 'utf8'),
+    instructions: request.instructions,
+    evidence: JSON.parse(request.input),
   };
 }
 
 test('opened issues and fork PRs use their respective automatic prompts', async () => {
   const triage = await execute('issues', { issue }, { role: 'none' });
   assert.deepEqual(triage.destination, { number: 42 });
-  assert.match(triage.prompt, /Authorized request:\nTriage/);
-  assert.match(triage.prompt, /GitHub context \(JSON data\):[\s\S]*An untrusted description/);
+  assert.match(triage.instructions, /Authorized request:\nTriage/);
+  assert.doesNotMatch(triage.instructions, /An untrusted description/);
+  assert.equal(triage.evidence.description, issue.body);
+  assert.match(triage.evidence.repository.workspaceManifest, /crates\/benchup-core/);
 
   const review = await execute('pull_request_target', { pull_request: pull }, { role: 'none' });
   assert.deepEqual(review.destination, { number: 42 });
-  assert.match(review.prompt, /Authorized request:\nReview/);
-  assert.match(review.prompt, /src\/example\.rs/);
+  assert.match(review.instructions, /Authorized request:\nReview/);
+  assert.equal(review.evidence.pullRequest.changes[0].patch, '+example');
 });
 
 test('conversation commands require a human with the Maintain or Admin role', async () => {
   for (const role of ['maintain', 'admin']) {
     const result = await execute('issue_comment', { issue, comment }, { role });
     assert.deepEqual(result.destination, { number: 42, commentUrl: comment.html_url });
-    assert.match(result.prompt, /Authorized request:\nCheck the error path\./);
+    assert.match(result.instructions, /Authorized request:\nCheck the error path\./);
   }
   for (const role of ['write', 'triage', 'read', 'none']) {
     assert.equal(await execute('issue_comment', { issue, comment }, { role }), undefined);
   }
   assert.equal(await execute('issue_comment', { issue, comment: { ...comment, user: { ...user, type: 'Bot' } } }), undefined);
-  for (const body of ['@codex', '@codex-bot check this', '> @codex check this']) {
+  for (const body of ['@dude', '@dude-bot check this', '> @dude check this', '@codex check this']) {
     assert.equal(await execute('issue_comment', { issue, comment: { ...comment, body } }), undefined);
   }
   const result = await execute('issue_comment', { issue: { ...issue, pull_request: {} }, comment });
-  assert.match(result.prompt, /src\/example\.rs/);
+  assert.equal(result.evidence.pullRequest.changes[0].path, 'src/example.rs');
 });
 
 test('inline relays authenticate the comment and keep replies in the root thread', async () => {
   const request = { workflow_run: run };
   const result = await execute('workflow_run', request);
   assert.deepEqual(result.destination, { number: 42, commentUrl: comment.html_url, reviewThread: 17 });
-  assert.match(result.prompt, /Original thread/);
+  assert.equal(result.evidence.reviewComment.parentBody, 'Original thread');
 
   assert.equal(await execute('workflow_run', request, { role: 'write' }), undefined);
   assert.equal(await execute('workflow_run', request, { reviewComment: { ...inline, user: { ...user, id: 22 } } }), undefined);

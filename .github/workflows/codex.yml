@@ -1,4 +1,4 @@
-name: Codex assistant
+name: BenchUp GitHub assistant
 
 on:
   issues:
@@ -18,7 +18,7 @@ jobs:
     if: >-
       (github.event_name == 'issues' || github.event_name == 'pull_request_target') ||
       (github.event_name == 'issue_comment' && github.event.comment.user.type == 'User' &&
-        contains(github.event.comment.body, '@codex')) ||
+        contains(github.event.comment.body, '@dude')) ||
       (github.event_name == 'workflow_run' &&
         github.event.workflow_run.event == 'pull_request_review_comment' &&
         github.event.workflow_run.path == '.github/workflows/codex-review-comment.yml' &&
@@ -31,7 +31,7 @@ jobs:
       pull-requests: read
     outputs:
       destination: ${{ steps.prepare.outputs.destination }}
-      reply: ${{ steps.codex.outputs.final-message }}
+      reply: ${{ steps.openai.outputs.reply }}
     steps:
       - name: Check out trusted workflow revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,19 +46,21 @@ jobs:
           script: |
             await require('./.github/codex/prepare.cjs')({ github, context, core });
 
-      - name: Run Codex
-        id: codex
+      - name: Generate a reply with the OpenAI Responses API
+        id: openai
         if: steps.prepare.outputs.destination != ''
-        uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11 # v1.16
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-6.2-sol' }}
+          OPENAI_REQUEST_FILE: ${{ steps.prepare.outputs.request-file }}
         with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          # Automatic tasks are authorized by their checked-in prompts. The prepare
-          # step independently verifies Maintain or Admin for every comment request.
-          allow-users: ${{ github.actor }}
-          allow-bot-users: ${{ github.actor }}
-          safety-strategy: drop-sudo
-          permission-profile: ':read-only'
-          prompt-file: ${{ steps.prepare.outputs.prompt-file }}
+          script: |
+            const { readFile } = require('node:fs/promises');
+            const respond = require('./.github/codex/respond.cjs');
+            const request = JSON.parse(await readFile(process.env.OPENAI_REQUEST_FILE, 'utf8'));
+            const reply = await respond(request, process.env.OPENAI_MODEL, process.env.OPENAI_API_KEY);
+            core.setOutput('reply', reply);
 
   reply:
     needs: ask
@@ -79,7 +81,7 @@ jobs:
             const { number, commentUrl, reviewThread } = JSON.parse(process.env.CODEX_DESTINATION);
             const reply = process.env.CODEX_REPLY.trim();
             if (!reply) return;
-            const heading = commentUrl ? `🤖 Codex · [Reply to comment](${commentUrl})` : '🤖 Codex';
+            const heading = commentUrl ? `🤖 BenchUp AI · [Reply to comment](${commentUrl})` : '🤖 BenchUp AI';
             const body = `${heading}\n\n${reply.slice(0, 60_000)}`;
             if (reviewThread) {
               await github.rest.pulls.createReplyForReviewComment({
