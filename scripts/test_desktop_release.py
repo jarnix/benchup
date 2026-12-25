@@ -311,12 +311,16 @@ class DesktopReleaseTests(unittest.TestCase):
         })
 
         def fail_on_import(args, **kwargs):
+            self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
             if args[1] == "import":
                 raise subprocess.CalledProcessError(1, args)
 
-        with patch.dict(os.environ, env, clear=True), patch.object(macos_signing.subprocess, "run", side_effect=fail_on_import), contextlib.redirect_stdout(io.StringIO()):
+        stdout = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), patch.object(macos_signing.subprocess, "run", side_effect=fail_on_import), contextlib.redirect_stdout(stdout):
             with self.assertRaises(SystemExit) as error:
                 macos_signing.main()
+        self.assertEqual(stdout.getvalue(), "")
         self.assertNotIn("secret-value", str(error.exception))
         self.assertFalse((self.directory / "benchup-certificates.p12").exists())
         self.assertFalse((self.directory / "environment").exists())

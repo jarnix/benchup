@@ -23,6 +23,8 @@ const MAX_COORDINATE_MM: f64 = 1.0e5;
 const MAX_RESULT_M: f64 = 1000.;
 /// Longest tag name core accepts (`Model::add_tag` counts bytes).
 const MAX_TAG_BYTES: usize = 128;
+/// Longest quote text `set_estimate_settings` accepts, in characters.
+pub const MAX_QUOTE_TEXT: usize = 2000;
 const MIN_SCALE: f64 = 1.0e-3;
 const MAX_SCALE: f64 = 1.0e3;
 
@@ -115,6 +117,10 @@ const TOOLS: &[(&str, bool)] = &[
     ("get_cut_list", false),
     ("get_guide", false),
     ("get_estimate", false),
+    ("get_cutting_plan", false),
+    ("set_cutting_options", false),
+    ("get_estimate_settings", false),
+    ("set_estimate_settings", false),
     ("measure_space", false),
     ("find_surfaces", false),
     ("create_stock_material", true),
@@ -172,6 +178,28 @@ pub fn changes_catalog(name: &str) -> bool {
 
 pub fn is_catalog_tool(name: &str) -> bool {
     name == "list_stock_catalog" || changes_catalog(name)
+}
+
+/// Cut list and Estimate options. They are saved with the catalog in the
+/// app's settings, except the quote texts, which belong to the open project.
+pub fn changes_workshop_settings(name: &str) -> bool {
+    matches!(name, "set_cutting_options" | "set_estimate_settings")
+}
+
+/// The Cut list and Estimate stages as the open app computes them.
+pub fn is_workshop_tool(name: &str) -> bool {
+    matches!(name, "get_cutting_plan" | "get_estimate_settings") || changes_workshop_settings(name)
+}
+
+/// Tools the open app answers from its own settings; a project file cannot.
+pub fn is_live_only(name: &str) -> bool {
+    is_catalog_tool(name) || is_workshop_tool(name)
+}
+
+/// Live-only tools that change settings. They need the designer's grant like
+/// an edit, although the model and its undo history stay as they are.
+pub fn changes_settings(name: &str) -> bool {
+    changes_catalog(name) || changes_workshop_settings(name)
 }
 
 // ---------------------------------------------------------------- schemas
@@ -284,9 +312,9 @@ pub fn mcp_tools() -> Vec<Value> {
         .into_iter()
         .map(|d| {
             let mut tool = json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema});
-            if is_catalog_tool(&d.name) {
+            if is_live_only(&d.name) {
                 tool["annotations"] = json!({
-                    "readOnlyHint": !changes_catalog(&d.name),
+                    "readOnlyHint": !changes_settings(&d.name),
                     "openWorldHint": false,
                 });
             }
@@ -2500,6 +2528,12 @@ pub fn execute(model: &mut Model, call: &Call, env: &mut ToolEnv) -> ToolOutcome
         return error_outcome(
             format!("{name} is only available in live mode"),
             Some("The purchasing catalog is stored in BenchUp's device settings. Connect to the open app with --live.".into()),
+        );
+    }
+    if is_workshop_tool(name) {
+        return error_outcome(
+            format!("{name} is only available in live mode"),
+            Some("BenchUp computes the cutting plan and the Estimate breakdown with the options saved in its settings. Connect to the open app with --live; in a file, get_cut_list and get_estimate report sizes and default time allowances.".into()),
         );
     }
     if name == "agent_activity" {

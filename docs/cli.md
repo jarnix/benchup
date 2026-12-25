@@ -120,6 +120,22 @@ benchup call --live get_estimate
 
 Pass the returned `material_id` to `set_material` and the `product_id` to a stage in `set_finish`. To link a file recipe to the catalog across rebuilds, pass that material UUID as `create_stock_material.id` and keep the finishing UUID in the recipe. The live estimate's `costs` field includes currency, quantities, and subtotals. A partial subtotal covers the entries that could be priced. File-mode estimates report price availability as false.
 
+### Cutting plan and estimate settings
+
+```sh
+benchup call --live get_cutting_plan
+benchup call --live get_cutting_plan '{"ids":[79],"placements":true}'
+benchup call --live set_cutting_options '{"kerf_mm":3.2,"edge_trim_mm":5,"strategy":"rip_first","allow_rotation":false}'
+benchup call --live get_estimate_settings
+benchup call --live set_estimate_settings '{"pricing":{"hourly_rate":45,"markup_percent":20,"vat_percent":21,"rounding":5}}'
+benchup call --live set_estimate_settings '{"joinery_minutes":{"mortise_tenon":25},"cutting":{"sheet_goods":{"minutes_per_part":2,"supplies_per_part":0.5}},"quote":{"client":"Ana Ruiz","reference":"Q-17","validity":"30 days"}}'
+benchup call --live get_estimate
+```
+
+`get_cutting_plan` returns what the Cut list stage shows: the marked parts of each material, the stock pieces to buy, waste and cost, and with `placements` the position of every piece on its stock piece. `set_cutting_options` changes the stage's layout options. `get_estimate_settings` and `set_estimate_settings` read and change the Estimate stage's pricing, time allowances, supplies and quote details; only the values you pass change, and `"hourly_rate": null` clears the labour rate. With these settings, a live `get_estimate` without `ids` adds `breakdown`, the stage's report with operations, waste and the cost, net and gross totals.
+
+The cutting options, pricing, allowances and supplies are saved in BenchUp's device settings, so they apply to every project and survive a restart. The quote texts are saved in the open project. None of them is part of project undo, and a dry run or a failed batch leaves them as they were. These tools are live only because BenchUp computes the layout and the breakdown with those settings; in a file, `get_cut_list` and `get_estimate` report sizes and default allowances.
+
 For **Codex CLI**, also connect its turn-completion notification to BenchUp.
 This clears the robot and activity text when Codex replies, even if the model
 omits `agent_activity {"phase":"finished"}`. With Node 22+ and Python 3.11+:
@@ -145,9 +161,9 @@ declared tasks stay visible between calls until completion.
 
 How it behaves:
 
-- **Undo:** each changing call is one step in BenchUp's history, labelled `Agent: <tool>`; a batch (`--batch` or MCP `run_batch`) is one step. The designer can undo it as usual, and `benchup undo --live` steps through the same history.
+- **Undo:** each changing call is one step in BenchUp's history, labelled `Agent: <tool>`; a batch (`--batch` or MCP `run_batch`) is one step. The designer can undo it as usual, and `benchup undo --live` steps through the same history. Catalog, cutting and estimate settings are not project edits, so they add no step.
 - **One BenchUp at a time:** the bridge serves the first BenchUp window or tab that connects. Another one with the same token is refused (its Agent connection shows the reason and keeps retrying) until the first closes or turns the connection off.
-- **Who is in control:** reading calls always run, even while changes queued before them wait, and BenchUp answers calls while its window is minimized or its tab is in the background. A changing call, or one that changes the selection, runs at once unless the designer is in the middle of an operation (drawing, pushing, typing a value…) or has taken control. Then BenchUp asks them to **Grant access**, which cancels their operation and lets the agent continue, or **Deny access**, which refuses the waiting changes with an error the agent can read. While the agent is editing, the status bar shows **Take control**: after that, its changes wait for a grant until the designer chooses **Let the agent edit**.
+- **Who is in control:** reading calls always run, even while changes queued before them wait, and BenchUp answers calls while its window is minimized or its tab is in the background. A changing call, or one that changes the selection or the settings, runs at once unless the designer is in the middle of an operation (drawing, pushing, typing a value…) or has taken control. Then BenchUp asks them to **Grant access**, which cancels their operation and lets the agent continue, or **Deny access**, which refuses the waiting changes with an error the agent can read. While the agent is editing, the status bar shows **Take control**: after that, its changes wait for a grant until the designer chooses **Let the agent edit**.
 - **Shared projects:** the agent is treated like the designer. View-only projects stay read-only, edits need the same edit lease, and its steps are attributed to the designer. An edit made while the server is still confirming a new selection waits for the confirmation instead of failing.
 - **Scope and selection:** every call starts in the scope the designer is in, so put `enter_object` and the calls that need it in one batch. The agent sees the designer's selection (`get_selection`), so the designer can say "change this".
 - **Project switches:** every result names the open project. A call that was waiting when another project was opened is refused, so the agent can look again with `get_scene`. A collaborator's new revision of the same shared project does not refuse waiting calls.

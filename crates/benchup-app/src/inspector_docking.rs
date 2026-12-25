@@ -928,8 +928,8 @@ impl<S: DockSection> SidebarLayout<S> {
                 painter.rect(
                     target.preview.shrink(2.),
                     6,
-                    colors.accent.linear_multiply(0.15),
-                    Stroke::new(2., colors.accent),
+                    colors.green.linear_multiply(0.15),
+                    Stroke::new(2., colors.green),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -1465,7 +1465,11 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 if ui
                     .put(
                         rect,
-                        egui::Link::new(RichText::new(tr!("design.add")).size(12.).color(colors.accent)),
+                        egui::Link::new(
+                            RichText::new(tr!("design.add"))
+                                .size(text_size::SECONDARY)
+                                .color(colors.accent),
+                        ),
                     )
                     .on_hover_text(tr!("design.add_material"))
                     .clicked()

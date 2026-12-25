@@ -336,22 +336,24 @@ pub(super) fn changes_selection(name: &str, arguments: &Value) -> bool {
     }
 }
 
-fn changes_catalog(name: &str, arguments: &Value) -> bool {
+/// Whether a call changes settings the designer also edits: the purchasing
+/// catalog, the Cut list options or the Estimate settings.
+fn changes_settings(name: &str, arguments: &Value) -> bool {
     if name == "run_batch" {
         !arguments.get("dry_run").and_then(Value::as_bool).unwrap_or(false)
             && arguments.get("calls").and_then(Value::as_array).is_some_and(|calls| {
                 calls.iter().any(|call| call.get("tool").and_then(Value::as_str)
-                    .is_some_and(benchup_tools::changes_catalog))
+                    .is_some_and(benchup_tools::changes_settings))
             })
     } else {
-        benchup_tools::changes_catalog(name)
+        benchup_tools::changes_settings(name)
     }
 }
 
 /// Whether a call must wait for the designer when they are busy or have
-/// taken control: it changes the model, catalog, or selection.
+/// taken control: it changes the model, settings, or selection.
 pub(super) fn needs_grant(name: &str, arguments: &Value) -> bool {
-    changes_model(name, arguments) || changes_selection(name, arguments) || changes_catalog(name, arguments)
+    changes_model(name, arguments) || changes_selection(name, arguments) || changes_settings(name, arguments)
 }
 
 struct Queued {
@@ -1118,7 +1120,7 @@ impl BenchUpApp {
             // project the server must lease it before edits can follow.
             self.selection_changed_outside_frame(&selection_before);
             let applied = ok && (changes_model(&queued.name, &queued.arguments)
-                || changes_catalog(&queued.name, &queued.arguments));
+                || changes_settings(&queued.name, &queued.arguments));
             if applied {
                 self.agent_link.last_change = Some(now);
             }
@@ -1355,6 +1357,8 @@ impl BenchUpApp {
         let mut env = self.tool_env();
         // Keep settings tentative until every call and the project edit succeed.
         let mut pending_catalog = None;
+        let mut pending_cutting: Option<agent_workshop::CuttingOptions> = None;
+        let mut pending_estimate: Option<time_estimates::EstimateSettings> = None;
         let scope = self.doc.model.edit_context;
         let mut results: Vec<Value> = Vec::with_capacity(calls.len());
         let (mut created, mut modified) = (Vec::new(), Vec::new());
@@ -1397,29 +1401,61 @@ impl BenchUpApp {
                     }
                     catalog_answer(result)
                 }
+                Ok(arguments) if name == "set_cutting_options" => {
+                    let options = pending_cutting.get_or_insert_with(|| self.cutting_options());
+                    catalog_answer(agent_workshop::set_cutting_options(options, arguments))
+                }
+                Ok(arguments) if name == "get_estimate_settings" => {
+                    let settings = pending_estimate.clone().unwrap_or_else(|| self.estimate_settings());
+                    let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
+                    catalog_answer(if arguments.as_object().is_some_and(|args| args.is_empty()) {
+                        Ok(settings.json(&catalog.currency))
+                    } else {
+                        Err("get_estimate_settings takes no arguments".into())
+                    })
+                }
+                Ok(arguments) if name == "set_estimate_settings" => {
+                    let settings = pending_estimate.get_or_insert_with(|| self.estimate_settings());
+                    let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
+                    catalog_answer(settings.update(arguments, &catalog.currency, env.read_only))
+                }
                 Ok(arguments) => {
                     let call = Call::new(format!("agent-{index}"), name, arguments);
+                    let report = matches!(name.as_str(), "get_estimate" | "get_cutting_plan");
                     // A quote in the same batch sees revised stock dimensions before
                     // the preference commit refreshes the document's portable copies.
-                    let mut updated_model = (name == "get_estimate" && self.doc.model.stock_materials
+                    let mut updated_model = (report && self.doc.model.stock_materials
                         .iter().any(|(id, stock)| env.catalog.get(id).is_some_and(|current| stock != current)))
                         .then(|| {
                             let mut model = self.doc.model.clone();
                             model.sync_stock_materials(&env.catalog);
                             model
                         });
+                    let cutting = pending_cutting.unwrap_or_else(|| self.cutting_options());
+                    // The Estimate stage reports the whole project, so a scoped
+                    // estimate keeps to its own parts.
+                    let estimate = (name == "get_estimate" && call.arguments.get("ids").is_none_or(Value::is_null))
+                        .then(|| pending_estimate.clone().unwrap_or_else(|| self.estimate_settings()));
                     let model = updated_model.as_mut().unwrap_or(&mut self.doc.model);
-                    let mut outcome = benchup_tools::execute(model, &call, &mut env);
-                    if outcome.ok && name == "get_estimate" {
-                        let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
-                        let selected = call.arguments.get("ids").and_then(Value::as_array)
-                            .into_iter().flatten().filter_map(Value::as_u64).collect();
-                        outcome.result["costs"] = time_estimates::agent_costs(
-                            model, &selected, catalog,
-                            self.project.cutting_plan_layout, &self.time_estimates,
-                        );
+                    let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
+                    if name == "get_cutting_plan" {
+                        catalog_answer(agent_workshop::cutting_plan(model, catalog, &cutting, call.arguments))
+                    } else {
+                        let mut outcome = benchup_tools::execute(model, &call, &mut env);
+                        if outcome.ok && name == "get_estimate" {
+                            let selected: BTreeSet<u64> = call.arguments.get("ids").and_then(Value::as_array)
+                                .into_iter().flatten().filter_map(Value::as_u64).collect();
+                            outcome.result["costs"] = time_estimates::agent_costs(
+                                model, &selected, catalog, cutting.layout, &self.time_estimates,
+                            );
+                            if let Some(settings) = &estimate {
+                                outcome.result["breakdown"] = time_estimates::agent_breakdown(
+                                    model, catalog, cutting.layout, &self.time_estimates, settings,
+                                );
+                            }
+                        }
+                        if outcome.ok { Ok(outcome) } else { Err(outcome.result) }
                     }
-                    if outcome.ok { Ok(outcome) } else { Err(outcome.result) }
                 }
             };
             let mut outcome = match outcome {
@@ -1466,11 +1502,59 @@ impl BenchUpApp {
             self.general_settings.stock = catalog;
             self.sync_stock_materials(ctx);
         }
+        if let Some(options) = pending_cutting {
+            self.project.cutting_plan_layout = options.layout;
+            self.project.cutting_plan_used_area_cost = options.used_area_cost;
+        }
+        if let Some(settings) = pending_estimate {
+            self.apply_estimate_settings(settings, ctx);
+        }
         if let Some(selection) = selection {
             self.apply_agent_selection(selection);
         }
         ctx.request_repaint();
         batch::report(calls, batch::Applied::Ok(results), batch)
+    }
+
+    /// The Cut list options as the stage shows them.
+    fn cutting_options(&self) -> agent_workshop::CuttingOptions {
+        agent_workshop::CuttingOptions {
+            layout: self.project.cutting_plan_layout,
+            used_area_cost: self.project.cutting_plan_used_area_cost,
+        }
+    }
+
+    /// The Estimate stage's settings: device preferences and the project's quote texts.
+    fn estimate_settings(&self) -> time_estimates::EstimateSettings {
+        time_estimates::EstimateSettings {
+            pricing: self.estimate_pricing,
+            allowances: self.estimate_operation_allowances.clone(),
+            joinery_rates: self.joinery_rates.clone(),
+            router_rates: self.router_rates,
+            quote_options: self.quote_options,
+            quote: self.doc.quote.clone(),
+            client: self.doc.drawings.client.clone(),
+            issuer: self.doc.drawings.designer.clone(),
+        }
+    }
+
+    /// Preferences are saved with the next frame, like the designer's own
+    /// changes. The quote texts belong to the project, which is saved as when
+    /// the designer types them in the Quote section.
+    fn apply_estimate_settings(&mut self, settings: time_estimates::EstimateSettings, ctx: &egui::Context) {
+        let texts_changed = settings.project_texts_differ(&self.estimate_settings());
+        self.estimate_pricing = settings.pricing;
+        self.estimate_operation_allowances = settings.allowances;
+        self.joinery_rates = settings.joinery_rates;
+        self.router_rates = settings.router_rates;
+        self.quote_options = settings.quote_options;
+        if texts_changed {
+            self.doc.quote = settings.quote;
+            self.doc.drawings.client = settings.client;
+            self.doc.drawings.designer = settings.issuer;
+            self.changed_without_geometry(ctx);
+            self.persist();
+        }
     }
 
     /// Selects what an agent just made or changed (top-level, visible entities).
