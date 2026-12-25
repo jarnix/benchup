@@ -2700,6 +2700,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn joints_between_touching_boards_draw_with_highlights_on() {
+        for kind in [JointKind::Biscuit, JointKind::Domino, JointKind::Dowel, JointKind::Groove, JointKind::LooseTongue] {
+            let (mut app, ctx, members) = fixture();
+            app.doc.model.move_selection(&BTreeSet::from([members[1]]), DVec3::X * 0.05).unwrap();
+            app.main_section = MainSection::Joinery;
+            app.doc.display.wood_joinery = true;
+            let settings = JointSettings { kind, ..Default::default() };
+            let id = app.doc.model.add_connection(Connection { members, entry_face: None,
+                operation: ConnectionOperation::Joinery(settings) }).unwrap();
+            // Change the number of inserts in the open joint, then
+            // click away: highlights return once nothing is selected.
+            assert!(app.open_saved_joint(id, &ctx), "{kind:?}");
+            app.joinery_dialog.saved_edit.as_mut().unwrap().settings.pocket_count = 2;
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+            assert!(!rendered_triangles(&mut app, &ctx).is_empty(), "{kind:?}");
+            assert!(app.apply_joint_preview(&ctx), "{kind:?}");
+            app.selected.clear();
+            app.connection_sidebar_selection(&ctx);
+            assert!(app.joint_indicators_visible(), "{kind:?}");
+            assert!(!rendered_triangles(&mut app, &ctx).is_empty(), "{kind:?}");
+            assert_eq!(app.joinery_geometry.regions.len(), 1, "{kind:?}");
+        }
+    }
+
     fn trim_preview_fixture() -> (BenchUpApp, egui::Context, [u64; 2]) {
         let (mut app, ctx, members) = fixture();
         app.doc.model.move_selection(&BTreeSet::from([members[1]]), -DVec3::X * 0.25).unwrap();
